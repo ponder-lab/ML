@@ -216,6 +216,27 @@ public class TestDispatchCycles extends AbstractTensorTest {
   }
 
   /**
+   * No round of a solve retracts a part of an entry an earlier round gave, which an arm that is not
+   * monotone in the entries it reads would.
+   *
+   * @throws Exception On analysis failure.
+   */
+  @Test
+  public void testNoRetractions() throws Exception {
+    for (String fixture :
+        List.of(
+            RETURN_CYCLE,
+            SMALL_RETURN_CYCLE,
+            BINOP_LOOP,
+            MUTUAL_RECURSION,
+            CALLEE_CYCLE,
+            NESTED_CYCLE_CALLEE,
+            SHARED_HELPER_CYCLE))
+      assertEquals(
+          fixture, 0, this.analyze(fixture, builder -> TensorGeneratorFactory.solves(builder)[2]));
+  }
+
+  /**
    * How many dispatches a fixture's analysis computes.
    *
    * @param fixture The fixture.
@@ -290,6 +311,7 @@ public class TestDispatchCycles extends AbstractTensorTest {
         Set<TensorType> other = ret.put(key + "", generator.getTensorTypes(builder));
         assertTrue(key + " names two values", other == null);
       }
+      assertEquals("parts a round retracted", 0, TensorGeneratorFactory.solves(builder)[2]);
       return ret;
     } finally {
       WorklistTypeResolver.uninstall(builder, false);
