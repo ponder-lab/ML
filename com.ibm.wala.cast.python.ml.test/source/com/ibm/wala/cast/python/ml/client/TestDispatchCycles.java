@@ -17,8 +17,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.ToLongFunction;
 import org.junit.Test;
 
 /**
@@ -41,6 +43,15 @@ public class TestDispatchCycles extends AbstractTensorTest {
 
   /** Two functions whose results flow into each other. */
   private static final String MUTUAL_RECURSION = "tf2_test_dispatch_mutual_recursion.py";
+
+  /**
+   * Two functions, each returning a call through one site to the other or to a base function, so
+   * the site's callees are its result's candidates.
+   */
+  private static final String CALLEE_CYCLE = "tf2_test_dispatch_callee_cycle.py";
+
+  /** The seeds of the orders other than the pointer analysis's and its reverse to dispatch in. */
+  private static final int[] SHUFFLES = {1, 7, 42};
 
   /**
    * What either call into the cycle reads: the two calls enter the same functions, which the
@@ -123,31 +134,79 @@ public class TestDispatchCycles extends AbstractTensorTest {
   }
 
   /**
+   * A subscript of either result reads a row of both base functions' tensors, whichever function's
+   * call the walk entered first. Taking the first callee with a generator, a result read the base
+   * function of whichever function the walk cut, and dropped the other.
+   */
+  @Test
+  public void testCalleeCycle() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        CALLEE_CYCLE, "consume", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32, TENSOR_3_INT32)));
+  }
+
+  /**
+   * As {@link #testReturnCycleDispatchOrder()}, for the functions whose call site chooses among
+   * callees.
+   *
+   * @throws Exception On analysis failure.
+   */
+  @Test
+  public void testCalleeCycleDispatchOrder() throws Exception {
+    this.assertSameReadingsInEitherOrder(CALLEE_CYCLE);
+  }
+
+  /**
+   * The call site joins the callee that reaches the cycle rather than taking it, while a fixture
+   * with no choice among candidates in its cycle joins none.
+   *
+   * @throws Exception On analysis failure.
+   */
+  @Test
+  public void testCycleJoins() throws Exception {
+    long callee = this.analyze(CALLEE_CYCLE, TensorGeneratorFactory::cycleJoins);
+    assertTrue(callee + " joins", callee > 0);
+    assertEquals(0, this.analyze(BINOP_LOOP, TensorGeneratorFactory::cycleJoins));
+  }
+
+  /**
    * How many dispatches a fixture's analysis computes.
    *
    * @param fixture The fixture.
    * @return The count.
    */
   private long dispatchComputations(String fixture) throws Exception {
+    return this.analyze(fixture, TensorGeneratorFactory::dispatchComputations);
+  }
+
+  /**
+   * Analyzes a fixture and reads a count off its builder.
+   *
+   * @param fixture The fixture.
+   * @param count The count's reader.
+   * @return The count.
+   */
+  private long analyze(String fixture, ToLongFunction<PythonSSAPropagationCallGraphBuilder> count)
+      throws Exception {
     PythonTensorAnalysisEngine engine = makeEngine(Collections.<File>emptyList(), fixture);
     PythonSSAPropagationCallGraphBuilder builder = engine.defaultCallGraphBuilder();
     builder.makeCallGraph(builder.getOptions());
     engine.performAnalysis(builder);
-    return TensorGeneratorFactory.dispatchComputations(builder);
+    return count.applyAsLong(builder);
   }
 
   /**
    * Asserts that every value of a fixture with a generator reads the same types when the values are
-   * dispatched in the pointer analysis's order as when they are dispatched in its reverse, so a
-   * value in a cycle is reached first from different values.
+   * dispatched in the pointer analysis's order as when they are dispatched in its reverse or in
+   * {@link #SHUFFLES shuffled} orders, so a value in a cycle is reached first from different
+   * values.
    *
    * @param fixture The fixture.
    */
   private void assertSameReadingsInEitherOrder(String fixture) throws Exception {
-    Map<String, Set<TensorType>> forward = this.readings(fixture, false);
-    Map<String, Set<TensorType>> reversed = this.readings(fixture, true);
+    Map<String, Set<TensorType>> forward = this.readings(fixture, -1);
     assertFalse(fixture + " dispatched no generator", forward.isEmpty());
-    assertEquals(forward, reversed);
+    assertEquals(forward, this.readings(fixture, 0));
+    for (int seed : SHUFFLES) assertEquals("seed " + seed, forward, this.readings(fixture, seed));
   }
 
   /**
@@ -155,10 +214,11 @@ public class TestDispatchCycles extends AbstractTensorTest {
    * dispatches are memoized, and reads each generator's types.
    *
    * @param fixture The fixture.
-   * @param reversed Whether to dispatch the values in the reverse of the pointer analysis's order.
+   * @param order {@code -1} to dispatch the values in the pointer analysis's order, {@code 0} in
+   *     its reverse, and otherwise the seed of a shuffle of it.
    * @return The types each value with a generator reads, by the value's pointer key.
    */
-  private Map<String, Set<TensorType>> readings(String fixture, boolean reversed) throws Exception {
+  private Map<String, Set<TensorType>> readings(String fixture, int order) throws Exception {
     PythonTensorAnalysisEngine engine = makeEngine(Collections.<File>emptyList(), fixture);
     PythonSSAPropagationCallGraphBuilder builder = engine.defaultCallGraphBuilder();
     builder.makeCallGraph(builder.getOptions());
@@ -167,7 +227,8 @@ public class TestDispatchCycles extends AbstractTensorTest {
       // A snapshot: dispatch creates points-to set variables for keys it reads.
       List<PointerKey> keys = new ArrayList<>();
       builder.getPointerAnalysis().getPointerKeys().forEach(keys::add);
-      if (reversed) Collections.reverse(keys);
+      if (order == 0) Collections.reverse(keys);
+      else if (order > 0) Collections.shuffle(keys, new Random(order));
       Map<String, Set<TensorType>> ret = new TreeMap<>();
       for (PointerKey key : keys) {
         if (builder.getPropagationSystem().isImplicit(key)) continue;

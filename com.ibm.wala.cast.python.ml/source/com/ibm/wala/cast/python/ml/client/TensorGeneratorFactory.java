@@ -353,6 +353,7 @@ import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -1516,6 +1517,7 @@ public class TensorGeneratorFactory {
     Set<AllocationSiteInNode> datasets = HashSetFactory.make();
     for (AllocationSiteInNode element : elements)
       datasets.addAll(DatasetIteratorElementGenerator.datasetAllocationsOf(element, builder));
+    TensorGenerator reached = null;
     if (iterated != null && datasets.size() == 1) {
       Set<AllocationSiteInNode> iteratedAllocations = HashSetFactory.make();
       for (InstanceKey ik :
@@ -1532,14 +1534,26 @@ public class TensorGeneratorFactory {
       // The iterated value names the dataset when it holds exactly that dataset: a value holding
       // more (a chain's intermediates, a second dataset) has no one generator of its own to read.
       if (iteratedAllocations.equals(datasets)) {
-        TensorGenerator iteratedGenerator = tryGetGenerator(iterated, builder, visited);
-        if (iteratedGenerator instanceof DatasetGenerator)
-          return new DatasetIteratorElementGenerator(source, List.of(iteratedGenerator));
+        long reads = visited.cycleReads();
+        TensorGenerator iteratedGenerator = datasetParts(iterated, builder, visited);
+        if (iteratedGenerator != null) {
+          TensorGenerator element =
+              new DatasetIteratorElementGenerator(source, joinedParts(iteratedGenerator));
+          if (visited.cycleReads() == reads) return element;
+          // A value that reached a member of a cycle is a candidate, joined with the datasets the
+          // elements name, which it would have given way to where it had no generator
+          // (wala/ML#1274).
+          reached = element;
+        }
       }
     }
     List<TensorGenerator> generators =
         DatasetIteratorElementGenerator.datasetsOf(elements, builder);
-    return generators.isEmpty() ? null : new DatasetIteratorElementGenerator(source, generators);
+    TensorGenerator named =
+        generators.isEmpty() ? null : new DatasetIteratorElementGenerator(source, generators);
+    if (reached == null) return named;
+    countCycleJoin(builder);
+    return joinOf(source, reached, named);
   }
 
   /**
@@ -2635,6 +2649,8 @@ public class TensorGeneratorFactory {
    * then the container instance's field (interprocedural, when populated in another node). Mirrors
    * {@code DatasetChooseFromDatasetsGenerator}'s list-element extraction. wala/ML#648.
    *
+   * @param source The read's value, anchoring a join of the datasets stored where they reach a
+   *     member of a cycle (wala/ML#1274).
    * @param node The {@link CGNode} containing the container read.
    * @param containerVn The value number of the list/tuple the dataset was read from.
    * @param index The element index read.
@@ -2643,12 +2659,16 @@ public class TensorGeneratorFactory {
    * @return A {@link DatasetGenerator} for the stored dataset, or {@code null} if none is found.
    */
   private static TensorGenerator containerElementDatasetGenerator(
+      PointsToSetVariable source,
       CGNode node,
       int containerVn,
       int index,
       PropagationCallGraphBuilder builder,
       DispatchPath visited) {
     PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    // The values at the index are the candidates, joined where they reach a member of a cycle
+    // (wala/ML#1274).
+    Candidates datasets = new Candidates(visited, builder);
 
     // Path 1: the container was built locally; scan its property writes for the one at `index` and
     // recurse on the stored value's variable, preserving the dataset's full generator chain. Works
@@ -2664,8 +2684,8 @@ public class TensorGeneratorFactory {
             PointsToSetVariable valueSrc =
                 getPointsToSetVariable(
                     pa.getHeapModel().getPointerKeyForLocal(node, write.getValue()), builder);
-            TensorGenerator generator = tryGetGenerator(valueSrc, builder, visited);
-            if (generator instanceof DatasetGenerator) return generator;
+            if (datasets.offer(() -> datasetParts(valueSrc, builder, visited)))
+              return datasets.answer(source);
           }
         }
       }
@@ -2692,10 +2712,27 @@ public class TensorGeneratorFactory {
       if (field == null) continue;
       PointsToSetVariable fieldSrc =
           getPointsToSetVariable(builder.getPointerKeyForInstanceField(asin, field), builder);
-      TensorGenerator generator = tryGetGenerator(fieldSrc, builder, visited);
-      if (generator instanceof DatasetGenerator) return generator;
+      if (datasets.offer(() -> datasetParts(fieldSrc, builder, visited)))
+        return datasets.answer(source);
     }
-    return null;
+    return datasets.answer(source);
+  }
+
+  /**
+   * The generator of a value a container holds, where it is a dataset's.
+   *
+   * @param value The value.
+   * @param builder The propagation call graph builder.
+   * @param visited The dispatch path.
+   * @return The generator, the join of the parts that are datasets' where it is a join of what a
+   *     cycle's members gave, or {@code null} when it is no dataset's.
+   */
+  private static TensorGenerator datasetParts(
+      PointsToSetVariable value, PropagationCallGraphBuilder builder, DispatchPath visited) {
+    return overParts(
+        value,
+        tryGetGenerator(value, builder, visited),
+        generator -> generator instanceof DatasetGenerator ? generator : null);
   }
 
   /**
@@ -2815,6 +2852,7 @@ public class TensorGeneratorFactory {
   private static TensorGenerator parameterGenerator(
       PointsToSetVariable parameter, PropagationCallGraphBuilder builder, DispatchPath visited) {
     List<TensorGenerator> parts = new ArrayList<>();
+    long reads = visited.cycleReads();
     for (PointsToSetVariable creator : findCreators(parameter, builder)) {
       TensorGenerator part = tryGetGenerator(creator, builder, visited);
       LOGGER.fine(
@@ -2833,9 +2871,17 @@ public class TensorGeneratorFactory {
     // The property-read arm's structured cases (a dataset or its element, a `fit` pack, a split, a
     // model, an enumeration) each read their own creator's structure, and the per-creator element
     // join below the arm would peel their elements instead. A receiver with such a creator keeps
-    // the single-creator dispatch.
+    // the single-creator dispatch. A creator that reached a member of a cycle reads as structured
+    // on some paths only, so the receiver is both readings, joined (wala/ML#1274).
+    boolean reached = visited.cycleReads() != reads;
     for (TensorGenerator part : parts)
-      if (isStructuredReceiver(part)) return tryGetGenerator(parameter, builder, visited);
+      for (TensorGenerator leaf : joinedParts(part))
+        if (isStructuredReceiver(leaf)) {
+          TensorGenerator single = tryGetGenerator(parameter, builder, visited);
+          if (!reached) return single;
+          countCycleJoin(builder);
+          return joinOf(parameter, single, new CreatorJoin(parameter, parts));
+        }
     return new CreatorJoin(parameter, parts);
   }
 
@@ -3832,10 +3878,13 @@ public class TensorGeneratorFactory {
     // An operation's result that passes a mirrored leaf through, `tf.identity(v)`, is typed by the
     // operation, which reads its operand as a value; a generator carrying a comprehension's binding
     // then reads the bound key's leaf alone (wala/ML#1071). The leaves type it only when the
-    // operation has no generator, as an iterator's `next` has none for a mirrored element.
+    // operation has no generator, as an iterator's `next` has none for a mirrored element. An
+    // operation that reached a member of a cycle is joined with the leaves (wala/ML#1274).
     if (mirrored.only() && isCallResult(source)) {
-      TensorGenerator operation = getOrdinaryGenerator(source, builder, visited);
-      if (operation != null) return operation;
+      Candidates operations = new Candidates(visited, builder);
+      if (!operations.offer(() -> getOrdinaryGenerator(source, builder, visited)))
+        operations.offer(() -> mirrored.join(source));
+      return operations.answer(source);
     }
     if (mirrored.only()) return mirrored.join(source);
     // The other keys' generator joins the leaves' parts, so neither side is dropped.
@@ -3968,7 +4017,7 @@ public class TensorGeneratorFactory {
     }
   }
 
-  /** The most rounds a component's solve takes before it keeps what its entries have gathered. */
+  /** The most rounds a component's solve takes before it keeps the entries its last round gave. */
   private static final int MAX_SOLVE_ROUNDS = 64;
 
   /**
@@ -3994,9 +4043,12 @@ public class TensorGeneratorFactory {
    * Solves the dispatches of a component of sources that reach each other, once its first source is
    * left (wala/ML#1274). The members are dispatched in rounds, in an order fixed by their pointer
    * keys rather than by which member the walk entered first. Each member's dispatch reads the
-   * others' entries, and its own, instead of walking them. An entry gathers the generators its
-   * member's dispatches give, joined, until a round adds none to any entry. The members' dispatches
-   * are then kept for the walk and memoized per builder as any other is.
+   * others' entries, and its own, instead of walking them. An entry is what its member's dispatch
+   * gave in the last round, until a round changes no entry's {@linkplain #contents contents}. The
+   * arms that choose among candidates join those that reach a member ({@link Candidates}), so a
+   * round's entries hold the earlier rounds', and the solve reaches the least fixpoint, which no
+   * order of the members changes. The members' dispatches are then kept for the walk and memoized
+   * per builder as any other is.
    *
    * @param root The source that completed the component.
    * @param members The component's members, the root among them.
@@ -4005,7 +4057,7 @@ public class TensorGeneratorFactory {
    * @param dispatches The builder's memo, or {@code null} when dispatches are not memoized.
    * @return The root's generator, or {@code null} when it has none.
    * @throws IllegalArgumentException What the root's dispatch threw in the last round, when its
-   *     entry gathered no generator.
+   *     entry has no generator.
    */
   private static TensorGenerator solveComponent(
       PointsToSetVariable root,
@@ -4016,12 +4068,8 @@ public class TensorGeneratorFactory {
     List<PointsToSetVariable> order = new ArrayList<>(members);
     order.sort(Comparator.comparing(TensorGeneratorFactory::solveKey));
     Map<PointsToSetVariable, TensorGenerator> table = new HashMap<>();
-    Map<PointsToSetVariable, Map<TensorGenerator, TensorGenerator>> gathered = new HashMap<>();
     Map<PointsToSetVariable, IllegalArgumentException> failures = new HashMap<>();
-    for (PointsToSetVariable member : order) {
-      table.put(member, null);
-      gathered.put(member, new LinkedHashMap<>());
-    }
+    for (PointsToSetVariable member : order) table.put(member, null);
     boolean outside = false;
     boolean enclosing = false;
     boolean changed = true;
@@ -4044,12 +4092,16 @@ public class TensorGeneratorFactory {
             outside |= solved.outside();
             enclosing |= solved.enclosing();
           }
-          Map<TensorGenerator, TensorGenerator> parts = gathered.get(member);
-          // An equal generator from a later round replaces the earlier one, so a generator holding
-          // an entry holds the one the round read.
-          for (TensorGenerator part : joinedParts(generator))
-            if (parts.put(part, part) == null) changed = true;
-          table.put(member, joinOf(member, parts.values()));
+          // The arms are monotone in the entries they read, so a round's generator holds every
+          // generator the member's earlier rounds gave, and it replaces them. A join it gave is
+          // flattened, since its parts hold the entries the round read, which hold the earlier
+          // rounds' in turn. A generator holding an entry that grew evaluates as the one it
+          // replaces, so the entry changed when what it holds did.
+          Map<Object, TensorGenerator> parts = new LinkedHashMap<>();
+          for (TensorGenerator part : leaves(generator)) addParts(parts, part);
+          TensorGenerator entry = joinOf(member, parts.values());
+          if (!contents(entry).equals(contents(table.get(member)))) changed = true;
+          table.put(member, entry);
         }
       }
     } finally {
@@ -4105,14 +4157,73 @@ public class TensorGeneratorFactory {
   }
 
   /**
+   * What a generator reads, for a solve to tell whether an entry changed: the generator's
+   * evaluation key, with what the generators it holds read, the parts of a join as a set. A
+   * generator met again below itself is compared by its key alone, so an entry a member's dispatch
+   * wraps in a generator of its own reads the same once the wrapping is all that grows.
+   *
+   * @param generator The generator, or {@code null}.
+   * @return Its contents.
+   */
+  private static Object contents(TensorGenerator generator) {
+    return contents(generator, HashSetFactory.make());
+  }
+
+  /**
+   * What a generator reads, below the given generators.
+   *
+   * @param generator The generator, or {@code null}.
+   * @param above The evaluation keys of the generators it is held by.
+   * @return Its contents.
+   */
+  private static Object contents(TensorGenerator generator, Set<Object> above) {
+    if (generator == null) return List.of();
+    Object key = TensorGenerator.evaluationKey(generator);
+    if (!above.add(key)) return List.of(key);
+    try {
+      List<Object> ret = new ArrayList<>();
+      ret.add(key);
+      if (generator instanceof CreatorJoin join) {
+        Set<Object> parts = HashSetFactory.make();
+        for (TensorGenerator part : join.getParts()) parts.add(contents(part, above));
+        ret.add(parts);
+      }
+      if (generator instanceof DelegatingTensorGenerator delegating)
+        ret.add(contents(delegating.getUnderlying(), above));
+      if (generator instanceof FancyIndexGenerator fancy)
+        ret.add(contents(fancy.getIndexGenerator(), above));
+      if (generator instanceof DatasetIteratorElementGenerator element)
+        for (TensorGenerator dataset : element.getDatasets()) ret.add(contents(dataset, above));
+      return ret;
+    } finally {
+      above.remove(key);
+    }
+  }
+
+  /**
    * The generators a dispatch gives, with the parts of a join in place of the join, recursively.
+   *
+   * @param generator The dispatch's generator, or {@code null}.
+   * @return Its parts.
+   */
+  private static List<TensorGenerator> leaves(TensorGenerator generator) {
+    if (generator == null) return List.of();
+    if (!(generator instanceof CreatorJoin join)) return List.of(generator);
+    List<TensorGenerator> ret = new ArrayList<>();
+    for (TensorGenerator part : join.getParts()) ret.addAll(leaves(part));
+    return ret;
+  }
+
+  /**
+   * The generators a dispatch gives, with the parts of a join of a cycle's members in place of the
+   * join, recursively.
    *
    * @param generator The dispatch's generator, or {@code null}.
    * @return Its parts.
    */
   private static List<TensorGenerator> joinedParts(TensorGenerator generator) {
     if (generator == null) return List.of();
-    if (!(generator instanceof CreatorJoin join)) return List.of(generator);
+    if (!(generator instanceof CreatorJoin join && join.isOfCycle())) return List.of(generator);
     List<TensorGenerator> ret = new ArrayList<>();
     for (TensorGenerator part : join.getParts()) ret.addAll(joinedParts(part));
     return ret;
@@ -4130,9 +4241,283 @@ public class TensorGeneratorFactory {
     if (parts.isEmpty()) return null;
     if (parts.size() == 1) return parts.iterator().next();
     List<TensorGenerator> list = new ArrayList<>(parts);
-    return list.stream().allMatch(TupleElementProvider.class::isInstance)
-        ? new DatasetCreatorJoin(member, list)
-        : new CreatorJoin(member, list);
+    return (list.stream().allMatch(TupleElementProvider.class::isInstance)
+            ? new DatasetCreatorJoin(member, list)
+            : new CreatorJoin(member, list))
+        .ofCycle();
+  }
+
+  /**
+   * The generator of an iterable read off an object's attribute, from the calls that made the
+   * values the attribute's writes store: the iterable is any of them, so it is the join of theirs.
+   *
+   * @param iterable The iterable.
+   * @param written The calls' results.
+   * @param builder The builder.
+   * @param visited The dispatch path.
+   * @return The join, or {@code null} unless every call's result has a generator.
+   */
+  private static TensorGenerator writtenIterable(
+      PointsToSetVariable iterable,
+      List<PointsToSetVariable> written,
+      PropagationCallGraphBuilder builder,
+      DispatchPath visited) {
+    if (written.size() == 1) return tryGetGenerator(written.get(0), builder, visited);
+    List<TensorGenerator> parts = new ArrayList<>();
+    for (PointsToSetVariable creator : written) {
+      TensorGenerator part = tryGetGenerator(creator, builder, visited);
+      if (part == null) return null;
+      parts.add(part);
+    }
+    return new DatasetCreatorJoin(iterable, parts);
+  }
+
+  /** How many times each builder's arms joined what a member of a cycle gave (wala/ML#1274). */
+  private static final Map<PropagationCallGraphBuilder, AtomicLong> CYCLE_JOINS =
+      new WeakHashMap<>();
+
+  /**
+   * How many times a builder's arms joined a candidate that reached a member of a cycle, or both
+   * readings of a gate that did, rather than choosing one.
+   *
+   * @param builder The builder.
+   * @return The count.
+   */
+  static long cycleJoins(PropagationCallGraphBuilder builder) {
+    synchronized (CYCLE_JOINS) {
+      AtomicLong joins = CYCLE_JOINS.get(builder);
+      return joins == null ? 0 : joins.get();
+    }
+  }
+
+  /**
+   * Counts an arm's join of what a member of a cycle gave.
+   *
+   * @param builder The builder.
+   */
+  private static void countCycleJoin(PropagationCallGraphBuilder builder) {
+    synchronized (CYCLE_JOINS) {
+      CYCLE_JOINS.computeIfAbsent(builder, b -> new AtomicLong()).incrementAndGet();
+    }
+  }
+
+  /**
+   * A generator past the generators it delegates to.
+   *
+   * @param generator The generator, or {@code null}.
+   * @return The generator none of whose delegates it delegates to, or {@code null}.
+   */
+  private static TensorGenerator pastDelegates(TensorGenerator generator) {
+    while (generator instanceof DelegatingTensorGenerator delegating)
+      generator = delegating.getUnderlying();
+    return generator;
+  }
+
+  /**
+   * Adds a generator to the parts of a join, with the parts of a join of a cycle's members in its
+   * place. Parts are told apart by their evaluation keys, since parts sharing one would share their
+   * evaluations, so a part whose key is held already is merged with the part holding it.
+   *
+   * @param parts The parts, by their evaluation keys.
+   * @param generator The generator, or {@code null}, which adds none.
+   */
+  private static void addParts(Map<Object, TensorGenerator> parts, TensorGenerator generator) {
+    for (TensorGenerator part : joinedParts(generator)) addPart(parts, part);
+  }
+
+  /**
+   * Adds a generator that is no join to the parts of a join. Two elements of different containers
+   * one read reads, as the elements of a join's parts, are told apart by their containers, as the
+   * property-read arm's own join of elements is, so each element's shape stays paired with its own
+   * container's dtype.
+   *
+   * @param parts The parts, by their evaluation keys.
+   * @param part The generator.
+   */
+  private static void addPart(Map<Object, TensorGenerator> parts, TensorGenerator part) {
+    Object key = TensorGenerator.evaluationKey(part);
+    TensorGenerator held = parts.get(key);
+    if (held == null) {
+      parts.put(key, part);
+      return;
+    }
+    if (contents(held).equals(contents(part))) return;
+    if (held instanceof TensorElementGenerator a
+        && part instanceof TensorElementGenerator b
+        && a.operationDiscriminator() == null
+        && b.operationDiscriminator() == null
+        && a.getSource() != null
+        && a.getContainerGenerator() != null
+        && b.getContainerGenerator() != null) {
+      parts.remove(key);
+      addPart(parts, new TensorElementGenerator(a.getSource(), a.getContainerGenerator(), true));
+      addPart(parts, new TensorElementGenerator(b.getSource(), b.getContainerGenerator(), true));
+      return;
+    }
+    parts.put(key, merged(held, part));
+  }
+
+  /**
+   * Two generators with one evaluation key, as one: an element of the join of what each is an
+   * element of, for the generators that are elements; otherwise the first, since a generator of
+   * another kind with the same key evaluates as it does.
+   *
+   * @param held The generator held.
+   * @param added The generator added.
+   * @return The generator.
+   */
+  private static TensorGenerator merged(TensorGenerator held, TensorGenerator added) {
+    PointsToSetVariable source = held.getSource();
+    if (source != null) {
+      if (held instanceof TensorElementGenerator a && added instanceof TensorElementGenerator b)
+        return a.getContainerGenerator() == null || b.getContainerGenerator() == null
+            ? new TensorElementGenerator(source, null)
+            : new TensorElementGenerator(
+                source, joinOf(source, a.getContainerGenerator(), b.getContainerGenerator()));
+      if (held instanceof DatasetElementGenerator a && added instanceof DatasetElementGenerator b)
+        return a.getUnderlying() == null || b.getUnderlying() == null
+            ? new DatasetElementGenerator(source, null)
+            : new DatasetElementGenerator(
+                source, joinOf(source, a.getUnderlying(), b.getUnderlying()));
+      if (held instanceof DatasetIteratorElementGenerator a
+          && added instanceof DatasetIteratorElementGenerator b) {
+        Map<Object, TensorGenerator> datasets = new LinkedHashMap<>();
+        for (TensorGenerator dataset : a.getDatasets()) addParts(datasets, dataset);
+        for (TensorGenerator dataset : b.getDatasets()) addParts(datasets, dataset);
+        return new DatasetIteratorElementGenerator(source, new ArrayList<>(datasets.values()));
+      }
+    }
+    LOGGER.fine(() -> "A join keeps " + held + " for " + added + ", with its evaluation key.");
+    return held;
+  }
+
+  /**
+   * The join of two generators, as a cycle's.
+   *
+   * @param source The value the join is anchored at.
+   * @param first A generator, or {@code null}.
+   * @param second Another, or {@code null}.
+   * @return The join, or {@code null} when neither is a generator.
+   */
+  private static TensorGenerator joinOf(
+      PointsToSetVariable source, TensorGenerator first, TensorGenerator second) {
+    Map<Object, TensorGenerator> parts = new LinkedHashMap<>();
+    addParts(parts, first);
+    addParts(parts, second);
+    return joinOf(source, parts.values());
+  }
+
+  /**
+   * The candidates of an arm that takes the first of them with a generator (wala/ML#1274). Inside a
+   * cycle of sources whose dispatches reach each other, a candidate that reaches a member reads
+   * {@code null} where the walk cut it, or the member's entry while the cycle is solved, so the
+   * first candidate with a generator would depend on which member a walk entered first, and a
+   * solve's rounds could retract a generator an earlier round gave. Such a candidate is joined
+   * instead, and the arm goes on to the next, until one that reached no member has a generator.
+   * Outside a cycle no candidate reaches a member, and the arm takes the first, as it always has.
+   */
+  private static final class Candidates {
+
+    /** The dispatch path the candidates are dispatched on. */
+    private final DispatchPath visited;
+
+    /** The builder, whose joins of cycle members are counted. */
+    private final PropagationCallGraphBuilder builder;
+
+    /** The generators of the candidates that reached a member, each by its own equality. */
+    private final Map<Object, TensorGenerator> reached = new LinkedHashMap<>();
+
+    /** The generator of the first candidate that reached no member, or {@code null}. */
+    private TensorGenerator first;
+
+    /**
+     * An arm's candidates.
+     *
+     * @param visited The dispatch path the arm's candidates are dispatched on.
+     * @param builder The builder.
+     */
+    private Candidates(DispatchPath visited, PropagationCallGraphBuilder builder) {
+      this.visited = visited;
+      this.builder = builder;
+    }
+
+    /**
+     * Dispatches a candidate.
+     *
+     * @param candidate The candidate's dispatch.
+     * @return {@code true} iff the arm has its answer, so it need dispatch no later candidate.
+     */
+    private boolean offer(Supplier<TensorGenerator> candidate) {
+      long reads = this.visited.cycleReads();
+      TensorGenerator generator = candidate.get();
+      if (generator == null) return false;
+      if (this.visited.cycleReads() != reads) {
+        addParts(this.reached, generator);
+        countCycleJoin(this.builder);
+        return false;
+      }
+      this.first = generator;
+      return true;
+    }
+
+    /**
+     * Dispatches a candidate source.
+     *
+     * @param candidate The source.
+     * @return {@code true} iff the arm has its answer, so it need dispatch no later candidate.
+     */
+    private boolean offer(PointsToSetVariable candidate) {
+      return this.offer(() -> tryGetGenerator(candidate, this.builder, this.visited));
+    }
+
+    /**
+     * Whether a candidate that reached a member of a cycle gave a generator.
+     *
+     * @return {@code true} iff one did.
+     */
+    private boolean reached() {
+      return !this.reached.isEmpty();
+    }
+
+    /**
+     * The arm's answer: the first candidate that reached no member, joined with the candidates that
+     * reached one.
+     *
+     * @param source The value the join is anchored at.
+     * @return The answer, or {@code null} when no candidate has a generator.
+     */
+    private TensorGenerator answer(PointsToSetVariable source) {
+      if (this.reached.isEmpty()) return this.first;
+      Map<Object, TensorGenerator> parts = new LinkedHashMap<>(this.reached);
+      addParts(parts, this.first);
+      return joinOf(source, parts.values());
+    }
+  }
+
+  /**
+   * Reads a generator through an arm that chooses by the generator's class, part by part when it is
+   * a join of what a cycle's members gave (wala/ML#1274): the join is of no class such an arm tests
+   * for, while each of its parts is of the class the arm would test on the path that gave it.
+   *
+   * @param source The value a join of the readings is anchored at.
+   * @param generator The generator, or {@code null}.
+   * @param read The arm's reading of one generator, giving {@code null} where it has none.
+   * @return The reading, or the join of the parts' readings.
+   */
+  private static TensorGenerator overParts(
+      PointsToSetVariable source,
+      TensorGenerator generator,
+      Function<TensorGenerator, TensorGenerator> read) {
+    if (!(generator instanceof CreatorJoin join && join.isOfCycle())) return read.apply(generator);
+    Map<Object, TensorGenerator> parts = new LinkedHashMap<>();
+    for (TensorGenerator part : join.getParts()) {
+      try {
+        addParts(parts, read.apply(part));
+      } catch (IllegalArgumentException e) {
+        // A part with no reading contributes nothing; the others still decide.
+      }
+    }
+    return joinOf(source, parts.values());
   }
 
   /**
@@ -4209,6 +4594,9 @@ public class TensorGeneratorFactory {
         TensorGenerator byPropertyName = dispatchByPropertyName(source, call, node, vn, builder);
         if (byPropertyName != null) return byPropertyName;
 
+        // The callees' return values are the call's candidates, joined where they reach a member of
+        // a cycle (wala/ML#1274).
+        Candidates returns = new Candidates(visited, builder);
         for (CGNode callee : builder.getCallGraph().getPossibleTargets(node, call.getCallSite())) {
           // If we're calling the `enumerate` builtin, we want to return the generator for the
           // underlying iterable (the second element of each tuple returned by the enumerator).
@@ -4231,23 +4619,11 @@ public class TensorGeneratorFactory {
             // is the join of theirs.
             List<PointsToSetVariable> written =
                 attributeCreators(node, node.getDU().getDef(iterableVn), builder);
-            TensorGenerator underlying = null;
-            if (written != null && written.size() == 1)
-              underlying = tryGetGenerator(written.get(0), builder, visited);
-            else if (written != null) {
-              List<TensorGenerator> parts = new ArrayList<>();
-              for (PointsToSetVariable creator : written) {
-                TensorGenerator part = tryGetGenerator(creator, builder, visited);
-                if (part == null) {
-                  parts = null;
-                  break;
-                }
-                parts.add(part);
-              }
-              if (parts != null) underlying = new DatasetCreatorJoin(iterableSrc, parts);
-            }
-            if (underlying == null) underlying = tryGetGenerator(iterableSrc, builder, visited);
-            return new EnumerateGenerator(source, underlying);
+            Candidates iterables = new Candidates(visited, builder);
+            if (written == null
+                || !iterables.offer(() -> writtenIterable(iterableSrc, written, builder, visited)))
+              iterables.offer(iterableSrc);
+            return new EnumerateGenerator(source, iterables.answer(iterableSrc));
           }
 
           // If we're calling `iter`, the result is an iterator over the collection.
@@ -4374,17 +4750,23 @@ public class TensorGeneratorFactory {
                 builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, iterableVn);
             PointsToSetVariable iterableSrc = getPointsToSetVariable(iterableKey, builder);
             if (iterableSrc == null) return null;
-            TensorGenerator containerGenerator = tryGetGenerator(iterableSrc, builder, visited);
-
-            while (containerGenerator instanceof DelegatingTensorGenerator) {
-              containerGenerator = ((DelegatingTensorGenerator) containerGenerator).getUnderlying();
-            }
+            // The iterable's own generator, past the generators it delegates to, then the
+            // arguments of the `iter` calls that made it, are the container's candidates, joined
+            // where they reach a member of a cycle (wala/ML#1274).
+            Candidates containers = new Candidates(visited, builder);
+            boolean found =
+                containers.offer(
+                    () ->
+                        overParts(
+                            iterableSrc,
+                            tryGetGenerator(iterableSrc, builder, visited),
+                            TensorGeneratorFactory::pastDelegates));
 
             // When the iterable comes from a property read on a user-defined class (e.g.,
             // c.some_iter), the generator chain resolves to null. Chase the PA to find the
             // underlying iterator allocation, then resolve through iter()'s argument to the
             // dataset.
-            if (containerGenerator == null) {
+            if (!found) {
               OrdinalSet<InstanceKey> iterPTS =
                   withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(iterableKey));
               LOGGER.fine(
@@ -4409,14 +4791,12 @@ public class TensorGeneratorFactory {
                             .getHeapModel()
                             .getPointerKeyForLocal(creatorNode, 2);
                     PointsToSetVariable iterArgSrc = getPointsToSetVariable(iterArgKey, builder);
-                    if (iterArgSrc != null) {
-                      containerGenerator = tryGetGenerator(iterArgSrc, builder, visited);
-                      if (containerGenerator != null) break;
-                    }
+                    if (iterArgSrc != null && containers.offer(iterArgSrc)) break;
                   }
                 }
               }
             }
+            TensorGenerator containerGenerator = containers.answer(iterableSrc);
 
             // A loop lowers to `next(iter(x))` (wala/ML#1010), so the element kinds the element
             // read distinguished arrive here, decided by the iterated value's own generator: a
@@ -4426,34 +4806,49 @@ public class TensorGeneratorFactory {
             // the element is a stored value, which the pointer analysis carries to the result, and
             // peeling an axis would be a tensor's iteration, not a list's.
             PointsToSetVariable iterated = iterArgument(builder, node, iterableVn);
+            long reads = visited.cycleReads();
             TensorGenerator iteratedGenerator =
                 iterated == null ? null : tryGetGenerator(iterated, builder, visited);
-            if (iteratedGenerator instanceof Split
-                || iteratedGenerator instanceof Unstack
-                || iteratedGenerator instanceof ModelWeightsGenerator) return iteratedGenerator;
-            if (iteratedGenerator == null
-                && iteratesPythonContainersOnly(builder, node, iterableVn)) return null;
-            // A `next` that yields a container the iterator stores yields that container, as a
-            // Keras preprocessing iterator stores its `(images, labels)` batch in its content
-            // field. The container is the element the iterator's summary allocated, typed by that
-            // summary's own generator where it is a dataset's; an element of the iterated value's
-            // generator would peel the batch axis off it.
-            if (holdsContainersOnly(builder, source)) {
-              TensorGenerator stored = storedElement(builder, source);
-              if (stored != null) return stored;
+            Function<TensorGenerator, TensorGenerator> element =
+                part -> {
+                  if (part instanceof Split
+                      || part instanceof Unstack
+                      || part instanceof ModelWeightsGenerator) return part;
+                  if (part == null && iteratesPythonContainersOnly(builder, node, iterableVn))
+                    return null;
+                  // A `next` that yields a container the iterator stores yields that container, as
+                  // a Keras preprocessing iterator stores its `(images, labels)` batch in its
+                  // content field. The container is the element the iterator's summary allocated,
+                  // typed by that summary's own generator where it is a dataset's; an element of
+                  // the iterated value's generator would peel the batch axis off it.
+                  if (holdsContainersOnly(builder, source)) {
+                    TensorGenerator stored = storedElement(builder, source);
+                    if (stored != null) return stored;
+                  }
+                  // A dataset whose element is modeled yields its element's own objects, which the
+                  // dataflow types; an element of its generator would peel an axis off them
+                  // (wala/ML#164). The value holds datasets only, whatever its generator reads, so
+                  // the test reads the pointer analysis alone (wala/ML#1274).
+                  if (iteratesMirroredDatasetsOnly(builder, iterated)) return null;
+                  // Otherwise an element of the iterated value, over its own generator where it
+                  // has one, as the element read built it.
+                  if (part != null) return new TensorElementGenerator(source, part);
+                  return overParts(
+                      source,
+                      containerGenerator,
+                      container ->
+                          container instanceof DatasetGenerator
+                              ? container
+                              : new TensorElementGenerator(source, container));
+                };
+            TensorGenerator ret = overParts(source, iteratedGenerator, element);
+            // An iterated value that reached a member of a cycle is a candidate joined with the
+            // container, which it would have given way to where it had no generator.
+            if (iteratedGenerator != null && visited.cycleReads() != reads) {
+              countCycleJoin(builder);
+              ret = joinOf(source, ret, element.apply(null));
             }
-            // A dataset whose element is modeled yields its element's own objects, which the
-            // dataflow types; an element of its generator would peel an axis off them
-            // (wala/ML#164).
-            if (iteratedGenerator instanceof DatasetGenerator
-                && iteratesMirroredDatasetsOnly(builder, iterated)) return null;
-            // Otherwise an element of the iterated value, over its own generator where it has
-            // one, as the element read built it.
-            if (iteratedGenerator != null)
-              return new TensorElementGenerator(source, iteratedGenerator);
-            return (containerGenerator instanceof DatasetGenerator)
-                ? containerGenerator
-                : new TensorElementGenerator(source, containerGenerator);
+            return ret;
           }
           // The `slice` builtin's body returns nothing: its result is supplied at the call
           // (wala/ML#916), so its return value creates nothing, and a generator built on that
@@ -4468,10 +4863,12 @@ public class TensorGeneratorFactory {
             // unresolved callee doesn't abort dispatch for the whole source — the outer
             // loop should try the remaining candidate callees, and failing that fall through
             // to the `ReturnValueKey` / assignment-graph fallback below. See wala/ML#363.
-            TensorGenerator fromRet = tryGetGenerator(retSrc, builder, visited);
-            if (fromRet != null) return fromRet;
+            if (returns.offer(retSrc)) return returns.answer(source);
           }
         }
+        // Only callees whose returns reached a member of a cycle gave a generator. The fallbacks
+        // below are not joined with them.
+        if (returns.reached()) return returns.answer(source);
       } else if (def instanceof EachElementGetInstruction) {
         // We are iterating over a collection (e.g., for loop). Get the generator for the collection
         // itself.
@@ -4489,9 +4886,13 @@ public class TensorGeneratorFactory {
         //
         // For `Tensors` (e.g., `tf.range`, constants), the generator returns the tensor's own
         // shape. When iterating, we must peel off the first dimension to get the element shape.
-        return (containerGenerator instanceof DatasetGenerator)
-            ? new DatasetElementGenerator(iterableSrc, containerGenerator)
-            : new TensorElementGenerator(source, containerGenerator);
+        return overParts(
+            source,
+            containerGenerator,
+            container ->
+                container instanceof DatasetGenerator
+                    ? new DatasetElementGenerator(iterableSrc, container)
+                    : new TensorElementGenerator(source, container));
       } else if (def instanceof PythonPropertyRead) {
         // Python iteration may also be translated into property reads (e.g., retrieving an element
         // from a dataset or tensor).
@@ -4508,7 +4909,7 @@ public class TensorGeneratorFactory {
         Integer listIndex = constantMemberIndex(node, propRead.getMemberRef(), builder);
         if (listIndex != null) {
           TensorGenerator elementDataset =
-              containerElementDatasetGenerator(node, objRef, listIndex, builder, visited);
+              containerElementDatasetGenerator(source, node, objRef, listIndex, builder, visited);
           if (elementDataset != null) return elementDataset;
           // A constant index into a tuple literal allocated in this node names the value written
           // at that index, and that value's own generator types the read: a shape element
@@ -4559,289 +4960,29 @@ public class TensorGeneratorFactory {
                     ? parameterGenerator(objSrc, builder, visited)
                     : tryGetGenerator(objSrc, builder, visited);
 
-        TensorGenerator effectiveGenerator = containerGenerator;
-        boolean changed = true;
-        while (changed) {
-          changed = false;
-          if (effectiveGenerator instanceof DelegatingTensorGenerator dtg) {
-            TensorGenerator next = dtg.getUnderlying();
-            if (next != null && next != effectiveGenerator) {
-              effectiveGenerator = next;
-              changed = true;
+        if (!(containerGenerator instanceof CreatorJoin join && join.isOfCycle())) {
+          Reading read =
+              propertyReadGenerator(
+                  source, node, propRead, objSrc, containerGenerator, builder, visited);
+          if (read != null) return read.generator();
+        } else {
+          // A receiver that is a join of what a cycle's members gave is read part by part
+          // (wala/ML#1274). The read is the join of the parts' readings, unless no part's reading
+          // is one.
+          Map<Object, TensorGenerator> parts = new LinkedHashMap<>();
+          boolean read = false;
+          for (TensorGenerator part : join.getParts()) {
+            try {
+              Reading reading =
+                  propertyReadGenerator(source, node, propRead, objSrc, part, builder, visited);
+              if (reading == null) continue;
+              read = true;
+              addParts(parts, reading.generator());
+            } catch (IllegalArgumentException e) {
+              // A part with no reading contributes nothing; the others still decide.
             }
           }
-          // Only a pass-through (shuffle/map/repeat/prefetch/filter) is unwrapped, not every
-          // DatasetGenerator: other subclasses have their own shape logic (e.g.,
-          // DatasetBatchGenerator prepends a batch dim) that would be skipped.
-          if (!changed
-              && effectiveGenerator instanceof DatasetGenerator dg
-              && dg.passesReceiverThrough()) {
-            TensorGenerator receiver = dg.getReceiverGenerator(builder);
-            if (receiver != null && receiver != effectiveGenerator) {
-              effectiveGenerator = receiver;
-              changed = true;
-            }
-          }
-        }
-
-        Integer propertyIndex = null;
-        String propertyName = null;
-        int memberRef = propRead.getMemberRef();
-        PointerKey memberRefKey =
-            builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, memberRef);
-        for (InstanceKey ik :
-            withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(memberRefKey))) {
-          if (ik instanceof ConstantKey) {
-            Object val = ((ConstantKey<?>) ik).getValue();
-            LOGGER.fine(
-                "Member ref constant key value: "
-                    + val
-                    + " (class: "
-                    + (val != null ? val.getClass().getName() : "null")
-                    + ")");
-            if (val instanceof Integer) {
-              propertyIndex = (Integer) val;
-            } else if (val instanceof String) {
-              propertyName = (String) val;
-              // A name that is no int keeps the index an earlier member set.
-              Integer parsed = parseIntOrNull((String) val);
-              if (parsed != null) propertyIndex = parsed;
-            } else if (val instanceof Long) {
-              propertyIndex = ((Long) val).intValue();
-            }
-          }
-        }
-
-        if (effectiveGenerator instanceof Model
-            && (propertyName != null
-                && (propertyName.equals("trainable_weights")
-                    || propertyName.equals("weights")
-                    || propertyName.equals("non_trainable_weights")))) {
-          return new ModelWeightsGenerator(source, (Model) effectiveGenerator);
-        }
-
-        // The `.T` attribute reverses the axes of a tensor or ndarray, the same operation as the
-        // `transpose` method and function, which are already routed to `NpTranspose`. As a bare
-        // property read it is not a call, so it would otherwise fall through to the element-read
-        // path below and collapse the rank; route it to the transpose generator's attribute form
-        // (wala/ML#880).
-        if ("T".equals(propertyName) && containerGenerator != null) {
-          return new NpTranspose(source, false, true);
-        }
-
-        // The enumerated element itself, not a component already selected from it, whose read the
-        // path below continues: `element[1][0]` reads the receiver's element at `[0]`, not the
-        // index (wala/ML#1190).
-        if (effectiveGenerator instanceof DatasetEnumerateGenerator
-            && !(containerGenerator instanceof DatasetTupleElementGenerator selectedComponent
-                && !selectedComponent.getPath().isEmpty())) {
-          DatasetEnumerateGenerator enumGen = (DatasetEnumerateGenerator) effectiveGenerator;
-          boolean isFirstElement = propertyIndex != null && propertyIndex == 0;
-          boolean isSecondElement = propertyIndex != null && propertyIndex == 1;
-
-          LOGGER.fine(
-              "isFirstElement: " + isFirstElement + ", isSecondElement: " + isSecondElement);
-          if (isFirstElement) {
-            return enumGen.getIndexGenerator(objSrc);
-          } else if (isSecondElement) {
-            // A receiver that may be several datasets reads an element of each, so each element's
-            // shape stays paired with its own dataset's dtype (wala/ML#1204).
-            // A dataset that does not resolve contributes the element of no known dataset.
-            DatasetEnumerateGenerator.Receivers receivers = enumGen.receivers(builder);
-            List<TensorGenerator> elements = new ArrayList<>();
-            for (TensorGenerator receiver : receivers.generators())
-              elements.add(new DatasetElementGenerator(objSrc, receiver));
-            if (receivers.partial()) elements.add(new DatasetElementGenerator(objSrc, null));
-            if (elements.size() > 1) return new CreatorJoin(source, elements);
-            return elements.isEmpty() ? new DatasetElementGenerator(objSrc, null) : elements.get(0);
-          }
-        }
-
-        // A dataset element selected by a string KEY (a dict element, `source["ids"]`), or a
-        // component of an element already selected (`element[0]["ids"]`): the selectors form a
-        // path into the dataset's element structure (wala/ML#993). An element selected by a
-        // single integer index keeps the tuple-element path below.
-        List<Object> basePath =
-            containerGenerator instanceof DatasetTupleElementGenerator selected
-                ? selected.getPath()
-                : List.of();
-        Object selector = propertyIndex != null ? (Object) propertyIndex : (Object) propertyName;
-        if (effectiveGenerator instanceof TupleElementProvider tep
-            && selector != null
-            && (!basePath.isEmpty() || propertyIndex == null)) {
-          List<Object> path = new ArrayList<>(basePath);
-          path.add(selector);
-          // Gated on the path reaching a component of the element's structure: a string that
-          // names no key, such as an attribute read on the dataset itself, is not a selector.
-          if (tep.resolvesPath(builder, path)) {
-            LOGGER.fine(() -> "Found a dataset element component at path " + path + ".");
-            return new DatasetTupleElementGenerator(objSrc, tep, path);
-          }
-          // A component already selected that is a mirrored leaf, a tensor, is subscripted as a
-          // tensor: an index reads a row of it, not the element's own position (wala/ML#164).
-          if (!basePath.isEmpty()
-              && propertyIndex != null
-              && holdsMirroredLeaf(builder, objSrc)
-              && !tep.isStructureAt(builder, basePath))
-            return new TensorElementGenerator(source, containerGenerator);
-        }
-
-        // A component already selected from an enumerated dataset's element, at a path the
-        // element's structure does not continue, is read as what it holds rather than at the
-        // element's own index: in `element[1][0]` over an enumerated dataset of tensors, `[0]`
-        // subscripts the tensor at `[1]`, not the index (wala/ML#1190).
-        if (effectiveGenerator instanceof TupleElementProvider tep
-            && propertyIndex != null
-            && (basePath.isEmpty() || !(effectiveGenerator instanceof DatasetEnumerateGenerator))) {
-          if (tep.yieldsTuple(builder)) {
-            LOGGER.fine(
-                "Found "
-                    + TupleElementProvider.class.getName()
-                    + " during property read with index "
-                    + propertyIndex
-                    + "!");
-            return new DatasetTupleElementGenerator(objSrc, tep, propertyIndex);
-          }
-        }
-
-        // `tf.split` returns a list of same-shaped pieces, and its generator is defined to
-        // describe one piece, so a subscript of the result is the piece itself; the generic
-        // `TensorElementGenerator` fallthrough would peel a real dimension (wala/ML#717).
-        // `tf.unstack` is modeled the same way: one fresh tensor stands for every piece.
-        if (effectiveGenerator instanceof Split || effectiveGenerator instanceof Unstack)
-          return effectiveGenerator;
-
-        if (containerGenerator instanceof TensorElementGenerator
-            && ((TensorElementGenerator) containerGenerator).getContainerGenerator()
-                instanceof EnumerateGenerator) {
-          EnumerateGenerator enumGen =
-              (EnumerateGenerator)
-                  ((TensorElementGenerator) containerGenerator).getContainerGenerator();
-          memberRef = propRead.getMemberRef();
-          memberRefKey =
-              builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, memberRef);
-          boolean isFirstElement = false;
-          for (InstanceKey ik :
-              withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(memberRefKey))) {
-            if (ik instanceof ConstantKey) {
-              // A `ConstantKey` can carry Python `None` as a null value (see the sibling loop
-              // above); guard it rather than dereferencing.
-              Object val = ((ConstantKey<?>) ik).getValue();
-              if (val != null && val.equals(0)) {
-                isFirstElement = true;
-                break;
-              }
-            }
-          }
-          if (isFirstElement) {
-            throw new IllegalArgumentException("First element of enumerate tuple is not a tensor.");
-          }
-          return enumGen
-              .getUnderlying(); // Return the underlying dataset generator for the second element.
-        }
-
-        // Ndarray subscript with ellipsis/newaxis only (`x[..., None]`, `x[None, ...]`,
-        // `x[None]`, etc.) — dim-adding patterns that preserve the receiver's tensor-ness.
-        // Dispatches ahead of the generic `TensorElementGenerator` fallthrough, which would
-        // incorrectly peel the receiver's first dimension for these patterns. See wala/ML#356.
-        if (NdarraySubscriptOperation.isApplicable(source, builder)) {
-          return new NdarraySubscriptOperation(source);
-        }
-
-        // The retrieved value may itself be a dataset stored in a list/tuple (e.g.
-        // `[ds_a, ds_b][0]`, or unpacking a `(train, test)` pair the `fit`-loop iterates). The
-        // def-chain resolves the container, not the dataset; recover the dataset's generator from
-        // the element at this index, preserving its transformation chain. wala/ML#648.
-        // Similar to `EachElementGet`, we check if the container generator represents elements
-        // (`Dataset`) or the tensor itself (peeling needed).
-        // Only treat a subscript/slice as a tensor-element extraction when the container is a
-        // recognized tensor/dataset producer. A `null` container generator means the base is not a
-        // tensor (e.g. a subscript-slice `x[1::2]` of an opaque `argparse` attribute), so the
-        // result is not a tensor either; dispatching `TensorElementGenerator` here would over-type
-        // it. wala/ML#656.
-        // A string-keyed subscript on a dataset element (e.g. `batch["t"]` over a
-        // dict-structured dataset) navigates the element's record structure rather than
-        // extracting a positional slice of a tensor, so no dimension is peeled (wala/ML#673). The
-        // path gate above types a key the element's structure resolves, so a key reaching here
-        // is one it does not: the component is unknown, not the union of the element's
-        // components. An element read off the iterator protocol's allocation (wala/ML#1010) is
-        // the same element.
-        if (propertyName != null
-            && propertyIndex == null
-            && !isNonTensorAttribute(propertyName)
-            && (containerGenerator instanceof DatasetElementGenerator
-                || containerGenerator instanceof DatasetIteratorElementGenerator)) {
-          return new UnresolvedComponent(source);
-        }
-
-        // A non-constant subscript member with its own tensor-producing generator is a FANCY
-        // index (integer-array or boolean-mask indexing), not an element read: `a[idx]` with
-        // `idx` an ndarray replaces the receiver's leading axis with the index's shape rather
-        // than peeling it (wala/ML#866). The scalar spelling `a[0]` keeps element semantics via
-        // the constant `propertyIndex` above: the two spellings produce the same output on a
-        // rank-2 receiver and only the peel is wrong for the array one, so the discrimination
-        // must live here. A member with no tensor evidence also keeps element semantics: a
-        // loop-counter subscript's index is int-valued and often carries no points-to evidence
-        // at all (a binop-defined counter mints no instance keys, wala/ML#805), and peeling is
-        // correct for it; this positive-evidence gate is therefore a deliberate residual, not an
-        // oversight — an index that IS an array but resolves no generator stays wrongly peeled.
-        if (propertyIndex == null
-            && propertyName == null
-            && containerGenerator != null
-            && !(containerGenerator instanceof DatasetGenerator)) {
-          PointsToSetVariable memberSrc = getPointsToSetVariable(memberRefKey, builder);
-
-          // `a[idx,]` indexes as `a[idx]` does: a one-element tuple index selects as its element.
-          // Read as an element read instead, the array index would peel the receiver's leading
-          // axis (wala/ML#1008).
-          int tupleElement = singleTupleElement(node, memberRef);
-          if (tupleElement > 0) {
-            PointsToSetVariable elementSrc =
-                getPointsToSetVariable(
-                    builder
-                        .getPointerAnalysis()
-                        .getHeapModel()
-                        .getPointerKeyForLocal(node, tupleElement),
-                    builder);
-            if (elementSrc != null) memberSrc = elementSrc;
-          }
-
-          if (memberSrc != null) {
-            TensorGenerator indexGenerator = tryGetGenerator(memberSrc, builder, visited);
-
-            if (indexGenerator != null) {
-              LOGGER.fine(
-                  () ->
-                      "Dispatching fancy-index generator for source: "
-                          + describe(source)
-                          + " with index generator: "
-                          + indexGenerator
-                          + " (wala/ML#866).");
-              return new FancyIndexGenerator(source, containerGenerator, indexGenerator);
-            }
-          }
-        }
-
-        // A receiver typed by several creators reads an element of each, so the element's shape
-        // stays paired with its own creator's dtype; an element of the join would pair every
-        // creator's shape with every creator's dtype.
-        if (containerGenerator instanceof CreatorJoin join
-            && join.getSource() == objSrc
-            && (propertyName == null || !isNonTensorAttribute(propertyName))) {
-          List<TensorGenerator> elements = new ArrayList<>();
-          for (TensorGenerator part : join.getParts())
-            elements.add(
-                part instanceof DatasetGenerator
-                    ? new DatasetElementGenerator(objSrc, part)
-                    : new TensorElementGenerator(source, part, true));
-          return new CreatorJoin(source, elements);
-        }
-
-        if (containerGenerator != null
-            && (propertyName == null || !isNonTensorAttribute(propertyName))) {
-          return (containerGenerator instanceof DatasetGenerator)
-              ? new DatasetElementGenerator(objSrc, containerGenerator)
-              : new TensorElementGenerator(source, containerGenerator);
+          if (read) return joinOf(source, parts.values());
         }
       }
     }
@@ -5230,6 +5371,351 @@ public class TensorGeneratorFactory {
       throw new IllegalArgumentException(
           "Unknown call: " + calledFunction + " for source: " + describe(source) + ".");
     }
+  }
+
+  /**
+   * What an arm of the dispatch reads.
+   *
+   * @param generator The generator it reads, or {@code null} when it reads that the value has none.
+   */
+  private record Reading(TensorGenerator generator) {}
+
+  /**
+   * The generator of a property read whose receiver has the given generator, the property-read arm
+   * of {@link #getGeneratorBody} for one generator of the receiver, so a join of what a cycle's
+   * members gave is read part by part (wala/ML#1274).
+   *
+   * @param source The read's value.
+   * @param node The node reading.
+   * @param propRead The read.
+   * @param objSrc The receiver.
+   * @param containerGenerator A generator of the receiver, or {@code null}.
+   * @param builder The propagation call graph builder.
+   * @param visited The dispatch path.
+   * @return The generator, or {@code null} when the arm gives none, so the dispatch goes on past
+   *     it.
+   * @throws IllegalArgumentException When the read is of an enumeration's index.
+   */
+  private static Reading propertyReadGenerator(
+      PointsToSetVariable source,
+      CGNode node,
+      PythonPropertyRead propRead,
+      PointsToSetVariable objSrc,
+      TensorGenerator containerGenerator,
+      PropagationCallGraphBuilder builder,
+      DispatchPath visited) {
+    TensorGenerator effectiveGenerator = containerGenerator;
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      if (effectiveGenerator instanceof DelegatingTensorGenerator dtg) {
+        TensorGenerator next = dtg.getUnderlying();
+        if (next != null && next != effectiveGenerator) {
+          effectiveGenerator = next;
+          changed = true;
+        }
+      }
+      // Only a pass-through (shuffle/map/repeat/prefetch/filter) is unwrapped, not every
+      // DatasetGenerator: other subclasses have their own shape logic (e.g.,
+      // DatasetBatchGenerator prepends a batch dim) that would be skipped.
+      if (!changed
+          && effectiveGenerator instanceof DatasetGenerator dg
+          && dg.passesReceiverThrough()) {
+        TensorGenerator receiver = dg.getReceiverGenerator(builder);
+        if (receiver != null && receiver != effectiveGenerator) {
+          effectiveGenerator = receiver;
+          changed = true;
+        }
+      }
+    }
+
+    Integer propertyIndex = null;
+    String propertyName = null;
+    int memberRef = propRead.getMemberRef();
+    PointerKey memberRefKey =
+        builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, memberRef);
+    for (InstanceKey ik :
+        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(memberRefKey))) {
+      if (ik instanceof ConstantKey) {
+        Object val = ((ConstantKey<?>) ik).getValue();
+        LOGGER.fine(
+            "Member ref constant key value: "
+                + val
+                + " (class: "
+                + (val != null ? val.getClass().getName() : "null")
+                + ")");
+        if (val instanceof Integer) {
+          propertyIndex = (Integer) val;
+        } else if (val instanceof String) {
+          propertyName = (String) val;
+          // A name that is no int keeps the index an earlier member set.
+          Integer parsed = parseIntOrNull((String) val);
+          if (parsed != null) propertyIndex = parsed;
+        } else if (val instanceof Long) {
+          propertyIndex = ((Long) val).intValue();
+        }
+      }
+    }
+
+    if (effectiveGenerator instanceof Model
+        && (propertyName != null
+            && (propertyName.equals("trainable_weights")
+                || propertyName.equals("weights")
+                || propertyName.equals("non_trainable_weights")))) {
+      return new Reading(new ModelWeightsGenerator(source, (Model) effectiveGenerator));
+    }
+
+    // The `.T` attribute reverses the axes of a tensor or ndarray, the same operation as the
+    // `transpose` method and function, which are already routed to `NpTranspose`. As a bare
+    // property read it is not a call, so it would otherwise fall through to the element-read
+    // path below and collapse the rank; route it to the transpose generator's attribute form
+    // (wala/ML#880).
+    if ("T".equals(propertyName) && containerGenerator != null) {
+      return new Reading(new NpTranspose(source, false, true));
+    }
+
+    // The enumerated element itself, not a component already selected from it, whose read the
+    // path below continues: `element[1][0]` reads the receiver's element at `[0]`, not the
+    // index (wala/ML#1190).
+    if (effectiveGenerator instanceof DatasetEnumerateGenerator
+        && !(containerGenerator instanceof DatasetTupleElementGenerator selectedComponent
+            && !selectedComponent.getPath().isEmpty())) {
+      DatasetEnumerateGenerator enumGen = (DatasetEnumerateGenerator) effectiveGenerator;
+      boolean isFirstElement = propertyIndex != null && propertyIndex == 0;
+      boolean isSecondElement = propertyIndex != null && propertyIndex == 1;
+
+      LOGGER.fine("isFirstElement: " + isFirstElement + ", isSecondElement: " + isSecondElement);
+      if (isFirstElement) {
+        return new Reading(enumGen.getIndexGenerator(objSrc));
+      } else if (isSecondElement) {
+        // A receiver that may be several datasets reads an element of each, so each element's
+        // shape stays paired with its own dataset's dtype (wala/ML#1204).
+        // A dataset that does not resolve contributes the element of no known dataset.
+        DatasetEnumerateGenerator.Receivers receivers = enumGen.receivers(builder);
+        List<TensorGenerator> elements = new ArrayList<>();
+        for (TensorGenerator receiver : receivers.generators())
+          elements.add(new DatasetElementGenerator(objSrc, receiver));
+        if (receivers.partial()) elements.add(new DatasetElementGenerator(objSrc, null));
+        if (elements.size() > 1) return new Reading(new CreatorJoin(source, elements));
+        return new Reading(
+            elements.isEmpty() ? new DatasetElementGenerator(objSrc, null) : elements.get(0));
+      }
+    }
+
+    // A dataset element selected by a string KEY (a dict element, `source["ids"]`), or a
+    // component of an element already selected (`element[0]["ids"]`): the selectors form a
+    // path into the dataset's element structure (wala/ML#993). An element selected by a
+    // single integer index keeps the tuple-element path below.
+    List<Object> basePath =
+        containerGenerator instanceof DatasetTupleElementGenerator selected
+            ? selected.getPath()
+            : List.of();
+    Object selector = propertyIndex != null ? (Object) propertyIndex : (Object) propertyName;
+    if (effectiveGenerator instanceof TupleElementProvider tep
+        && selector != null
+        && (!basePath.isEmpty() || propertyIndex == null)) {
+      List<Object> path = new ArrayList<>(basePath);
+      path.add(selector);
+      // Gated on the path reaching a component of the element's structure: a string that
+      // names no key, such as an attribute read on the dataset itself, is not a selector.
+      if (tep.resolvesPath(builder, path)) {
+        LOGGER.fine(() -> "Found a dataset element component at path " + path + ".");
+        return new Reading(new DatasetTupleElementGenerator(objSrc, tep, path));
+      }
+      // A component already selected that is a mirrored leaf, a tensor, is subscripted as a
+      // tensor: an index reads a row of it, not the element's own position (wala/ML#164).
+      if (!basePath.isEmpty()
+          && propertyIndex != null
+          && holdsMirroredLeaf(builder, objSrc)
+          && !tep.isStructureAt(builder, basePath))
+        return new Reading(new TensorElementGenerator(source, containerGenerator));
+    }
+
+    // A component already selected from an enumerated dataset's element, at a path the
+    // element's structure does not continue, is read as what it holds rather than at the
+    // element's own index: in `element[1][0]` over an enumerated dataset of tensors, `[0]`
+    // subscripts the tensor at `[1]`, not the index (wala/ML#1190).
+    if (effectiveGenerator instanceof TupleElementProvider tep
+        && propertyIndex != null
+        && (basePath.isEmpty() || !(effectiveGenerator instanceof DatasetEnumerateGenerator))) {
+      if (tep.yieldsTuple(builder)) {
+        LOGGER.fine(
+            "Found "
+                + TupleElementProvider.class.getName()
+                + " during property read with index "
+                + propertyIndex
+                + "!");
+        return new Reading(new DatasetTupleElementGenerator(objSrc, tep, propertyIndex));
+      }
+    }
+
+    // `tf.split` returns a list of same-shaped pieces, and its generator is defined to
+    // describe one piece, so a subscript of the result is the piece itself; the generic
+    // `TensorElementGenerator` fallthrough would peel a real dimension (wala/ML#717).
+    // `tf.unstack` is modeled the same way: one fresh tensor stands for every piece.
+    if (effectiveGenerator instanceof Split || effectiveGenerator instanceof Unstack)
+      return new Reading(effectiveGenerator);
+
+    if (containerGenerator instanceof TensorElementGenerator
+        && ((TensorElementGenerator) containerGenerator).getContainerGenerator()
+            instanceof EnumerateGenerator) {
+      EnumerateGenerator enumGen =
+          (EnumerateGenerator)
+              ((TensorElementGenerator) containerGenerator).getContainerGenerator();
+      memberRef = propRead.getMemberRef();
+      memberRefKey =
+          builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, memberRef);
+      boolean isFirstElement = false;
+      for (InstanceKey ik :
+          withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(memberRefKey))) {
+        if (ik instanceof ConstantKey) {
+          // A `ConstantKey` can carry Python `None` as a null value (see the sibling loop
+          // above); guard it rather than dereferencing.
+          Object val = ((ConstantKey<?>) ik).getValue();
+          if (val != null && val.equals(0)) {
+            isFirstElement = true;
+            break;
+          }
+        }
+      }
+      if (isFirstElement) {
+        throw new IllegalArgumentException("First element of enumerate tuple is not a tensor.");
+      }
+      return new Reading(
+          enumGen
+              .getUnderlying()); // Return the underlying dataset generator for the second element.
+    }
+
+    // Ndarray subscript with ellipsis/newaxis only (`x[..., None]`, `x[None, ...]`,
+    // `x[None]`, etc.) — dim-adding patterns that preserve the receiver's tensor-ness.
+    // Dispatches ahead of the generic `TensorElementGenerator` fallthrough, which would
+    // incorrectly peel the receiver's first dimension for these patterns. See wala/ML#356.
+    if (NdarraySubscriptOperation.isApplicable(source, builder)) {
+      return new Reading(new NdarraySubscriptOperation(source));
+    }
+
+    // The retrieved value may itself be a dataset stored in a list/tuple (e.g.
+    // `[ds_a, ds_b][0]`, or unpacking a `(train, test)` pair the `fit`-loop iterates). The
+    // def-chain resolves the container, not the dataset; recover the dataset's generator from
+    // the element at this index, preserving its transformation chain. wala/ML#648.
+    // Similar to `EachElementGet`, we check if the container generator represents elements
+    // (`Dataset`) or the tensor itself (peeling needed).
+    // Only treat a subscript/slice as a tensor-element extraction when the container is a
+    // recognized tensor/dataset producer. A `null` container generator means the base is not a
+    // tensor (e.g. a subscript-slice `x[1::2]` of an opaque `argparse` attribute), so the
+    // result is not a tensor either; dispatching `TensorElementGenerator` here would over-type
+    // it. wala/ML#656.
+    // A string-keyed subscript on a dataset element (e.g. `batch["t"]` over a
+    // dict-structured dataset) navigates the element's record structure rather than
+    // extracting a positional slice of a tensor, so no dimension is peeled (wala/ML#673). The
+    // path gate above types a key the element's structure resolves, so a key reaching here
+    // is one it does not: the component is unknown, not the union of the element's
+    // components. An element read off the iterator protocol's allocation (wala/ML#1010) is
+    // the same element.
+    if (propertyName != null
+        && propertyIndex == null
+        && !isNonTensorAttribute(propertyName)
+        && (containerGenerator instanceof DatasetElementGenerator
+            || containerGenerator instanceof DatasetIteratorElementGenerator)) {
+      return new Reading(new UnresolvedComponent(source));
+    }
+
+    // A non-constant subscript member with its own tensor-producing generator is a FANCY
+    // index (integer-array or boolean-mask indexing), not an element read: `a[idx]` with
+    // `idx` an ndarray replaces the receiver's leading axis with the index's shape rather
+    // than peeling it (wala/ML#866). The scalar spelling `a[0]` keeps element semantics via
+    // the constant `propertyIndex` above: the two spellings produce the same output on a
+    // rank-2 receiver and only the peel is wrong for the array one, so the discrimination
+    // must live here. A member with no tensor evidence also keeps element semantics: a
+    // loop-counter subscript's index is int-valued and often carries no points-to evidence
+    // at all (a binop-defined counter mints no instance keys, wala/ML#805), and peeling is
+    // correct for it; this positive-evidence gate is therefore a deliberate residual, not an
+    // oversight — an index that IS an array but resolves no generator stays wrongly peeled.
+    if (propertyIndex == null
+        && propertyName == null
+        && containerGenerator != null
+        && !(containerGenerator instanceof DatasetGenerator)) {
+      PointsToSetVariable memberSrc = getPointsToSetVariable(memberRefKey, builder);
+
+      // `a[idx,]` indexes as `a[idx]` does: a one-element tuple index selects as its element.
+      // Read as an element read instead, the array index would peel the receiver's leading
+      // axis (wala/ML#1008).
+      int tupleElement = singleTupleElement(node, memberRef);
+      if (tupleElement > 0) {
+        PointsToSetVariable elementSrc =
+            getPointsToSetVariable(
+                builder
+                    .getPointerAnalysis()
+                    .getHeapModel()
+                    .getPointerKeyForLocal(node, tupleElement),
+                builder);
+        if (elementSrc != null) memberSrc = elementSrc;
+      }
+
+      if (memberSrc != null) {
+        long reads = visited.cycleReads();
+        TensorGenerator indexGenerator = tryGetGenerator(memberSrc, builder, visited);
+
+        if (indexGenerator != null) {
+          LOGGER.fine(
+              () ->
+                  "Dispatching fancy-index generator for source: "
+                      + describe(source)
+                      + " with index generator: "
+                      + indexGenerator
+                      + " (wala/ML#866).");
+          FancyIndexGenerator fancy =
+              new FancyIndexGenerator(source, containerGenerator, indexGenerator);
+          if (visited.cycleReads() == reads) return new Reading(fancy);
+          // An index that reached a member of a cycle would have had no generator on a path that
+          // cut it, so the read is the element read as well (wala/ML#1274).
+          countCycleJoin(builder);
+          return new Reading(
+              joinOf(source, fancy, elementRead(source, objSrc, containerGenerator, propertyName)));
+        }
+      }
+    }
+    TensorGenerator element = elementRead(source, objSrc, containerGenerator, propertyName);
+    return element == null ? null : new Reading(element);
+  }
+
+  /**
+   * The generator of a property read as an element of its receiver, the property-read arm's last
+   * reading.
+   *
+   * @param source The read's value.
+   * @param objSrc The receiver.
+   * @param containerGenerator A generator of the receiver, or {@code null}.
+   * @param propertyName The name read, or {@code null} when the member is no constant string.
+   * @return The generator, or {@code null} when the read is no element read of a tensor.
+   */
+  private static TensorGenerator elementRead(
+      PointsToSetVariable source,
+      PointsToSetVariable objSrc,
+      TensorGenerator containerGenerator,
+      String propertyName) {
+    // A receiver typed by several creators reads an element of each, so the element's shape
+    // stays paired with its own creator's dtype; an element of the join would pair every
+    // creator's shape with every creator's dtype.
+    if (containerGenerator instanceof CreatorJoin join
+        && join.getSource() == objSrc
+        && (propertyName == null || !isNonTensorAttribute(propertyName))) {
+      List<TensorGenerator> elements = new ArrayList<>();
+      for (TensorGenerator part : join.getParts())
+        elements.add(
+            part instanceof DatasetGenerator
+                ? new DatasetElementGenerator(objSrc, part)
+                : new TensorElementGenerator(source, part, true));
+      return new CreatorJoin(source, elements);
+    }
+
+    if (containerGenerator != null
+        && (propertyName == null || !isNonTensorAttribute(propertyName))) {
+      return (containerGenerator instanceof DatasetGenerator)
+          ? new DatasetElementGenerator(objSrc, containerGenerator)
+          : new TensorElementGenerator(source, containerGenerator);
+    }
+    return null;
   }
 
   /**

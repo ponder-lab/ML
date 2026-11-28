@@ -53,6 +53,14 @@ public class CreatorJoin extends TensorGenerator {
   private final List<TensorGenerator> parts;
 
   /**
+   * The evaluation keys of the parts when this join is of what a cycle's members gave
+   * (wala/ML#1274), rather than of a value's creators, so an arm that chooses by a generator's
+   * class reads each part instead, or {@code null}. Such a join is anchored at a value whose own
+   * generator may be a different join, so the parts tell its evaluations apart.
+   */
+  private Set<Object> cycleParts;
+
+  /**
    * Constructs the join of the given generators, anchored at the value they are the creators of.
    *
    * @param source The value's {@link PointsToSetVariable}.
@@ -70,6 +78,32 @@ public class CreatorJoin extends TensorGenerator {
    */
   public List<TensorGenerator> getParts() {
     return this.parts;
+  }
+
+  /**
+   * Marks this join as one of what a cycle's members gave.
+   *
+   * @return This join.
+   */
+  CreatorJoin ofCycle() {
+    Set<Object> keys = HashSetFactory.make();
+    for (TensorGenerator part : this.parts) keys.add(evaluationKey(part));
+    this.cycleParts = keys;
+    return this;
+  }
+
+  /**
+   * Whether this join is of what a cycle's members gave ({@link #ofCycle()}).
+   *
+   * @return {@code true} iff it is.
+   */
+  boolean isOfCycle() {
+    return this.cycleParts != null;
+  }
+
+  @Override
+  protected Object operationDiscriminator() {
+    return this.cycleParts;
   }
 
   /**

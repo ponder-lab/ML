@@ -120,8 +120,11 @@ final class DispatchPath {
   /** The members of the component the last source left completed, or {@code null}. */
   private List<PointsToSetVariable> component;
 
-  /** How many times a dispatch on this path read an entry of a component being solved. */
-  private long tableReads;
+  /**
+   * How many times a dispatch on this path was cut at a source or read an entry of a component
+   * being solved.
+   */
+  private long cycleReads;
 
   /** How many sources this walk has entered. */
   private int entered;
@@ -166,6 +169,7 @@ final class DispatchPath {
     Frame entered = this.frames.get(source);
     Integer completed = entered == null ? this.open.get(source) : null;
     if (entered != null || completed != null) {
+      this.cycleReads++;
       REACHED_ON_THREAD.get()[0]++;
       int index = entered != null ? entered.index : completed;
       if (top != null) {
@@ -212,7 +216,7 @@ final class DispatchPath {
    * @return A copy of its entry, or {@code null} while it has none.
    */
   TensorGenerator entry(PointsToSetVariable source) {
-    this.tableReads++;
+    this.cycleReads++;
     REACHED_ON_THREAD.get()[0]++;
     for (int depth = this.tables.size() - 1; depth >= 0; depth--) {
       Map<PointsToSetVariable, TensorGenerator> table = this.tables.get(depth);
@@ -230,13 +234,16 @@ final class DispatchPath {
   }
 
   /**
-   * How many times a dispatch on this path has read an entry of a component being solved, so an arm
-   * can tell whether a candidate it dispatched read one.
+   * How many times a dispatch on this path was cut at a source or read an entry of a component
+   * being solved, so an arm can tell whether a candidate it dispatched reached a member of the
+   * component its own source is in. A cut lowers the number every dispatch on the path above it
+   * reached, so the arm's source is in the cut source's component, and an entry is read only while
+   * the arm's source is a member of a component being solved or is walked from one.
    *
    * @return The count.
    */
-  long tableReads() {
-    return this.tableReads;
+  long cycleReads() {
+    return this.cycleReads;
   }
 
   /**
