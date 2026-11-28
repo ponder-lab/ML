@@ -62,6 +62,12 @@ public class TestDispatchCycles extends AbstractTensorTest {
    */
   private static final String SHARED_HELPER_CYCLE = "tf2_test_dispatch_shared_helper_cycle.py";
 
+  /**
+   * A recursive function that returns its recursive call's result through a constant index into a
+   * tuple literal.
+   */
+  private static final String INDEX_CYCLE = "tf2_test_dispatch_index_cycle.py";
+
   /** The seeds of the orders other than the pointer analysis's and its reverse to dispatch in. */
   private static final int[] SHUFFLES = {1, 7, 42};
 
@@ -202,6 +208,23 @@ public class TestDispatchCycles extends AbstractTensorTest {
     this.assertSameReadingsInEitherOrder(SHARED_HELPER_CYCLE);
   }
 
+  /** The result is the argument's tensor. */
+  @Test
+  public void testIndexCycle() throws ClassHierarchyException, CancelException, IOException {
+    test(INDEX_CYCLE, "consume", 1, 1, Map.of(2, Set.of(TENSOR_2_FLOAT32)));
+  }
+
+  /**
+   * As {@link #testReturnCycleDispatchOrder()}, for the read at a constant index whose candidates
+   * reach the cycle and are joined with the rest of the property-read arm.
+   *
+   * @throws Exception On analysis failure.
+   */
+  @Test
+  public void testIndexCycleDispatchOrder() throws Exception {
+    this.assertSameReadingsInEitherOrder(INDEX_CYCLE);
+  }
+
   /**
    * The call site joins the callee that reaches the cycle rather than taking it, while a fixture
    * with no choice among candidates in its cycle joins none.
@@ -231,7 +254,8 @@ public class TestDispatchCycles extends AbstractTensorTest {
             MUTUAL_RECURSION,
             CALLEE_CYCLE,
             NESTED_CYCLE_CALLEE,
-            SHARED_HELPER_CYCLE))
+            SHARED_HELPER_CYCLE,
+            INDEX_CYCLE))
       assertEquals(
           fixture, 0, this.analyze(fixture, builder -> TensorGeneratorFactory.solves(builder)[2]));
   }
