@@ -56,6 +56,12 @@ public class TestDispatchCycles extends AbstractTensorTest {
    */
   private static final String NESTED_CYCLE_CALLEE = "tf2_test_dispatch_nested_cycle_callee.py";
 
+  /**
+   * A call site whose two callees each call a helper that calls back into the caller, the second
+   * through a function of its own.
+   */
+  private static final String SHARED_HELPER_CYCLE = "tf2_test_dispatch_shared_helper_cycle.py";
+
   /** The seeds of the orders other than the pointer analysis's and its reverse to dispatch in. */
   private static final int[] SHUFFLES = {1, 7, 42};
 
@@ -183,6 +189,17 @@ public class TestDispatchCycles extends AbstractTensorTest {
   @Test
   public void testNestedCycleCalleeDispatchOrder() throws Exception {
     this.assertSameReadingsInEitherOrder(NESTED_CYCLE_CALLEE);
+  }
+
+  /**
+   * As {@link #testReturnCycleDispatchOrder()}, for the callees that reach their caller's cycle
+   * through a shared helper.
+   *
+   * @throws Exception On analysis failure.
+   */
+  @Test
+  public void testSharedHelperCycleDispatchOrder() throws Exception {
+    this.assertSameReadingsInEitherOrder(SHARED_HELPER_CYCLE);
   }
 
   /**

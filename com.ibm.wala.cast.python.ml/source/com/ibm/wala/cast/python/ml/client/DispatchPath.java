@@ -117,6 +117,13 @@ final class DispatchPath {
   /** The tables of the components being solved, by depth, the outermost first. */
   private final List<Map<PointsToSetVariable, TensorGenerator>> tables = new ArrayList<>();
 
+  /**
+   * The sources a dispatch on this path was cut at, in order, so an arm can tell whether a
+   * candidate it dispatched reached the arm's component ({@link #reachedSince}). Cleared when the
+   * path is empty, since no arm is then dispatching.
+   */
+  private final List<PointsToSetVariable> cutAt = new ArrayList<>();
+
   /** The members of the component the last source left completed, or {@code null}. */
   private List<PointsToSetVariable> component;
 
@@ -163,6 +170,7 @@ final class DispatchPath {
     Frame entered = this.frames.get(source);
     Integer completed = entered == null ? this.open.get(source) : null;
     if (entered != null || completed != null) {
+      this.cutAt.add(source);
       REACHED_ON_THREAD.get()[0]++;
       int index = entered != null ? entered.index : completed;
       if (top != null) {
@@ -226,54 +234,53 @@ final class DispatchPath {
   }
 
   /**
-   * What the dispatch now on top of the path had reached before an arm of it dispatched a
-   * candidate, which {@link #mark} set aside so that {@link #reachedSince} reads the candidate's
-   * alone.
+   * Where an arm of the dispatch now on top of the path started dispatching a candidate, so {@link
+   * #reachedSince} reads the candidate's own reach.
    *
    * @param frame The dispatch's frame.
-   * @param low The lowest number it had reached.
-   * @param cycles Whether a dispatch had reached its own number.
-   * @param tableDepth The depth of the outermost component whose entry it had read.
-   * @param depth The depth of the innermost component being solved when the candidate was
-   *     dispatched.
+   * @param cuts How many cuts the path had made.
+   * @param tableDepth The depth of the outermost component whose entry the dispatch had read, which
+   *     {@link #mark} set aside.
+   * @param depth The depth of the innermost component being solved.
    */
-  record Mark(Frame frame, int low, boolean cycles, int tableDepth, int depth) {}
+  record Mark(Frame frame, int cuts, int tableDepth, int depth) {}
 
   /**
    * Starts the dispatch of a candidate by an arm of the dispatch now on top of the path, so {@link
-   * #reachedSince} can tell whether the candidate reached the component that dispatch is in. What
-   * the dispatch reached so far is set aside, so an earlier candidate's reach is not read as this
-   * one's.
+   * #reachedSince} can tell whether the candidate reached the component that dispatch is in.
    *
    * @return The mark, or {@code null} when the path is empty.
    */
   Mark mark() {
     Frame top = this.path.peek();
     if (top == null) return null;
-    Mark ret = new Mark(top, top.low, top.cycles, top.tableDepth, this.tables.size() - 1);
-    top.low = top.index;
-    top.cycles = false;
+    Mark ret = new Mark(top, this.cutAt.size(), top.tableDepth, this.tables.size() - 1);
     top.tableDepth = Integer.MAX_VALUE;
     return ret;
   }
 
   /**
-   * Whether the candidate dispatched since a mark reached the component of the dispatch that
-   * dispatched it: the candidate was cut at that dispatch's source or at one entered before it, or
-   * read an entry of the component being solved when it was dispatched, or of one enclosing it. A
-   * cut or an entry inside a component that completed within the candidate's own dispatch does not
-   * count, since that component's sources do not reach the arm's. What the mark set aside is
-   * restored.
+   * Whether the candidate dispatched since a mark, now returned, reached the component of the
+   * dispatch that dispatched it: it was cut at a source still on the path or still in a component
+   * still open, or it read an entry of the component being solved when it was dispatched, or of one
+   * enclosing it. Every component that completed within the candidate's own dispatch has left the
+   * path and closed, so a source still open is in a component whose first source is the arm's or
+   * one before it, which the arm's source is then in. Read off the cuts' sources rather than the
+   * numbers the cuts lowered, since a cut at an open source lowers to that source's number, not to
+   * that of its component's first source. What the mark set aside is restored.
    *
    * @param mark The mark, or {@code null}.
    * @return {@code true} iff the candidate reached the component.
    */
   boolean reachedSince(Mark mark) {
     if (mark == null) return false;
+    boolean ret = false;
+    for (int i = mark.cuts(); i < this.cutAt.size() && !ret; i++) {
+      PointsToSetVariable source = this.cutAt.get(i);
+      ret = this.frames.containsKey(source) || this.open.containsKey(source);
+    }
     Frame frame = mark.frame();
-    boolean ret = frame.low < frame.index || frame.cycles || frame.tableDepth <= mark.depth();
-    frame.low = Math.min(frame.low, mark.low());
-    frame.cycles |= mark.cycles();
+    ret |= frame.tableDepth <= mark.depth();
     frame.tableDepth = Math.min(frame.tableDepth, mark.tableDepth());
     return ret;
   }
@@ -444,6 +451,7 @@ final class DispatchPath {
     assert frame.source == source : "Leaving " + source + " under " + frame.source + ".";
     this.frames.remove(source);
     RESOLVING.get().computeIfPresent(source, (s, paths) -> paths == 1 ? null : paths - 1);
+    if (this.path.isEmpty()) this.cutAt.clear();
     return frame;
   }
 }
