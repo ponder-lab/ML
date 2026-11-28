@@ -44,8 +44,9 @@ public class TestGeneratorDispatchMemo extends AbstractTensorTest {
 
   /**
    * Two functions whose results flow into each other. A dispatch of either result reaches the other
-   * and comes back to its own, where it is cut; the other's dispatch, made during it, holds only
-   * for that path, since dispatched first it would resolve the first and cut itself.
+   * and comes back to its own, so the two form a component, which a dispatch afresh solves as the
+   * memoized one does (wala/ML#1274): both give the component's one answer, whichever result is
+   * dispatched first.
    */
   @Test
   public void testMutualRecursion()

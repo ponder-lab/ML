@@ -49,6 +49,15 @@ public class FancyIndexGenerator extends TensorGenerator implements DelegatingTe
     return containerGenerator;
   }
 
+  /**
+   * The index's generator.
+   *
+   * @return The generator.
+   */
+  TensorGenerator getIndexGenerator() {
+    return indexGenerator;
+  }
+
   @Override
   public String toString() {
     return "FancyIndexGenerator(" + containerGenerator + " indexed by " + indexGenerator + ")";
