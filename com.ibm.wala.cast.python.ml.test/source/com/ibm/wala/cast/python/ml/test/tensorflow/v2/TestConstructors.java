@@ -919,6 +919,26 @@ public class TestConstructors extends AbstractTensorTest {
   }
 
   /**
+   * An {@code np.array} of a list whose elements are assigned in a {@code try} whose bare {@code
+   * except} continues the loop. The exception reaches the list's points-to set as a key with no
+   * allocation site, and the type feed of {@link NpArray} threw on it outside the worklist
+   * resolver, so the analysis failed (wala/ML#1357). The result's dtype is the {@code "float32"}
+   * argument's.
+   *
+   * <p>TODO: wala/ML#1358, expecting {@code [Unresolved, 10] of float32}.
+   */
+  @Test
+  public void testNpArrayExceptContinue()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_array_except_continue.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
    * Pins {@link NpOnes} directly (isolated from the {@code tf.constant} bridge of {@link
    * #testConstantFromNumpy}): {@code consume_ones(x)} where {@code x = np.ones((2, 3),
    * dtype=np.float32)} should yield {@code (2, 3) float32} &mdash; shape from the shape-tuple
