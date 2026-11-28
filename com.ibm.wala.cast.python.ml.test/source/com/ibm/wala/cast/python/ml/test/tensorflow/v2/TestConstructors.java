@@ -939,6 +939,24 @@ public class TestConstructors extends AbstractTensorTest {
   }
 
   /**
+   * As {@link #testNpArrayExceptContinue()}, through a NumPy function built on {@code np.array}:
+   * the dtype read of its argument, which its type feed declares from, threw on the exception's key
+   * (wala/ML#1357). The read takes the exception as a member of unknown dtype.
+   *
+   * <p>TODO: wala/ML#1359, expecting {@code [Unresolved] of float64} alone.
+   */
+  @Test
+  public void testNpRepeatExceptContinue()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_repeat_except_continue.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_FLOAT64, TENSOR_UNRESOLVED_UNKNOWN_DTYPE)));
+  }
+
+  /**
    * Pins {@link NpOnes} directly (isolated from the {@code tf.constant} bridge of {@link
    * #testConstantFromNumpy}): {@code consume_ones(x)} where {@code x = np.ones((2, 3),
    * dtype=np.float32)} should yield {@code (2, 3) float32} &mdash; shape from the shape-tuple

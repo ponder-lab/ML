@@ -396,9 +396,8 @@ public class SliceBuiltinOperation extends TensorGenerator {
           withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
       if (pts == null || pts.isEmpty()) continue;
       for (InstanceKey ik : pts) {
-        // A member with no allocation site is no `tf.newaxis`; the type feed reads this too,
-        // outside
-        // the resolver (wala/ML#1357).
+        // A member with no allocation site is no `tf.newaxis`. The type feed reads this too,
+        // outside the resolver (wala/ML#1357).
         AllocationSiteInNode asin = findAllocationSiteInNode(ik);
         if (asin != null && asin.concreteType().getReference().equals(TensorFlowTypes.NEWAXIS)) {
           count++;
@@ -806,9 +805,8 @@ public class SliceBuiltinOperation extends TensorGenerator {
         else if (v == null) newaxis = true; // `None` is `np.newaxis`.
         else return null; // integer/other — not special.
       } else {
-        // A member with no allocation site is no `tf.newaxis`; the type feed reads this too,
-        // outside
-        // the resolver (wala/ML#1357).
+        // A member with no allocation site is no `tf.newaxis`. The type feed reads this too,
+        // outside the resolver (wala/ML#1357).
         AllocationSiteInNode asin = findAllocationSiteInNode(ik);
         if (asin != null && asin.concreteType().getReference().equals(TensorFlowTypes.NEWAXIS))
           newaxis = true;

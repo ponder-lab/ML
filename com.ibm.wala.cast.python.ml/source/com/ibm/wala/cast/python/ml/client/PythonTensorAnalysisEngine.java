@@ -4861,7 +4861,16 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
         } catch (IllegalArgumentException e) {
           continue;
         }
-        TensorGenerator.TypeFeed feed = generator.getTypeFeed(builder);
+        // A feed is declared here, outside the worklist resolver, which takes what a generator's
+        // reads throw as no reading. A feed whose reads throw declares none, so the seed stays as
+        // read rather than the analysis failing (wala/ML#1357).
+        TensorGenerator.TypeFeed feed;
+        try {
+          feed = generator.getTypeFeed(builder);
+        } catch (IllegalArgumentException e) {
+          LOGGER.log(Level.FINE, e, () -> "No type feed for " + describe(src) + ".");
+          continue;
+        }
         if (feed == null) continue;
         if (mode == TensorTypeAnalysis.FeedMode.SHAPE_FILL
             && feed.kind() == TensorGenerator.TypeFeedKind.DTYPE_ONLY) continue;
