@@ -54,7 +54,7 @@ final class DispatchPath {
       ThreadLocal.withInitial(() -> new long[1]);
 
   /** A source on the path. */
-  private static final class Frame {
+  static final class Frame {
 
     /** The source. */
     private final PointsToSetVariable source;
@@ -120,12 +120,6 @@ final class DispatchPath {
   /** The members of the component the last source left completed, or {@code null}. */
   private List<PointsToSetVariable> component;
 
-  /**
-   * How many times a dispatch on this path was cut at a source or read an entry of a component
-   * being solved.
-   */
-  private long cycleReads;
-
   /** How many sources this walk has entered. */
   private int entered;
 
@@ -169,7 +163,6 @@ final class DispatchPath {
     Frame entered = this.frames.get(source);
     Integer completed = entered == null ? this.open.get(source) : null;
     if (entered != null || completed != null) {
-      this.cycleReads++;
       REACHED_ON_THREAD.get()[0]++;
       int index = entered != null ? entered.index : completed;
       if (top != null) {
@@ -216,7 +209,6 @@ final class DispatchPath {
    * @return A copy of its entry, or {@code null} while it has none.
    */
   TensorGenerator entry(PointsToSetVariable source) {
-    this.cycleReads++;
     REACHED_ON_THREAD.get()[0]++;
     for (int depth = this.tables.size() - 1; depth >= 0; depth--) {
       Map<PointsToSetVariable, TensorGenerator> table = this.tables.get(depth);
@@ -234,16 +226,56 @@ final class DispatchPath {
   }
 
   /**
-   * How many times a dispatch on this path was cut at a source or read an entry of a component
-   * being solved, so an arm can tell whether a candidate it dispatched reached a member of the
-   * component its own source is in. A cut lowers the number every dispatch on the path above it
-   * reached, so the arm's source is in the cut source's component, and an entry is read only while
-   * the arm's source is a member of a component being solved or is walked from one.
+   * What the dispatch now on top of the path had reached before an arm of it dispatched a
+   * candidate, which {@link #mark} set aside so that {@link #reachedSince} reads the candidate's
+   * alone.
    *
-   * @return The count.
+   * @param frame The dispatch's frame.
+   * @param low The lowest number it had reached.
+   * @param cycles Whether a dispatch had reached its own number.
+   * @param tableDepth The depth of the outermost component whose entry it had read.
+   * @param depth The depth of the innermost component being solved when the candidate was
+   *     dispatched.
    */
-  long cycleReads() {
-    return this.cycleReads;
+  record Mark(Frame frame, int low, boolean cycles, int tableDepth, int depth) {}
+
+  /**
+   * Starts the dispatch of a candidate by an arm of the dispatch now on top of the path, so {@link
+   * #reachedSince} can tell whether the candidate reached the component that dispatch is in. What
+   * the dispatch reached so far is set aside, so an earlier candidate's reach is not read as this
+   * one's.
+   *
+   * @return The mark, or {@code null} when the path is empty.
+   */
+  Mark mark() {
+    Frame top = this.path.peek();
+    if (top == null) return null;
+    Mark ret = new Mark(top, top.low, top.cycles, top.tableDepth, this.tables.size() - 1);
+    top.low = top.index;
+    top.cycles = false;
+    top.tableDepth = Integer.MAX_VALUE;
+    return ret;
+  }
+
+  /**
+   * Whether the candidate dispatched since a mark reached the component of the dispatch that
+   * dispatched it: the candidate was cut at that dispatch's source or at one entered before it, or
+   * read an entry of the component being solved when it was dispatched, or of one enclosing it. A
+   * cut or an entry inside a component that completed within the candidate's own dispatch does not
+   * count, since that component's sources do not reach the arm's. What the mark set aside is
+   * restored.
+   *
+   * @param mark The mark, or {@code null}.
+   * @return {@code true} iff the candidate reached the component.
+   */
+  boolean reachedSince(Mark mark) {
+    if (mark == null) return false;
+    Frame frame = mark.frame();
+    boolean ret = frame.low < frame.index || frame.cycles || frame.tableDepth <= mark.depth();
+    frame.low = Math.min(frame.low, mark.low());
+    frame.cycles |= mark.cycles();
+    frame.tableDepth = Math.min(frame.tableDepth, mark.tableDepth());
+    return ret;
   }
 
   /**

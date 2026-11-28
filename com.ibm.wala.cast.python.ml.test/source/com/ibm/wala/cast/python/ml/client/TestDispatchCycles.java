@@ -50,6 +50,12 @@ public class TestDispatchCycles extends AbstractTensorTest {
    */
   private static final String CALLEE_CYCLE = "tf2_test_dispatch_callee_cycle.py";
 
+  /**
+   * A call site whose callees are a function whose return comes from a recursion of its own and a
+   * base function.
+   */
+  private static final String NESTED_CYCLE_CALLEE = "tf2_test_dispatch_nested_cycle_callee.py";
+
   /** The seeds of the orders other than the pointer analysis's and its reverse to dispatch in. */
   private static final int[] SHUFFLES = {1, 7, 42};
 
@@ -153,6 +159,30 @@ public class TestDispatchCycles extends AbstractTensorTest {
   @Test
   public void testCalleeCycleDispatchOrder() throws Exception {
     this.assertSameReadingsInEitherOrder(CALLEE_CYCLE);
+  }
+
+  /**
+   * A subscript of either result reads a row of the recursion's tensor alone, whichever value the
+   * walk entered first. Counting a cut inside the recursion as the call's own, the call joined the
+   * base function's tensor when the walk entered the call first, and not when it entered the
+   * recursion first.
+   *
+   * <p>TODO: wala/ML#1356, expecting {@code {SCALAR_TENSOR_OF_FLOAT32, TENSOR_3_INT32}}.
+   */
+  @Test
+  public void testNestedCycleCallee() throws ClassHierarchyException, CancelException, IOException {
+    test(NESTED_CYCLE_CALLEE, "consume", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /**
+   * As {@link #testReturnCycleDispatchOrder()}, for the call whose first callee holds a cycle of
+   * its own.
+   *
+   * @throws Exception On analysis failure.
+   */
+  @Test
+  public void testNestedCycleCalleeDispatchOrder() throws Exception {
+    this.assertSameReadingsInEitherOrder(NESTED_CYCLE_CALLEE);
   }
 
   /**
