@@ -61,3 +61,25 @@ def copy_both(x, index):
 
 _, copied_index = copy_both(features, graph_index)
 consume_copied_index(copied_index)
+
+
+def consume_ringed_index(t):
+    assert t.dtype == np.int32 and t.shape == (5,)
+
+
+def ring_f(data, n):
+    if n > 0:
+        return ring_g(data, n - 1)
+    return to_numpy(data)
+
+
+def ring_g(data, n):
+    return ring_f(data, n)
+
+
+def ring_both(x, index):
+    return ring_f(x, 2), ring_f(index, 2)
+
+
+_, ringed_index = ring_both(features, graph_index)
+consume_ringed_index(ringed_index)
