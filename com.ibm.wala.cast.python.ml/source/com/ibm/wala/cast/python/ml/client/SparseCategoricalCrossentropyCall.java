@@ -1,7 +1,7 @@
 package com.ibm.wala.cast.python.ml.client;
 
 import static com.ibm.wala.cast.python.types.PythonTypes.Root;
-import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
+import static com.ibm.wala.cast.python.util.Util.findAllocationSiteInNode;
 import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
 
@@ -180,7 +180,9 @@ public class SparseCategoricalCrossentropyCall extends TensorGenerator {
     if (selfPts == null) return Reduction.UNRESOLVED;
     Reduction ret = null;
     for (InstanceKey selfIk : selfPts) {
-      AllocationSiteInNode selfAsin = getAllocationSiteInNode(selfIk);
+      // A member with no allocation site is no instance of the loss. The type feed reads this too,
+      // outside the resolver (wala/ML#1357).
+      AllocationSiteInNode selfAsin = findAllocationSiteInNode(selfIk);
       if (selfAsin == null) continue;
       Reduction ofInstance = this.reductionOf(builder, selfAsin);
       if (ret == null) ret = ofInstance;

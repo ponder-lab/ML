@@ -2,6 +2,7 @@ package com.ibm.wala.cast.python.ml.client;
 
 import static com.ibm.wala.cast.python.ml.client.Loggables.describe;
 import static com.ibm.wala.cast.python.types.PythonTypes.ELLIPSIS;
+import static com.ibm.wala.cast.python.util.Util.findAllocationSiteInNode;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
 import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
 
@@ -357,7 +358,9 @@ public class SliceBuiltinOperation extends TensorGenerator {
             .getPointerKeyForLocal(view.callerNode(), view.receiverVn());
     for (InstanceKey member :
         withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(receiver))) {
-      AllocationSiteInNode site = getAllocationSiteInNode(member);
+      // A member with no allocation site is no container, and a type feed is declared outside the
+      // resolver, which would catch a throw (wala/ML#1357).
+      AllocationSiteInNode site = findAllocationSiteInNode(member);
       if (site == null) continue;
       TypeReference type = site.concreteType().getReference();
       if (type.equals(PythonTypes.tuple)
@@ -393,7 +396,9 @@ public class SliceBuiltinOperation extends TensorGenerator {
           withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
       if (pts == null || pts.isEmpty()) continue;
       for (InstanceKey ik : pts) {
-        AllocationSiteInNode asin = getAllocationSiteInNode(ik);
+        // A member with no allocation site is no `tf.newaxis`. The type feed reads this too,
+        // outside the resolver (wala/ML#1357).
+        AllocationSiteInNode asin = findAllocationSiteInNode(ik);
         if (asin != null && asin.concreteType().getReference().equals(TensorFlowTypes.NEWAXIS)) {
           count++;
           break;
@@ -800,7 +805,9 @@ public class SliceBuiltinOperation extends TensorGenerator {
         else if (v == null) newaxis = true; // `None` is `np.newaxis`.
         else return null; // integer/other — not special.
       } else {
-        AllocationSiteInNode asin = getAllocationSiteInNode(ik);
+        // A member with no allocation site is no `tf.newaxis`. The type feed reads this too,
+        // outside the resolver (wala/ML#1357).
+        AllocationSiteInNode asin = findAllocationSiteInNode(ik);
         if (asin != null && asin.concreteType().getReference().equals(TensorFlowTypes.NEWAXIS))
           newaxis = true;
         else return null;

@@ -1,6 +1,6 @@
 package com.ibm.wala.cast.python.ml.client;
 
-import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
+import static com.ibm.wala.cast.python.util.Util.findAllocationSiteInNode;
 import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
 
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
@@ -143,7 +143,9 @@ abstract class NpArrayFunction extends NpArray {
     if (pts != null)
       for (InstanceKey ik : pts) {
         if (ik instanceof ConstantKey) return ret;
-        AllocationSiteInNode asin = getAllocationSiteInNode(ik);
+        // A member with no allocation site, as the exception a bare `except` catches, is no list or
+        // tuple. The type feed reads this too, outside the resolver (wala/ML#1357).
+        AllocationSiteInNode asin = findAllocationSiteInNode(ik);
         if (asin != null
             && (asin.concreteType().getReference().equals(PythonTypes.list)
                 || asin.concreteType().getReference().equals(PythonTypes.tuple))) return ret;

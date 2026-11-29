@@ -9687,7 +9687,10 @@ public abstract class TensorGenerator implements Cloneable {
       PropagationCallGraphBuilder builder, PointerKey argument, List<PointerKey> operands) {
     PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
     for (InstanceKey ik : withoutClientOnlyKeys(pa.getPointsToSet(argument))) {
-      AllocationSiteInNode asin = getAllocationSiteInNode(ik);
+      // A member with no allocation site, as the exception a bare `except` catches, is no list or
+      // tuple, and a type feed is declared outside the resolver, which would catch a throw
+      // (wala/ML#1357).
+      AllocationSiteInNode asin = findAllocationSiteInNode(ik);
       if (asin == null) continue;
       TypeReference reference = asin.concreteType().getReference();
       if (!reference.equals(list) && !reference.equals(tuple)) continue;
