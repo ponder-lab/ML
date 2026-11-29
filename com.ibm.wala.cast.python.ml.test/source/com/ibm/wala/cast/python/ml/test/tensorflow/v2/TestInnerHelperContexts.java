@@ -1,9 +1,20 @@
 package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import com.ibm.wala.cast.python.ipa.callgraph.ForwardingCallStringSelector;
+import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
+import com.ibm.wala.cast.python.ml.client.PythonTensorAnalysisEngine;
 import com.ibm.wala.cast.python.ml.types.TensorType;
+import com.ibm.wala.ipa.callgraph.CGNode;
+import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
 import com.ibm.wala.util.CancelException;
+import java.io.File;
 import java.io.IOException;
+import java.util.Collections;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
 import org.junit.Test;
@@ -102,10 +113,10 @@ public class TestInnerHelperContexts extends AbstractTensorTest {
 
   /**
    * The index converted through two module functions that call each other, each passing its
-   * parameter on, called once with the features and once with the index. The ring's second call
-   * targets a function already on the call string, so it keeps one site, and the ring's calls have
-   * one node for both of its callers: the index reads each call's shape with each call's dtype, and
+   * parameter on, called once with the features and once with the index. The ring's calls have one
+   * node for both of its callers, so the index reads each call's shape with each call's dtype, and
    * with an unknown dtype besides, as {@link TestHelperContextRemainder} reads a joined converter.
+   * The ring's back edge keeps one site, which {@link #testRingBackEdgeKeepsOneSite} checks.
    *
    * <p>TODO: Reads {@link #INDEX} alone once wala/ML#1318 separates a recursive helper's callers.
    */
@@ -125,5 +136,42 @@ public class TestInnerHelperContexts extends AbstractTensorTest {
                 FEATURES,
                 TensorType.of(INT_32, 5, 4),
                 TensorType.of(UNKNOWN, 5, 4))));
+  }
+
+  /**
+   * The ring's second call, from {@code ring_g} back into {@code ring_f}, targets a function
+   * already on the caller's call string, so it keeps one site rather than the two a call passing
+   * its caller's parameter on gets. At two sites the callers' chains would meet in the same node,
+   * so only the call string's length tells the rule apart.
+   *
+   * @throws Exception On analysis failure.
+   */
+  @Test
+  public void testRingBackEdgeKeepsOneSite() throws Exception {
+    PythonTensorAnalysisEngine engine = makeEngine(Collections.<File>emptyList(), FILE);
+    PythonSSAPropagationCallGraphBuilder builder = engine.defaultCallGraphBuilder();
+    CallGraph callGraph = builder.makeCallGraph(builder.getOptions());
+    int backEdges = 0;
+    for (CGNode node : callGraph) {
+      if (!isFunction(node, "ring_f")) continue;
+      for (Iterator<CGNode> callers = callGraph.getPredNodes(node); callers.hasNext(); )
+        if (isFunction(callers.next(), "ring_g")) {
+          assertEquals(node.toString(), 1, ForwardingCallStringSelector.callStringLength(node));
+          backEdges++;
+          break;
+        }
+    }
+    assertTrue("no call from ring_g into ring_f", backEdges > 0);
+  }
+
+  /**
+   * Whether a node is the given module function's.
+   *
+   * @param node The node.
+   * @param name The function's name.
+   * @return {@code true} iff it is.
+   */
+  private static boolean isFunction(CGNode node, String name) {
+    return node.getMethod().getDeclaringClass().getName().toString().endsWith("/" + name);
   }
 }
