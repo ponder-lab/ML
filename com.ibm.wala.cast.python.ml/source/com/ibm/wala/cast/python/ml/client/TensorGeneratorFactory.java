@@ -1463,13 +1463,15 @@ public class TensorGeneratorFactory {
   }
 
   /**
-   * The generator of a Keras step's data that a summary joins from its pack and the element of the
-   * pack's dataset (wala/ML#1213): the pack's, when every key the value holds is the pack or a
-   * structure of the element's copy.
+   * The generator of a Keras step's data: the pack its summary makes, alone or joined with the
+   * element of the pack's dataset (wala/ML#1213). It is the pack's when every key the value holds
+   * is the pack or a structure of the element's copy. A pack alone is read as the pack too, rather
+   * than as the join of its callers' creators, which reach the user's whole {@code x} and {@code y}
+   * through the pack's slots, where the step receives batches of them (wala/ML#1360).
    *
    * @param source The value.
    * @param builder The builder.
-   * @return The pack's generator, or {@code null} when the value is no such join.
+   * @return The pack's generator, or {@code null} when the value is no such data.
    */
   private static TensorGenerator stepDataGenerator(
       PointsToSetVariable source, PropagationCallGraphBuilder builder) {
@@ -1477,19 +1479,15 @@ public class TensorGeneratorFactory {
     SSAInstruction def = lpk.getNode().getDU().getDef(lpk.getValueNumber());
     if (def != null && !(def instanceof SSANewInstruction)) return null;
     AllocationSiteInNode data = null;
-    boolean copy = false;
     for (InstanceKey ik : withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(lpk))) {
-      if (ik instanceof ElementMirrorKey mirror && !mirror.isLeaf()) {
-        copy = true;
-        continue;
-      }
+      if (ik instanceof ElementMirrorKey mirror && !mirror.isLeaf()) continue;
       AllocationSiteInNode asin = getAllocationSiteInNode(ik);
       if (asin == null || !FitDataGenerator.describes(asin.concreteType().getReference()))
         return null;
       if (data == null) data = asin;
       else if (!data.equals(asin)) return null;
     }
-    return copy && data != null ? new FitDataGenerator(data.getNode(), data) : null;
+    return data != null ? new FitDataGenerator(data.getNode(), data) : null;
   }
 
   /**
