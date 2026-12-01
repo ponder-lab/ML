@@ -60,6 +60,28 @@ public class TestConcatLiteralDType extends AbstractTensorTest {
     test(FILE, "consume_mixed", 1, 1, Map.of(2, Set.of(TENSOR_4_INT64)));
   }
 
+  /** A NumPy {@code int32} array before an {@code int64} tensor is converted (wala/ML#1363). */
+  @Test
+  public void testNdarray() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_ndarray", 1, 1, Map.of(2, Set.of(TENSOR_4_INT64)));
+  }
+
+  /**
+   * A first element that may be a literal or an {@code int64} tensor, before an {@code int32}
+   * tensor: when it is the literal, the result takes the second element's dtype, so the walk goes
+   * on past the first element.
+   */
+  @Test
+  public void testMixedBeforeOtherDType()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_mixed_before_other",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_4_INT64, TENSOR_4_INT32)));
+  }
+
   /** The literals around a dataset's {@code int64} element, inside a {@code map}, batched. */
   @Test
   public void testMapped() throws ClassHierarchyException, CancelException, IOException {
