@@ -1833,6 +1833,33 @@ public class TensorFlowTypes extends PythonTypes {
         TypeName.string2TypeName("Ltensorflow/python/ops/tensor_array_ops/TensorArray/" + name));
   }
 
+  /**
+   * The {@code lookup} methods of the {@code tf.lookup} tables, by the classes {@code
+   * tensorflow.xml} models them as (wala/ML#1361). A {@code StaticHashTable}'s body reads its
+   * table's initializer into a local, which {@link
+   * com.ibm.wala.cast.python.ml.client.LookupTableRead} reads.
+   *
+   * @see <a href="https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/lookup">tf.lookup</a>
+   */
+  public static final TypeReference STATIC_HASH_TABLE_LOOKUP =
+      TypeReference.findOrCreate(
+          PythonTypes.pythonLoader,
+          TypeName.string2TypeName("Ltensorflow/python/ops/lookup_ops/StaticHashTable/lookup"));
+
+  /**
+   * A {@code tf.lookup.StaticVocabularyTable}'s {@code lookup}, which gives {@code int64} ids
+   * (wala/ML#1361).
+   */
+  public static final TypeReference STATIC_VOCABULARY_TABLE_LOOKUP =
+      TypeReference.findOrCreate(
+          PythonTypes.pythonLoader,
+          TypeName.string2TypeName(
+              "Ltensorflow/python/ops/lookup_ops/StaticVocabularyTable/lookup"));
+
+  /** The {@code lookup} methods of the {@code tf.lookup} tables (wala/ML#1361). */
+  public static final Set<TypeReference> LOOKUP_TABLE_READS =
+      Set.of(STATIC_HASH_TABLE_LOOKUP, STATIC_VOCABULARY_TABLE_LOOKUP);
+
   /** https://www.tensorflow.org/api_docs/python/tf/placeholder. */
   public static final MethodReference PLACEHOLDER =
       MethodReference.findOrCreate(
@@ -3372,6 +3399,19 @@ public class TensorFlowTypes extends PythonTypes {
           Map.entry(
               summaryClass("Ltensorflow/python/ops/tensor_array_ops/TensorArray/concat"),
               "tf.TensorArray.concat()"),
+          Map.entry(
+              summaryClass("Ltensorflow/functions/StaticHashTable"), "tf.lookup.StaticHashTable()"),
+          Map.entry(
+              summaryClass("Ltensorflow/functions/StaticVocabularyTable"),
+              "tf.lookup.StaticVocabularyTable()"),
+          Map.entry(
+              summaryClass("Ltensorflow/functions/KeyValueTensorInitializer"),
+              "tf.lookup.KeyValueTensorInitializer()"),
+          Map.entry(
+              summaryClass("Ltensorflow/functions/TextFileInitializer"),
+              "tf.lookup.TextFileInitializer()"),
+          Map.entry(STATIC_HASH_TABLE_LOOKUP, "tf.lookup.StaticHashTable.lookup()"),
+          Map.entry(STATIC_VOCABULARY_TABLE_LOOKUP, "tf.lookup.StaticVocabularyTable.lookup()"),
           Map.entry(
               summaryClass("Ltensorflow/python/ops/variables/Variable/assign"),
               "tf.Variable.assign()"),

@@ -12,6 +12,7 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType.STRING;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType.UNKNOWN;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.FIELD_REFERENCE_TO_DTYPE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.FLOATX;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.LOOKUP_TABLE_READS;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.PLACEHOLDER;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.TENSORFLOW_TYPE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.TENSOR_ARRAY_READS;
@@ -13922,6 +13923,9 @@ public abstract class TensorGenerator implements Cloneable {
     } else if (TENSOR_ARRAY_READS.contains(type)) {
       // Producer delegation for the tensor a `tf.TensorArray` read allocates.
       return new TensorArrayRead(node);
+    } else if (LOOKUP_TABLE_READS.contains(type)) {
+      // Producer delegation for the tensor a `tf.lookup` table's `lookup` allocates (wala/ML#1361).
+      return new LookupTableRead(node);
     } else if (type.equals(PLACEHOLDER.getDeclaringClass())) {
       return new Placeholder(node);
     } else if (type.equals(TensorFlowTypes.CONV2D_CALL.getDeclaringClass())) {
