@@ -2056,6 +2056,13 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
           // the component it selects is pinned below, as a user step's `x, y = data` is.
           sources.add(src);
           LOGGER.fine("Added dataflow source from a step's data read: " + describe(src) + ".");
+        } else if (inst == null && isUntargetedStepData(src, builder)) {
+          // A Keras step whose call passes no targets is handed the batch of its inputs alone as
+          // its data (wala/ML#1360), which nothing else seeds: the pack it is read from is an
+          // allocation, whose variable the dataflow does not hold.
+          sources.add(src);
+          LOGGER.fine(
+              () -> "Added dataflow source from a step's untargeted data: " + describe(src));
         } else if (inst instanceof SSAGetInstruction get
             && readsDatasetElement(src, builder)
             && !readsUnpackedTupleElement(get, localPointerKeyNode, src, builder)) {
@@ -5862,6 +5869,37 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
   @Override
   protected Set<String> getLayerLibraries() {
     return Set.of(TensorFlowTypes.KERAS_TYPE.getName().toString());
+  }
+
+  /**
+   * Whether a parameter is the data a Keras step is handed where its call passes no targets: the
+   * batch of the inputs, which Keras hands the step alone, unwrapped (wala/ML#1360). Its points-to
+   * set is a pack, which {@link FitDataGenerator} reads whole as that batch.
+   *
+   * @param parameter The parameter.
+   * @param builder The builder.
+   * @return {@code true} iff every value of the parameter is a pack read whole as a tensor.
+   */
+  private static boolean isUntargetedStepData(
+      PointsToSetVariable parameter, PropagationCallGraphBuilder builder) {
+    LocalPointerKey local = (LocalPointerKey) parameter.getPointerKey();
+    IR ir = local.getNode().getIR();
+    if (ir == null || !ir.getSymbolTable().isParameter(local.getValueNumber())) return false;
+    boolean pack = false;
+    for (InstanceKey ik :
+        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(local))) {
+      AllocationSiteInNode asin = findAllocationSiteInNode(ik);
+      if (asin == null || !FitDataGenerator.describes(asin.concreteType().getReference()))
+        return false;
+      pack = true;
+    }
+    if (!pack) return false;
+    try {
+      TensorGenerator generator = getGenerator(parameter, builder);
+      return generator instanceof FitDataGenerator && !generator.getDTypes(builder).isEmpty();
+    } catch (IllegalArgumentException e) {
+      return false;
+    }
   }
 
   /**

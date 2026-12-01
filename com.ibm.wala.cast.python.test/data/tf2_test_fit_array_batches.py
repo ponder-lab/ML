@@ -48,6 +48,14 @@ def consume_predicted(inputs):
     assert inputs.shape == (100, 784) and inputs.dtype == tf.float32
 
 
+def consume_predict_data(data):
+    assert data.shape == (100, 784) and data.dtype == tf.float32
+
+
+def consume_untargeted_data(data):
+    assert data.shape == (100, 784) and data.dtype == tf.float32
+
+
 def consume_targets(y):
     assert y.shape == (100,) and y.dtype == tf.int64
 
@@ -110,6 +118,25 @@ class Predicted(tf.keras.Model):
     def call(self, inputs):
         consume_predicted(inputs)
         return tf.reduce_sum(inputs, axis=1)
+
+
+class PredictData(tf.keras.Model):
+    def call(self, inputs):
+        return tf.reduce_sum(inputs, axis=1)
+
+    def predict_step(self, data):
+        consume_predict_data(data)
+        return self(data)
+
+
+class Untargeted(tf.keras.Model):
+    def call(self, inputs):
+        return tf.reduce_sum(inputs, axis=1)
+
+    def train_step(self, data):
+        consume_untargeted_data(data)
+        self(data, training=True)
+        return {}
 
 
 class Targets(tf.keras.Model):
@@ -187,3 +214,10 @@ predicted.predict(x600, 100, verbose=0)
 targets = Targets()
 targets.compile(optimizer="sgd", loss="mse")
 targets.fit(x600, y600, batch_size=100, epochs=1, verbose=0)
+
+predict_data = PredictData()
+predict_data.predict(x600, batch_size=100, verbose=0)
+
+untargeted = Untargeted()
+untargeted.compile(optimizer="sgd", loss="mse")
+untargeted.fit(x600, batch_size=100, epochs=1, verbose=0)

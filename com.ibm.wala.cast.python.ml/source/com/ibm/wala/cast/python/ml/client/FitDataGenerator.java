@@ -16,6 +16,7 @@ import com.ibm.wala.cast.python.types.PythonTypes;
 import com.ibm.wala.classLoader.IField;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
+import com.ibm.wala.ipa.callgraph.propagation.ConstantKey;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointerKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointsToSetVariable;
@@ -36,12 +37,14 @@ import java.util.Set;
  * The data a Keras {@code fit}, {@code evaluate} or {@code predict} summary packs for the model's
  * step, and the result of {@code tf.keras.utils.unpack_x_y_sample_weight} (wala/ML#997).
  *
- * <p>Neither is a tensor; each is a tuple whose components the step reads by constant index ({@code
- * x, y = data}), so this generator is a {@link TupleElementProvider} and resolves no type of its
- * own. The pointer analysis already stores the packed values in the allocation's numeric slots and
- * the reads find them there; what the slots cannot carry is a tensor type, because the dataflow
- * seeds invoke results and parameters, not heap stores, so a read of slot {@code i} is typed here
- * from the slot's own values, the way a structured batch tuple is (wala/ML#830).
+ * <p>Each is a tuple whose components the step reads by constant index ({@code x, y = data}), so
+ * this generator is a {@link TupleElementProvider}, and resolves no type of its own, except for a
+ * pack whose call passes no targets: Keras then hands the step its inputs alone, unwrapped, so the
+ * pack read whole is the batch of its inputs (wala/ML#1360). The pointer analysis already stores
+ * the packed values in the allocation's numeric slots and the reads find them there; what the slots
+ * cannot carry is a tensor type, because the dataflow seeds invoke results and parameters, not heap
+ * stores, so a read of slot {@code i} is typed here from the slot's own values, the way a
+ * structured batch tuple is (wala/ML#830).
  *
  * <p>A packed {@code fit(x, y)} has {@code x} in slot 0 and {@code y} in slot 1, and index {@code
  * i} is the type of the batches Keras cuts slot {@code i}'s value into along its first axis
@@ -88,12 +91,40 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
 
   @Override
   protected Set<List<Dimension<?>>> getDefaultShapes(PropagationCallGraphBuilder builder) {
-    return Collections.emptySet(); // The data is a tuple, not a tensor (⊥).
+    Component inputs = this.untargetedInputs(builder);
+    // The data is otherwise a tuple, not a tensor (⊥).
+    if (inputs == null || inputs.dtypes(builder).isEmpty()) return Collections.emptySet();
+    return inputs.shapes(builder);
   }
 
   @Override
   protected Set<DType> getDefaultDTypes(PropagationCallGraphBuilder builder) {
-    return EnumSet.noneOf(DType.class);
+    Component inputs = this.untargetedInputs(builder);
+    if (inputs == null) return EnumSet.noneOf(DType.class);
+    return inputs.dtypes(builder);
+  }
+
+  /**
+   * The inputs a step is handed in place of its data, when this is a pack whose call passes no
+   * targets and whose inputs are no dataset: Keras then packs the batch of the inputs alone,
+   * unwrapped, as {@code tf.keras.utils.pack_x_y_sample_weight} does, so the step's data is that
+   * batch, as {@code predict}'s always is (wala/ML#1360). A call whose targets are {@code None}
+   * passes none.
+   *
+   * @param builder The builder.
+   * @return The batched inputs, or {@code null} when the data is a tuple.
+   */
+  private Component untargetedInputs(PropagationCallGraphBuilder builder) {
+    if (this.unpack) return null;
+    for (InstanceKey y : this.slot(builder, 1))
+      if (!(y instanceof ConstantKey<?> constant && constant.getValue() == null)) return null;
+    OrdinalSet<InstanceKey> x = this.slot(builder, 0);
+    if (x.isEmpty()) return null;
+    for (InstanceKey member : x) {
+      AllocationSiteInNode asin = getAllocationSiteInNode(member);
+      if (asin != null && isDataset(asin.concreteType().getReference())) return null;
+    }
+    return this.batched(this.ofValues(x));
   }
 
   /** The data has no shape argument; its components are typed from the slots. */

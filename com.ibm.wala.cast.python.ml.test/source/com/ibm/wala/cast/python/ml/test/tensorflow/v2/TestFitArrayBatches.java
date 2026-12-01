@@ -111,6 +111,24 @@ public class TestFitArrayBatches extends AbstractTensorTest {
     test(FILE, "consume_predicted", 1, 1, Map.of(2, Set.of(TENSOR_100_784_FLOAT32)));
   }
 
+  /**
+   * A {@code predict_step} override's data is the batch itself, since Keras hands a step its inputs
+   * alone, unwrapped, where there are no targets.
+   */
+  @Test
+  public void testPredictData() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_predict_data", 1, 1, Map.of(2, Set.of(TENSOR_100_784_FLOAT32)));
+  }
+
+  /**
+   * As {@link #testPredictData()}, for a {@code train_step} override of a {@code fit} with no
+   * targets.
+   */
+  @Test
+  public void testUntargetedData() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_untargeted_data", 1, 1, Map.of(2, Set.of(TENSOR_100_784_FLOAT32)));
+  }
+
   /** The targets a {@code train_step} override unpacks are batched with the inputs. */
   @Test
   public void testTargets() throws ClassHierarchyException, CancelException, IOException {
