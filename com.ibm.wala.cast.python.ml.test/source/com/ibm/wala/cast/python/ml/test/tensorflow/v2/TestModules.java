@@ -1802,4 +1802,29 @@ public class TestModules extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_4_4_FLOAT32)));
   }
+
+  /**
+   * Tests <a href="https://github.com/wala/ML/issues/1355">wala/ML#1355</a>: a function reads
+   * {@code SPECIAL}, which {@code from dict_constants import *} binds to a dict literal, and passes
+   * it to a call. The literal's value is represented implicitly, so the wildcard binding takes its
+   * allocation instead of an assignment from its points-to set, which call-graph construction can't
+   * create.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testWildcardDict()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        new String[] {"wildcard_proj/dict_constants.py", "wildcard_proj/tf2_test_wildcard_dict.py"},
+        "tf2_test_wildcard_dict.py",
+        "consume",
+        "wildcard_proj",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
+  }
 }

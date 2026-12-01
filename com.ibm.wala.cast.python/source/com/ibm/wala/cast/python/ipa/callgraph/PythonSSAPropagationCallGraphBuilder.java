@@ -3531,11 +3531,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
                           int putVal = putInstruction.getVal();
 
                           // Make the def point to the put instruction value.
-                          PointerKey putValPK = getBuilder().getPointerKeyForLocal(n, putVal);
-
-                          if (system.newConstraint(defPK, assignOperator, putValPK))
+                          if (assignWildcardBinding(defPK, n, putVal))
                             logger.fine(
-                                "Added constraint that: " + defPK + " gets: " + putValPK + ".");
+                                "Added constraint that: "
+                                    + defPK
+                                    + " gets: "
+                                    + getBuilder().getPointerKeyForLocal(n, putVal)
+                                    + ".");
                         }
                       }
                     });
@@ -3558,14 +3560,12 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
 
                 for (String localName : localNames) {
                   if (fieldName.equals(localName)) {
-                    PointerKey boundValuePK = getBuilder().getPointerKeyForLocal(n, inst.getDef());
-
-                    if (system.newConstraint(defPK, assignOperator, boundValuePK))
+                    if (assignWildcardBinding(defPK, n, inst.getDef()))
                       logger.fine(
                           "Added wildcard binding constraint that: "
                               + defPK
                               + " gets: "
-                              + boundValuePK
+                              + getBuilder().getPointerKeyForLocal(n, inst.getDef())
                               + " (wala/ML#665).");
                   }
                 }
@@ -3574,6 +3574,32 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
           }
         }
       }
+    }
+
+    /**
+     * Makes a wildcard-imported name's reader get a value of the exporting module's node
+     * (wala/ML#1355). An invariant value, such as a literal's allocation, is represented
+     * implicitly, so its contents are added directly; an assignment from it would ask for a
+     * points-to set the system can't create.
+     *
+     * @param defPK The reader's pointer key.
+     * @param n The exporting module's node.
+     * @param vn The value's number in {@code n}.
+     * @return Whether a constraint was added.
+     */
+    private boolean assignWildcardBinding(PointerKey defPK, CGNode n, int vn) {
+      PointerKey valuePK = getBuilder().getPointerKeyForLocal(n, vn);
+      SymbolTable symtab = getBuilder().getCFAContextInterpreter().getIRView(n).getSymbolTable();
+      DefUse du = getBuilder().getCFAContextInterpreter().getDU(n);
+      if (!contentsAreInvariant(symtab, du, vn))
+        return system.newConstraint(defPK, assignOperator, valuePK);
+      system.recordImplicitPointsToSet(valuePK);
+      boolean added = false;
+      for (InstanceKey ik : getInvariantContents(symtab, du, n, vn)) {
+        system.findOrCreateIndexForInstanceKey(ik);
+        added |= system.newConstraint(defPK, ik);
+      }
+      return added;
     }
 
     private static String getStrippedDeclaredFieldName(SSAGetInstruction instruction) {
