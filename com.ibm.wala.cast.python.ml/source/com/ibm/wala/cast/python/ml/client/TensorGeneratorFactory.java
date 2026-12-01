@@ -151,6 +151,7 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.LIST_FILES_DATAS
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.LOG;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.LOG1P;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.LOG_SOFTMAX;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.LOOKUP_TABLE_READS;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.MAP_FN_ELEMENT;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.MATMUL;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.MATRIX_TRANSPOSE;
@@ -402,6 +403,19 @@ public class TensorGeneratorFactory {
    */
   private static boolean isTensorArrayRead(TypeReference calledFunction) {
     for (TypeReference read : TENSOR_ARRAY_READS) if (isType(calledFunction, read)) return true;
+    return false;
+  }
+
+  /**
+   * Whether a called function is the {@code lookup} method of a {@code tf.lookup} table
+   * (wala/ML#1361).
+   *
+   * @param calledFunction The called function's type.
+   * @return {@code true} iff it is one of {@link
+   *     com.ibm.wala.cast.python.ml.types.TensorFlowTypes#LOOKUP_TABLE_READS}.
+   */
+  private static boolean isLookupTableRead(TypeReference calledFunction) {
+    for (TypeReference read : LOOKUP_TABLE_READS) if (isType(calledFunction, read)) return true;
     return false;
   }
 
@@ -4855,6 +4869,7 @@ public class TensorGeneratorFactory {
     else if (isType(calledFunction, PLACEHOLDER.getDeclaringClass()))
       return new Placeholder(source);
     else if (isTensorArrayRead(calledFunction)) return new TensorArrayRead(source);
+    else if (isLookupTableRead(calledFunction)) return new LookupTableRead(source);
     else if (isType(calledFunction, MATMUL.getDeclaringClass())) return new MatMul(source);
     else if (isType(calledFunction, SIGMOID.getDeclaringClass())) return new Sigmoid(source);
     else if (isType(calledFunction, EXP.getDeclaringClass())) return new Exp(source);

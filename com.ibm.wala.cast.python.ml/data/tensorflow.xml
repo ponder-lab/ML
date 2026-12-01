@@ -376,6 +376,17 @@
         <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/TensorArray -->
         <new def="TensorArray" class="Ltensorflow/functions/TensorArray"/>
         <putfield class="LRoot" field="TensorArray" fieldType="LRoot" ref="x" value="TensorArray"/>
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/lookup. The static tables and their initializers (wala/ML#1361). -->
+        <new def="lookup" class="Lobject"/>
+        <putfield class="LRoot" field="lookup" fieldType="LRoot" ref="x" value="lookup"/>
+        <new def="StaticHashTable" class="Ltensorflow/functions/StaticHashTable"/>
+        <putfield class="LRoot" field="StaticHashTable" fieldType="LRoot" ref="lookup" value="StaticHashTable"/>
+        <new def="StaticVocabularyTable" class="Ltensorflow/functions/StaticVocabularyTable"/>
+        <putfield class="LRoot" field="StaticVocabularyTable" fieldType="LRoot" ref="lookup" value="StaticVocabularyTable"/>
+        <new def="KeyValueTensorInitializer" class="Ltensorflow/functions/KeyValueTensorInitializer"/>
+        <putfield class="LRoot" field="KeyValueTensorInitializer" fieldType="LRoot" ref="lookup" value="KeyValueTensorInitializer"/>
+        <new def="TextFileInitializer" class="Ltensorflow/functions/TextFileInitializer"/>
+        <putfield class="LRoot" field="TextFileInitializer" fieldType="LRoot" ref="lookup" value="TextFileInitializer"/>
         <new def="examples" class="Lobject"/>
         <putfield class="LRoot" field="examples" fieldType="LRoot" ref="x" value="examples"/>
         <new def="tutorials" class="Lobject"/>
@@ -2257,6 +2268,74 @@
           <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="scatter_fn" value="ret"/>
           <putfield class="LRoot" field="scatter" fieldType="LRoot" ref="ret" value="scatter_fn"/>
           <return value="ret"/>
+        </method>
+      </class>
+    </package>
+    <package name="tensorflow/functions">
+      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/lookup/StaticHashTable. The table keeps its initializer, and its `lookup` method is an object holding the table as its `receiver`, the class-per-method shape `tf.TensorArray`'s methods use. `lookup` reads the initializer's `values` and `value_dtype` into locals and allocates a tensor, which `LookupTableRead` types with the table's value dtype and the shape of the `keys` the method receives (wala/ML#1361). -->
+      <class name="StaticHashTable" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="5" paramNames="self initializer default_value name experimental_is_anonymous">
+          <new def="ret" class="Ltensorflow/python/ops/lookup_ops/StaticHashTable"/>
+          <putfield class="LRoot" field="initializer" fieldType="LRoot" ref="ret" value="initializer"/>
+          <new def="lookup_fn" class="Ltensorflow/python/ops/lookup_ops/StaticHashTable/lookup"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="lookup_fn" value="ret"/>
+          <putfield class="LRoot" field="lookup" fieldType="LRoot" ref="ret" value="lookup_fn"/>
+          <return value="ret"/>
+        </method>
+      </class>
+      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/lookup/StaticVocabularyTable. A vocabulary table's `lookup` gives `int64` ids, whatever its initializer's value dtype, so the body reads nothing from the table. -->
+      <class name="StaticVocabularyTable" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="6" paramNames="self initializer num_oov_buckets lookup_key_dtype name experimental_is_anonymous">
+          <new def="ret" class="Ltensorflow/python/ops/lookup_ops/StaticVocabularyTable"/>
+          <putfield class="LRoot" field="initializer" fieldType="LRoot" ref="ret" value="initializer"/>
+          <new def="lookup_fn" class="Ltensorflow/python/ops/lookup_ops/StaticVocabularyTable/lookup"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="lookup_fn" value="ret"/>
+          <putfield class="LRoot" field="lookup" fieldType="LRoot" ref="ret" value="lookup_fn"/>
+          <return value="ret"/>
+        </method>
+      </class>
+      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/lookup/KeyValueTensorInitializer. The initializer keeps its `values` and its `value_dtype`, which is `None` unless given; the values' own dtype is the table's value dtype then. -->
+      <class name="KeyValueTensorInitializer" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="6" paramNames="self keys values key_dtype value_dtype name">
+          <new def="ret" class="Ltensorflow/python/ops/lookup_ops/KeyValueTensorInitializer"/>
+          <putfield class="LRoot" field="values" fieldType="LRoot" ref="ret" value="values"/>
+          <putfield class="LRoot" field="value_dtype" fieldType="LRoot" ref="ret" value="value_dtype"/>
+          <return value="ret"/>
+        </method>
+      </class>
+      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/lookup/TextFileInitializer. The initializer keeps its `value_dtype`, a required argument. -->
+      <class name="TextFileInitializer" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="10" paramNames="self filename key_dtype key_index value_dtype value_index vocab_size delimiter name value_index_offset">
+          <new def="ret" class="Ltensorflow/python/ops/lookup_ops/TextFileInitializer"/>
+          <putfield class="LRoot" field="value_dtype" fieldType="LRoot" ref="ret" value="value_dtype"/>
+          <return value="ret"/>
+        </method>
+      </class>
+    </package>
+    <package name="tensorflow/python/ops/lookup_ops">
+      <!-- Allocation-only classes for the `tf.lookup` tables and initializers; the tables' methods are in the packages below. -->
+      <class name="StaticHashTable" allocatable="true"></class>
+      <class name="StaticVocabularyTable" allocatable="true"></class>
+      <class name="KeyValueTensorInitializer" allocatable="true"></class>
+      <class name="TextFileInitializer" allocatable="true"></class>
+    </package>
+    <package name="tensorflow/python/ops/lookup_ops/StaticHashTable">
+      <class name="lookup" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="3" paramNames="self keys name">
+          <getfield class="LRoot" field="receiver" fieldType="LRoot" ref="self" def="table"/>
+          <getfield class="LRoot" field="initializer" fieldType="LRoot" ref="table" def="initializer"/>
+          <getfield class="LRoot" field="values" fieldType="LRoot" ref="initializer" def="values"/>
+          <getfield class="LRoot" field="value_dtype" fieldType="LRoot" ref="initializer" def="value_dtype"/>
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
+    </package>
+    <package name="tensorflow/python/ops/lookup_ops/StaticVocabularyTable">
+      <class name="lookup" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="3" paramNames="self keys name">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
         </method>
       </class>
     </package>
