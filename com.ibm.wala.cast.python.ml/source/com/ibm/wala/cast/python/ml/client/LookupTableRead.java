@@ -59,7 +59,7 @@ public class LookupTableRead extends TensorGenerator {
    */
   private static final int VALUE_DTYPE_POSITION = 3;
 
-  public LookupTableRead(PointsToSetVariable source) {
+  protected LookupTableRead(PointsToSetVariable source) {
     super(source);
   }
 
@@ -69,7 +69,7 @@ public class LookupTableRead extends TensorGenerator {
    *
    * @param node The method's summary body.
    */
-  public LookupTableRead(CGNode node) {
+  protected LookupTableRead(CGNode node) {
     super(node);
   }
 
