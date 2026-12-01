@@ -254,9 +254,10 @@ public class Concat extends TensorGenerator {
                   ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                       .getPointerKeyForObjectCatalog(asin)));
       OrdinalSet<InstanceKey> firstElemPts = getElementPts(builder, asin, catalog, 0);
+      boolean appended = firstElemPts == null;
       // An append-populated list has no numeric catalog; union the dtypes of the values
       // accumulated under the synthetic append-contents field instead (wala/ML#570).
-      if (firstElemPts == null) firstElemPts = getAppendedContentsPts(builder, asin);
+      if (appended) firstElemPts = getAppendedContentsPts(builder, asin);
       if (firstElemPts == null) continue;
       // The shape read's twin (wala/ML#961): a None-only element yields no tensor on this axis too,
       // at any position (wala/ML#962), so a dead list is read the same way on both axes.
@@ -264,8 +265,11 @@ public class Concat extends TensorGenerator {
         noneElement = true;
         continue;
       }
-      Set<DType> firstDTypes = this.getDTypesOfValue(builder, firstElemPts);
-      if (firstDTypes != null) ret.addAll(firstDTypes);
+      Set<DType> listDTypes =
+          appended
+              ? this.getDTypesOfValue(builder, firstElemPts)
+              : this.getConvertedDTypes(builder, asin, catalog, firstElemPts);
+      if (listDTypes != null) ret.addAll(listDTypes);
     }
     final boolean noneElementFinal = noneElement;
     LOGGER.fine(
@@ -280,6 +284,63 @@ public class Concat extends TensorGenerator {
                 + noneElementFinal);
     if (ret.isEmpty() && noneElement) return Collections.emptySet();
     return ret.isEmpty() ? EnumSet.of(DType.UNKNOWN) : ret;
+  }
+
+  /**
+   * The dtypes of a concatenation over a {@code values} list's elements (wala/ML#1362). TensorFlow
+   * converts every element that is a Python literal, such as {@code [1]}, to the dtype of the
+   * list's first tensor, so the result takes that tensor's dtype wherever a literal sits. Only a
+   * list holding no tensor takes its first element's default dtype. An element whose points-to set
+   * mixes literals and tensors may be either, so the walk joins the dtypes of each element's
+   * tensors up to the first element that is a tensor in every execution, and joins the first
+   * element's dtype too when no element is.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param listAsin The list or tuple allocation passed as {@code values}.
+   * @param catalog The list's object catalog.
+   * @param firstElemPts The first element's points-to set, already resolved.
+   * @return The result's possible dtypes, empty when none resolves.
+   */
+  private Set<DType> getConvertedDTypes(
+      PropagationCallGraphBuilder builder,
+      AllocationSiteInNode listAsin,
+      OrdinalSet<InstanceKey> catalog,
+      OrdinalSet<InstanceKey> firstElemPts) {
+    Set<DType> ret = EnumSet.noneOf(DType.class);
+    OrdinalSet<InstanceKey> elemPts = firstElemPts;
+    for (int index = 1; elemPts != null; index++) {
+      List<InstanceKey> tensors = new ArrayList<>();
+      boolean mayBeLiteral = false;
+      for (InstanceKey ik : elemPts)
+        if (isConvertedLiteral(ik)) mayBeLiteral = true;
+        else tensors.add(ik);
+      if (!tensors.isEmpty()) {
+        Set<DType> dtypes =
+            this.getDTypesOfValue(builder, OrdinalSet.toOrdinalSet(tensors, elemPts.getMapping()));
+        if (dtypes != null) ret.addAll(dtypes);
+      }
+      // An element whose points-to set is empty is no literal, since a literal always has its
+      // constant or allocation; its dtype, unresolved here, is left to the type feed.
+      if (!mayBeLiteral) return ret;
+      elemPts = getElementPts(builder, listAsin, catalog, index);
+    }
+    Set<DType> firstDTypes = this.getDTypesOfValue(builder, firstElemPts);
+    if (firstDTypes != null) ret.addAll(firstDTypes);
+    return ret;
+  }
+
+  /**
+   * Whether a {@code values} element is a Python literal, which TensorFlow converts to the dtype of
+   * the list's tensors (wala/ML#1362): a constant, or a list or tuple.
+   *
+   * @param ik A member of the element's points-to set.
+   * @return {@code true} iff the member is a constant or a list or tuple allocation.
+   */
+  private static boolean isConvertedLiteral(InstanceKey ik) {
+    if (ik instanceof ConstantKey) return true;
+    if (!(ik instanceof AllocationSiteInNode asin)) return false;
+    TypeReference ref = asin.concreteType().getReference();
+    return ref.equals(list) || ref.equals(tuple);
   }
 
   /**
