@@ -60,6 +60,22 @@ def consume_none_targets_data(data):
     assert data.shape == (100, 784) and data.dtype == tf.float32
 
 
+def consume_multi_input_data(data):
+    assert isinstance(data, tuple)
+
+
+def consume_validation_split(inputs):
+    assert inputs.shape[1:] == (784,) and inputs.dtype == tf.float32
+
+
+def consume_steps(inputs):
+    assert inputs.shape[1:] == (784,) and inputs.dtype == tf.float32
+
+
+def consume_predict_steps(inputs):
+    assert inputs.shape[1:] == (784,) and inputs.dtype == tf.float32
+
+
 def consume_targets(y):
     assert y.shape == (100,) and y.dtype == tf.int64
 
@@ -153,6 +169,34 @@ class NoneTargets(tf.keras.Model):
         return {}
 
 
+class MultiInputData(tf.keras.Model):
+    def call(self, inputs):
+        a, b = inputs
+        return tf.reduce_sum(a, axis=1) + tf.reduce_sum(b, axis=1)
+
+    def predict_step(self, data):
+        consume_multi_input_data(data)
+        return {}
+
+
+class ValidationSplit(tf.keras.Model):
+    def call(self, inputs):
+        consume_validation_split(inputs)
+        return tf.reduce_sum(inputs, axis=1)
+
+
+class Steps(tf.keras.Model):
+    def call(self, inputs):
+        consume_steps(inputs)
+        return tf.reduce_sum(inputs, axis=1)
+
+
+class PredictSteps(tf.keras.Model):
+    def call(self, inputs):
+        consume_predict_steps(inputs)
+        return tf.reduce_sum(inputs, axis=1)
+
+
 class Targets(tf.keras.Model):
     def call(self, inputs):
         return tf.reduce_sum(inputs, axis=1)
@@ -239,3 +283,19 @@ untargeted.fit(x600, batch_size=100, epochs=1, verbose=0)
 none_targets = NoneTargets()
 none_targets.compile(optimizer="sgd", loss="mse")
 none_targets.fit(x600, None, batch_size=100, epochs=1, verbose=0)
+
+multi_input_data = MultiInputData()
+multi_input_data.predict((x600, x600), batch_size=100, verbose=0)
+
+validation_split = ValidationSplit()
+validation_split.compile(optimizer="sgd", loss="mse")
+validation_split.fit(
+    x600, y600, batch_size=100, validation_split=0.25, epochs=1, verbose=0
+)
+
+steps = Steps()
+steps.compile(optimizer="sgd", loss="mse")
+steps.fit(x600, y600, steps_per_epoch=6, epochs=1, verbose=0)
+
+predict_steps = PredictSteps()
+predict_steps.predict(x600, steps=6, verbose=0)

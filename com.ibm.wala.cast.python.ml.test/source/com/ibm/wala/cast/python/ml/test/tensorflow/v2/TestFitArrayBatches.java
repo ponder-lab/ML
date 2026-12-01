@@ -135,6 +135,62 @@ public class TestFitArrayBatches extends AbstractTensorTest {
     test(FILE, "consume_none_targets_data", 1, 1, Map.of(2, Set.of(TENSOR_100_784_FLOAT32)));
   }
 
+  /**
+   * A {@code predict_step} override's data is no tensor where its inputs are several, given as a
+   * tuple, since Keras wraps them in a tuple of their own.
+   */
+  @Test
+  public void testMultiInputData() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_multi_input_data", 0, 0);
+  }
+
+  /**
+   * A validation split batches the training part and the validation part on their own, whose rows
+   * are not read, so a batch of an extent not known joins the full batch.
+   */
+  @Test
+  public void testValidationSplit() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_validation_split",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TENSOR_100_784_FLOAT32,
+                new TensorType(FLOAT_32, List.of(new SymbolicDim("?"), new NumericDim(784))))));
+  }
+
+  /**
+   * A number of steps with no batch size gives a batch size derived from the steps, not the
+   * default, which is not read here.
+   */
+  @Test
+  public void testSteps() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_steps",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(new TensorType(FLOAT_32, List.of(new SymbolicDim("?"), new NumericDim(784))))));
+  }
+
+  /** As {@link #testSteps()}, for {@code predict}'s {@code steps}. */
+  @Test
+  public void testPredictSteps() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_predict_steps",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(new TensorType(FLOAT_32, List.of(new SymbolicDim("?"), new NumericDim(784))))));
+  }
+
   /** The targets a {@code train_step} override unpacks are batched with the inputs. */
   @Test
   public void testTargets() throws ClassHierarchyException, CancelException, IOException {

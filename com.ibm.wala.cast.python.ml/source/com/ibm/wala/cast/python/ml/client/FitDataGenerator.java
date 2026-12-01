@@ -109,7 +109,8 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
    * targets and whose inputs are no dataset: Keras then packs the batch of the inputs alone,
    * unwrapped, as {@code tf.keras.utils.pack_x_y_sample_weight} does, so the step's data is that
    * batch, as {@code predict}'s always is (wala/ML#1360). A call whose targets are {@code None}
-   * passes none.
+   * passes none. Inputs that are a list, a tuple or a dict are several inputs, which Keras wraps in
+   * a tuple of their own, so the data is then no tensor either.
    *
    * @param builder The builder.
    * @return The batched inputs, or {@code null} when the data is a tuple.
@@ -122,7 +123,8 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
     if (x.isEmpty()) return null;
     for (InstanceKey member : x) {
       AllocationSiteInNode asin = getAllocationSiteInNode(member);
-      if (asin != null && isDataset(asin.concreteType().getReference())) return null;
+      TypeReference type = asin == null ? null : asin.concreteType().getReference();
+      if (isDataset(type) || isStructure(type)) return null;
     }
     return this.batched(this.ofValues(x));
   }
@@ -322,7 +324,11 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
       public Set<List<Dimension<?>>> shapes(PropagationCallGraphBuilder b) {
         Set<List<Dimension<?>>> shapes = component.shapes(b);
         if (shapes == null || shapes.isEmpty()) return shapes;
-        return batch(shapes, FitDataGenerator.this.batchSizes(b));
+        return batch(
+            shapes,
+            FitDataGenerator.this.batchSizes(b),
+            !FitDataGenerator.this.mayTakeEffect(
+                b, FitDataGenerator.this.validationSplitPosition(), VALIDATION_SPLIT));
       }
 
       @Override
@@ -341,10 +347,12 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
    *
    * @param shapes The values' shapes, the rows along the first axis.
    * @param batchSizes The possible batch sizes, or {@code null} when they are not known.
+   * @param whole Whether the values are batched whole, rather than split into a training part and a
+   *     validation part, each batched on its own, whose rows are not known here.
    * @return The batches' shapes.
    */
   private static Set<List<Dimension<?>>> batch(
-      Set<List<Dimension<?>>> shapes, Set<Long> batchSizes) {
+      Set<List<Dimension<?>>> shapes, Set<Long> batchSizes, boolean whole) {
     Set<List<Dimension<?>>> ret = HashSetFactory.make();
     for (List<Dimension<?>> shape : shapes) {
       // Keras cannot batch a scalar; it is kept as it is.
@@ -358,7 +366,7 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
         continue;
       }
       for (long batchSize : batchSizes)
-        if (shape.get(0) instanceof NumericDim rows && rows.value() != null) {
+        if (whole && shape.get(0) instanceof NumericDim rows && rows.value() != null) {
           long count = rows.value();
           if (count >= batchSize) ret.add(withRows(new NumericDim((int) batchSize), rest));
           if (count % batchSize != 0)
@@ -388,9 +396,12 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
    */
   private static final String BATCH_SIZE = "batch_size";
 
+  /** The keyword name of the validation split argument of {@code fit}. */
+  private static final String VALIDATION_SPLIT = "validation_split";
+
   /**
    * The batch sizes the call that packed this data gives, {@link #DEFAULT_BATCH_SIZE} where it
-   * gives none or {@code None}.
+   * gives none or {@code None} and no number of steps.
    *
    * @param builder The builder.
    * @return The batch sizes, or {@code null} when they are not known: an argument whose value is
@@ -398,7 +409,7 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
    *     argument that is surely absent is the default (wala/ML#865).
    */
   private Set<Long> batchSizes(PropagationCallGraphBuilder builder) {
-    int position = this.batchSizePosition();
+    int position = this.argumentPosition(BATCH_SIZE);
     Set<Long> values;
     try {
       values =
@@ -412,31 +423,92 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
     if (values.isEmpty())
       return Boolean.FALSE.equals(
               this.isArgumentSyntacticallySupplied(builder, position, BATCH_SIZE))
-          ? Set.of(DEFAULT_BATCH_SIZE)
+          ? this.defaultBatchSizes(builder)
           : null;
     Set<Long> ret = HashSetFactory.make();
     for (Long value : values) {
       if (value != null && value <= 0) return null;
-      ret.add(value == null ? DEFAULT_BATCH_SIZE : value);
+      if (value != null) ret.add(value);
+      else {
+        Set<Long> defaults = this.defaultBatchSizes(builder);
+        if (defaults == null) return null;
+        ret.addAll(defaults);
+      }
     }
     return ret;
   }
 
   /**
-   * The position of the batch size among the arguments of the summary that packed this data, whose
-   * node is the {@code do} method of a class per Keras method, with {@code x} at position 1: the
-   * position after {@code x} and {@code y} for {@code fit} and {@code evaluate}, and after {@code
-   * x} for {@code predict}.
+   * The batch sizes of a call that gives no batch size: {@link #DEFAULT_BATCH_SIZE}, unless the
+   * call gives a number of steps, from which Keras derives the batch size as the rows over the
+   * steps, rounded up.
    *
-   * @return The position, or {@code -1} when the packing method is none of these.
+   * @param builder The builder.
+   * @return The batch sizes, or {@code null} when the call may give a number of steps.
    */
-  private int batchSizePosition() {
-    String summary = this.getNode().getMethod().getDeclaringClass().getName().toString();
-    return switch (summary.substring(summary.lastIndexOf('/') + 1)) {
-      case "fit", "evaluate" -> 3;
-      case "predict" -> 2;
+  private Set<Long> defaultBatchSizes(PropagationCallGraphBuilder builder) {
+    String steps = this.stepsName();
+    return this.mayTakeEffect(builder, this.argumentPosition(steps), steps)
+        ? null
+        : Set.of(DEFAULT_BATCH_SIZE);
+  }
+
+  /**
+   * Whether the call that packed this data may give the argument a value that takes effect: one
+   * other than {@code None} or zero, which Keras reads as none.
+   *
+   * @param builder The builder.
+   * @param position The argument's position, or {@code -1} when the call has no such argument.
+   * @param name The argument's keyword name.
+   * @return {@code false} iff the argument is surely absent, {@code None} or zero.
+   */
+  private boolean mayTakeEffect(PropagationCallGraphBuilder builder, int position, String name) {
+    if (position < 0) return false;
+    OrdinalSet<InstanceKey> values =
+        this.getArgumentPointsToSet(builder, this.getNode(), position, name);
+    if (values == null || values.isEmpty())
+      return !Boolean.FALSE.equals(this.isArgumentSyntacticallySupplied(builder, position, name));
+    for (InstanceKey value : values)
+      if (!(value instanceof ConstantKey<?> constant
+          && (constant.getValue() == null
+              || constant.getValue() instanceof Number number && number.doubleValue() == 0)))
+        return true;
+    return false;
+  }
+
+  /** The keyword name of the number of steps of the Keras method that packed this data. */
+  private String stepsName() {
+    return this.method().equals("fit") ? "steps_per_epoch" : "steps";
+  }
+
+  /** The position of {@code fit}'s validation split, or {@code -1} for another method. */
+  private int validationSplitPosition() {
+    return this.argumentPosition(VALIDATION_SPLIT);
+  }
+
+  /**
+   * The position of an argument among the arguments of the summary that packed this data, whose
+   * node is the {@code do} method of a class per Keras method, with {@code x} at position 1.
+   *
+   * @param name The argument's keyword name.
+   * @return The position, or {@code -1} when the packing method has no such argument.
+   */
+  private int argumentPosition(String name) {
+    return switch (this.method() + "." + name) {
+      case "fit.batch_size", "evaluate.batch_size" -> 3;
+      case "predict.batch_size" -> 2;
+      case "fit.validation_split" -> 7;
+      case "fit.steps_per_epoch" -> 13;
+      case "evaluate.steps" -> 6;
+      case "predict.steps" -> 4;
       default -> -1;
     };
+  }
+
+  /** The name of the Keras method whose summary packed this data. */
+  private String method() {
+    String summary = this.getNode().getMethod().getDeclaringClass().getName().toString();
+    return summary.substring(summary.lastIndexOf('/') + 1);
   }
 
   /** The points-to variable of an allocation's numeric slot, or {@code null} if it has none. */
@@ -486,6 +558,13 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
 
   private static boolean isDataset(TypeReference type) {
     return type != null && type.getName().toString().startsWith(DATA_PACKAGE_PREFIX);
+  }
+
+  /** Whether a type is a list, a tuple or a dict, which Keras reads as several inputs. */
+  private static boolean isStructure(TypeReference type) {
+    return PythonTypes.list.equals(type)
+        || PythonTypes.tuple.equals(type)
+        || PythonTypes.dict.equals(type);
   }
 
   /** One way a component is read. */
