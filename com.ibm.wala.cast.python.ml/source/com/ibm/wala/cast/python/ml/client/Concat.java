@@ -9,6 +9,7 @@ import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
 import static java.util.logging.Logger.getLogger;
 
 import com.ibm.wala.cast.ipa.callgraph.AstPointerKeyFactory;
+import com.ibm.wala.cast.python.ml.types.NumpyTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
 import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
@@ -254,9 +255,10 @@ public class Concat extends TensorGenerator {
                   ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                       .getPointerKeyForObjectCatalog(asin)));
       OrdinalSet<InstanceKey> firstElemPts = getElementPts(builder, asin, catalog, 0);
+      boolean appended = firstElemPts == null;
       // An append-populated list has no numeric catalog; union the dtypes of the values
       // accumulated under the synthetic append-contents field instead (wala/ML#570).
-      if (firstElemPts == null) firstElemPts = getAppendedContentsPts(builder, asin);
+      if (appended) firstElemPts = getAppendedContentsPts(builder, asin);
       if (firstElemPts == null) continue;
       // The shape read's twin (wala/ML#961): a None-only element yields no tensor on this axis too,
       // at any position (wala/ML#962), so a dead list is read the same way on both axes.
@@ -264,8 +266,11 @@ public class Concat extends TensorGenerator {
         noneElement = true;
         continue;
       }
-      Set<DType> firstDTypes = this.getDTypesOfValue(builder, firstElemPts);
-      if (firstDTypes != null) ret.addAll(firstDTypes);
+      Set<DType> listDTypes =
+          appended
+              ? this.getDTypesOfValue(builder, firstElemPts)
+              : this.getConvertedDTypes(builder, asin, catalog, firstElemPts);
+      if (listDTypes != null) ret.addAll(listDTypes);
     }
     final boolean noneElementFinal = noneElement;
     LOGGER.fine(
@@ -280,6 +285,69 @@ public class Concat extends TensorGenerator {
                 + noneElementFinal);
     if (ret.isEmpty() && noneElement) return Collections.emptySet();
     return ret.isEmpty() ? EnumSet.of(DType.UNKNOWN) : ret;
+  }
+
+  /**
+   * The dtypes of a concatenation over a {@code values} list's elements (wala/ML#1362). TensorFlow
+   * converts every element that is not a tensor, a Python literal such as {@code [1]} or a NumPy
+   * array, to the dtype of the list's first tensor, so the result takes that tensor's dtype
+   * wherever such an element sits. Only a list holding no tensor takes its first element's dtype.
+   * An element whose points-to set mixes converted members and tensors may be either, so the walk
+   * joins the dtypes of each element's tensors up to the first element that is a tensor in every
+   * execution, and joins the first element's dtype too when no element is. An element the walk
+   * reaches whose dtype does not resolve joins {@link DType#UNKNOWN}, since the result may take its
+   * dtype.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param listAsin The list or tuple allocation passed as {@code values}.
+   * @param catalog The list's object catalog.
+   * @param firstElemPts The first element's points-to set, already resolved.
+   * @return The result's possible dtypes.
+   */
+  private Set<DType> getConvertedDTypes(
+      PropagationCallGraphBuilder builder,
+      AllocationSiteInNode listAsin,
+      OrdinalSet<InstanceKey> catalog,
+      OrdinalSet<InstanceKey> firstElemPts) {
+    Set<DType> ret = EnumSet.noneOf(DType.class);
+    OrdinalSet<InstanceKey> elemPts = firstElemPts;
+    for (int index = 1; elemPts != null; index++) {
+      List<InstanceKey> tensors = new ArrayList<>();
+      boolean mayBeLiteral = false;
+      for (InstanceKey ik : elemPts)
+        if (isConvertedLiteral(ik)) mayBeLiteral = true;
+        else tensors.add(ik);
+      // An element whose points-to set is empty is no literal, since a converted value always has
+      // its constant or allocation, so it may be a tensor of a dtype unresolved here.
+      if (!tensors.isEmpty() || !mayBeLiteral) {
+        Set<DType> dtypes =
+            tensors.isEmpty()
+                ? null
+                : this.getDTypesOfValue(
+                    builder, OrdinalSet.toOrdinalSet(tensors, elemPts.getMapping()));
+        if (dtypes == null) ret.add(DType.UNKNOWN);
+        else ret.addAll(dtypes);
+      }
+      if (!mayBeLiteral) return ret;
+      elemPts = getElementPts(builder, listAsin, catalog, index);
+    }
+    Set<DType> firstDTypes = this.getDTypesOfValue(builder, firstElemPts);
+    if (firstDTypes != null) ret.addAll(firstDTypes);
+    return ret;
+  }
+
+  /**
+   * Whether a {@code values} element is one TensorFlow converts to the dtype of the list's tensors
+   * (wala/ML#1362): a constant, a list or tuple, or a NumPy array (wala/ML#1363).
+   *
+   * @param ik A member of the element's points-to set.
+   * @return {@code true} iff the member is a constant or a list, tuple or NumPy array allocation.
+   */
+  private static boolean isConvertedLiteral(InstanceKey ik) {
+    if (ik instanceof ConstantKey) return true;
+    if (!(ik instanceof AllocationSiteInNode asin)) return false;
+    TypeReference ref = asin.concreteType().getReference();
+    return ref.equals(list) || ref.equals(tuple) || ref.equals(NumpyTypes.NDARRAY_TYPE);
   }
 
   /**
