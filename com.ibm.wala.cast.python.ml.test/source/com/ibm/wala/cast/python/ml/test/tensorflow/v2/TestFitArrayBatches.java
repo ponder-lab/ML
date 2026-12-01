@@ -129,6 +129,12 @@ public class TestFitArrayBatches extends AbstractTensorTest {
     test(FILE, "consume_untargeted_data", 1, 1, Map.of(2, Set.of(TENSOR_100_784_FLOAT32)));
   }
 
+  /** As {@link #testUntargetedData()}, for a {@code fit} whose targets are {@code None}. */
+  @Test
+  public void testNoneTargetsData() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_none_targets_data", 1, 1, Map.of(2, Set.of(TENSOR_100_784_FLOAT32)));
+  }
+
   /** The targets a {@code train_step} override unpacks are batched with the inputs. */
   @Test
   public void testTargets() throws ClassHierarchyException, CancelException, IOException {

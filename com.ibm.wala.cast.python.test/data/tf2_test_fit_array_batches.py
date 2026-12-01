@@ -56,6 +56,10 @@ def consume_untargeted_data(data):
     assert data.shape == (100, 784) and data.dtype == tf.float32
 
 
+def consume_none_targets_data(data):
+    assert data.shape == (100, 784) and data.dtype == tf.float32
+
+
 def consume_targets(y):
     assert y.shape == (100,) and y.dtype == tf.int64
 
@@ -135,6 +139,16 @@ class Untargeted(tf.keras.Model):
 
     def train_step(self, data):
         consume_untargeted_data(data)
+        self(data, training=True)
+        return {}
+
+
+class NoneTargets(tf.keras.Model):
+    def call(self, inputs):
+        return tf.reduce_sum(inputs, axis=1)
+
+    def train_step(self, data):
+        consume_none_targets_data(data)
         self(data, training=True)
         return {}
 
@@ -221,3 +235,7 @@ predict_data.predict(x600, batch_size=100, verbose=0)
 untargeted = Untargeted()
 untargeted.compile(optimizer="sgd", loss="mse")
 untargeted.fit(x600, batch_size=100, epochs=1, verbose=0)
+
+none_targets = NoneTargets()
+none_targets.compile(optimizer="sgd", loss="mse")
+none_targets.fit(x600, None, batch_size=100, epochs=1, verbose=0)
