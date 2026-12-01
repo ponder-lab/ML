@@ -49,6 +49,15 @@ public class TestLookupTable extends AbstractTensorTest {
     test(FILE, "consume_text_file", 1, 1, Map.of(2, Set.of(TensorType.of(INT_64, 2))));
   }
 
+  /**
+   * A {@code value_dtype} the analysis cannot read, over Python list values: the list's default
+   * dtype is not the table's, so the dtype is unknown.
+   */
+  @Test
+  public void testUnreadValueDType() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_unread_value_dtype", 1, 1, Map.of(2, Set.of(TensorType.of(UNKNOWN, 1))));
+  }
+
   /** Control: a table and its initializer are no tensors. */
   @Test
   public void testTable() throws ClassHierarchyException, CancelException, IOException {

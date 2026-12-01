@@ -36,6 +36,11 @@ def consume_table(table, initializer):
     assert not isinstance(initializer, tf.Tensor)
 
 
+def consume_unread_value_dtype(x):
+    assert x.shape == (1,)
+    assert x.dtype == tf.int64
+
+
 def consume_mapped(x):
     assert x.shape == (2, 2)
     assert x.dtype == tf.int64
@@ -76,6 +81,12 @@ text_initializer = tf.lookup.TextFileInitializer(
 text_table = tf.lookup.StaticHashTable(text_initializer, -1)
 consume_table(text_table, text_initializer)
 consume_text_file(text_table.lookup(tf.constant(["b", "a"])))
+unread_dtype = getattr(tf, os.environ.get("VALUE_DTYPE", "int64"))
+unread_table = tf.lookup.StaticHashTable(
+    tf.lookup.KeyValueTensorInitializer(["a", "b"], [1, 2], value_dtype=unread_dtype),
+    -1,
+)
+consume_unread_value_dtype(unread_table.lookup(tf.constant(["a"])))
 
 dataset = tf.data.Dataset.from_tensor_slices(tf.constant([["a", "b"], ["b", "c"]]))
 dataset = dataset.map(lambda s: table.lookup(s)).batch(2)

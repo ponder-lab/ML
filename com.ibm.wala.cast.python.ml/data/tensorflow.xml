@@ -2272,7 +2272,7 @@
       </class>
     </package>
     <package name="tensorflow/functions">
-      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/lookup/StaticHashTable. The table keeps its initializer, and its `lookup` method is an object holding the table as its `receiver`, the class-per-method shape `tf.TensorArray`'s methods use. `lookup` reads the initializer's `values` and `value_dtype` into locals and allocates a tensor, which `LookupTableRead` types with the table's value dtype and the shape of the `keys` the method receives (wala/ML#1361). -->
+      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/lookup/StaticHashTable. The table keeps its initializer, and its `lookup` method is an object holding the table as its `receiver`, the class-per-method shape `tf.TensorArray`'s methods use. `lookup` reads the table's initializer into a local and allocates a tensor, which `LookupTableRead` types with the initializer's value dtype and the shape of the `keys` the method receives (wala/ML#1361). -->
       <class name="StaticHashTable" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="5" paramNames="self initializer default_value name experimental_is_anonymous">
           <new def="ret" class="Ltensorflow/python/ops/lookup_ops/StaticHashTable"/>
@@ -2294,7 +2294,7 @@
           <return value="ret"/>
         </method>
       </class>
-      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/lookup/KeyValueTensorInitializer. The initializer keeps its `values` and its `value_dtype`, which is `None` unless given; the values' own dtype is the table's value dtype then. -->
+      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/lookup/KeyValueTensorInitializer. The initializer keeps its `values` and its `value_dtype`. An omitted `value_dtype` leaves the field empty, as a supplied one that does not resolve does, so `LookupTableRead` tells them apart at the initializer's call sites before it gives a literal's default dtype. -->
       <class name="KeyValueTensorInitializer" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="6" paramNames="self keys values key_dtype value_dtype name">
           <new def="ret" class="Ltensorflow/python/ops/lookup_ops/KeyValueTensorInitializer"/>
@@ -2324,8 +2324,6 @@
         <method name="do" descriptor="()LRoot;" numArgs="3" paramNames="self keys name">
           <getfield class="LRoot" field="receiver" fieldType="LRoot" ref="self" def="table"/>
           <getfield class="LRoot" field="initializer" fieldType="LRoot" ref="table" def="initializer"/>
-          <getfield class="LRoot" field="values" fieldType="LRoot" ref="initializer" def="values"/>
-          <getfield class="LRoot" field="value_dtype" fieldType="LRoot" ref="initializer" def="value_dtype"/>
           <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
           <return value="res"/>
         </method>

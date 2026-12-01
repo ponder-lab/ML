@@ -1836,7 +1836,7 @@ public class TensorFlowTypes extends PythonTypes {
   /**
    * The {@code lookup} methods of the {@code tf.lookup} tables, by the classes {@code
    * tensorflow.xml} models them as (wala/ML#1361). A {@code StaticHashTable}'s body reads its
-   * initializer's {@code values} and {@code value_dtype} into locals, which {@link
+   * table's initializer into a local, which {@link
    * com.ibm.wala.cast.python.ml.client.LookupTableRead} reads.
    *
    * @see <a href="https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/lookup">tf.lookup</a>
