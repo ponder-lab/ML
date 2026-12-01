@@ -58,6 +58,28 @@ public class TestLookupTable extends AbstractTensorTest {
     test(FILE, "consume_unread_value_dtype", 1, 1, Map.of(2, Set.of(TensorType.of(UNKNOWN, 1))));
   }
 
+  /**
+   * Every constructor argument and the {@code keys} passed by keyword: the {@code value_dtype}
+   * token over list values is the table's dtype.
+   */
+  @Test
+  public void testKeywords() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_keywords", 1, 1, Map.of(2, Set.of(TensorType.of(INT_64, 3))));
+  }
+
+  /** A {@code StaticVocabularyTable} over a {@code TextFileInitializer}, all by keyword. */
+  @Test
+  public void testVocabularyKeywords()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_vocabulary_keywords", 1, 1, Map.of(2, Set.of(TensorType.of(INT_64, 1, 2))));
+  }
+
+  /** Positional and keyword arguments mixed in one constructor call. */
+  @Test
+  public void testMixedArguments() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_mixed_arguments", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_64, 2))));
+  }
+
   /** Control: a table and its initializer are no tensors. */
   @Test
   public void testTable() throws ClassHierarchyException, CancelException, IOException {

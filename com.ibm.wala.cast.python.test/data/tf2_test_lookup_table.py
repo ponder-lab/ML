@@ -41,6 +41,21 @@ def consume_unread_value_dtype(x):
     assert x.dtype == tf.int64
 
 
+def consume_keywords(x):
+    assert x.shape == (3,)
+    assert x.dtype == tf.int64
+
+
+def consume_vocabulary_keywords(x):
+    assert x.shape == (1, 2)
+    assert x.dtype == tf.int64
+
+
+def consume_mixed_arguments(x):
+    assert x.shape == (2,)
+    assert x.dtype == tf.float64
+
+
 def consume_mapped(x):
     assert x.shape == (2, 2)
     assert x.dtype == tf.int64
@@ -87,6 +102,33 @@ unread_table = tf.lookup.StaticHashTable(
     -1,
 )
 consume_unread_value_dtype(unread_table.lookup(tf.constant(["a"])))
+keyword_table = tf.lookup.StaticHashTable(
+    initializer=tf.lookup.KeyValueTensorInitializer(
+        keys=["a", "b"], values=[1, 2], value_dtype=tf.int64
+    ),
+    default_value=-1,
+)
+consume_keywords(keyword_table.lookup(keys=tf.constant(["a", "b", "c"])))
+
+keyword_vocabulary_table = tf.lookup.StaticVocabularyTable(
+    initializer=tf.lookup.TextFileInitializer(
+        filename=vocabulary,
+        key_dtype=tf.string,
+        key_index=-2,
+        value_dtype=tf.int64,
+        value_index=-1,
+    ),
+    num_oov_buckets=1,
+)
+consume_vocabulary_keywords(
+    keyword_vocabulary_table.lookup(keys=tf.constant([["a", "z"]]))
+)
+
+mixed_table = tf.lookup.StaticHashTable(
+    tf.lookup.KeyValueTensorInitializer(["a", "b"], [1.0, 2.0], value_dtype=tf.float64),
+    default_value=-1.0,
+)
+consume_mixed_arguments(mixed_table.lookup(tf.constant(["b", "a"])))
 
 dataset = tf.data.Dataset.from_tensor_slices(tf.constant([["a", "b"], ["b", "c"]]))
 dataset = dataset.map(lambda s: table.lookup(s)).batch(2)
