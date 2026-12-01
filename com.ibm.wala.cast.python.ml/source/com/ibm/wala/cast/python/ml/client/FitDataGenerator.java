@@ -10,6 +10,8 @@ import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
+import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
+import com.ibm.wala.cast.python.ml.types.TensorType.SymbolicDim;
 import com.ibm.wala.cast.python.types.PythonTypes;
 import com.ibm.wala.classLoader.IField;
 import com.ibm.wala.ipa.callgraph.CGNode;
@@ -42,12 +44,13 @@ import java.util.Set;
  * from the slot's own values, the way a structured batch tuple is (wala/ML#830).
  *
  * <p>A packed {@code fit(x, y)} has {@code x} in slot 0 and {@code y} in slot 1, and index {@code
- * i} is slot {@code i}'s type, except when {@code x} is a {@code tf.data.Dataset}: Keras then
- * iterates it and the step receives an element, so index {@code i} is the element's component
- * {@code i} when the element is a tuple and the whole element at index 0 otherwise. An unpack
- * result has {@code data} in slot 0, and index {@code i} is {@code data}'s component {@code i} when
- * {@code data} is a tuple (a pack, a dataset element, or a tuple literal) and {@code data} itself
- * at index 0 otherwise, which is what {@code unpack_x_y_sample_weight} returns.
+ * i} is the type of the batches Keras cuts slot {@code i}'s value into along its first axis
+ * (wala/ML#1360), except when {@code x} is a {@code tf.data.Dataset}: Keras then iterates it and
+ * the step receives an element, so index {@code i} is the element's component {@code i} when the
+ * element is a tuple and the whole element at index 0 otherwise. An unpack result has {@code data}
+ * in slot 0, and index {@code i} is {@code data}'s component {@code i} when {@code data} is a tuple
+ * (a pack, a dataset element, or a tuple literal) and {@code data} itself at index 0 otherwise,
+ * which is what {@code unpack_x_y_sample_weight} returns.
  *
  * <p>An element's component that is itself a structure, as {@code (x, mask)} in a {@code ((x,
  * mask), y)} element, is the tuple or dict of the element's copy (wala/ML#1190), which the step's
@@ -261,16 +264,148 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
         }
         dataset = true;
       } else if (nested) return null;
-      else if (index == 0) ret.add(this.ofValues(this.singleton(builder, x)));
+      else if (index == 0) ret.add(this.batched(this.ofValues(this.singleton(builder, x))));
     }
     if (nested) return ret;
     if (index > 0) {
       // The targets and weights of a tensor-fed call are the pack's own later slots; a dataset-fed
       // call's are the element's components, read above.
       OrdinalSet<InstanceKey> slot = this.slot(builder, index);
-      if (!slot.isEmpty()) ret.add(this.ofValues(slot));
+      if (!slot.isEmpty()) ret.add(this.batched(this.ofValues(slot)));
     }
     return ret;
+  }
+
+  /**
+   * A component of a pack that is not a dataset, read as the batches Keras slices it into: an array
+   * or a tensor given to {@code fit}, {@code evaluate} or {@code predict} is cut along its first
+   * axis into batches of {@code batch_size} rows, the last holding the remainder, and the step is
+   * called on each batch, never on the whole value (wala/ML#1360).
+   *
+   * @param component The component as passed.
+   * @return The component as the step receives it.
+   */
+  private Component batched(Component component) {
+    return new Component() {
+      @Override
+      public Set<List<Dimension<?>>> shapes(PropagationCallGraphBuilder b) {
+        Set<List<Dimension<?>>> shapes = component.shapes(b);
+        if (shapes == null || shapes.isEmpty()) return shapes;
+        return batch(shapes, FitDataGenerator.this.batchSizes(b));
+      }
+
+      @Override
+      public Set<DType> dtypes(PropagationCallGraphBuilder b) {
+        return component.dtypes(b);
+      }
+    };
+  }
+
+  /**
+   * The shapes of the batches values of the given shapes are cut into, as {@link
+   * DatasetBatchGenerator} batches a dataset of known size: a full batch where the rows are at
+   * least the batch size, and a batch of the remainder where the batch size does not divide them.
+   * Where the rows are not known, the remainder is not either, and where the batch size is not
+   * known, a batch has an extent of its own that is not known.
+   *
+   * @param shapes The values' shapes, the rows along the first axis.
+   * @param batchSizes The possible batch sizes, or {@code null} when they are not known.
+   * @return The batches' shapes.
+   */
+  private static Set<List<Dimension<?>>> batch(
+      Set<List<Dimension<?>>> shapes, Set<Long> batchSizes) {
+    Set<List<Dimension<?>>> ret = HashSetFactory.make();
+    for (List<Dimension<?>> shape : shapes) {
+      // Keras cannot batch a scalar; it is kept as it is.
+      if (shape.isEmpty()) {
+        ret.add(shape);
+        continue;
+      }
+      List<Dimension<?>> rest = shape.subList(1, shape.size());
+      if (batchSizes == null) {
+        ret.add(withRows(new SymbolicDim("?"), rest));
+        continue;
+      }
+      for (long batchSize : batchSizes)
+        if (shape.get(0) instanceof NumericDim rows && rows.value() != null) {
+          long count = rows.value();
+          if (count >= batchSize) ret.add(withRows(new NumericDim((int) batchSize), rest));
+          if (count % batchSize != 0)
+            ret.add(withRows(new NumericDim((int) (count % batchSize)), rest));
+        } else {
+          ret.add(withRows(new NumericDim((int) batchSize), rest));
+          ret.add(withRows(new SymbolicDim("?"), rest));
+        }
+    }
+    return ret;
+  }
+
+  /** A shape of the given rows over the given remaining dimensions. */
+  private static List<Dimension<?>> withRows(Dimension<?> rows, List<Dimension<?>> rest) {
+    List<Dimension<?>> ret = new ArrayList<>(rest.size() + 1);
+    ret.add(rows);
+    ret.addAll(rest);
+    return ret;
+  }
+
+  /** The batch size Keras slices an array or a tensor into when none is given, or {@code None}. */
+  private static final long DEFAULT_BATCH_SIZE = 32;
+
+  /**
+   * The keyword name of the batch size argument of {@code fit}, {@code evaluate} and {@code
+   * predict}.
+   */
+  private static final String BATCH_SIZE = "batch_size";
+
+  /**
+   * The batch sizes the call that packed this data gives, {@link #DEFAULT_BATCH_SIZE} where it
+   * gives none or {@code None}.
+   *
+   * @param builder The builder.
+   * @return The batch sizes, or {@code null} when they are not known: an argument whose value is
+   *     not a constant, or one that may be supplied though no value of it is read, since only an
+   *     argument that is surely absent is the default (wala/ML#865).
+   */
+  private Set<Long> batchSizes(PropagationCallGraphBuilder builder) {
+    int position = this.batchSizePosition();
+    Set<Long> values;
+    try {
+      values =
+          getPossibleLongValues(
+              this.getArgumentPointsToSet(builder, this.getNode(), position, BATCH_SIZE));
+    } catch (IllegalStateException e) {
+      // A constant that is no number, which Keras rejects.
+      return null;
+    }
+    if (values == null) return null;
+    if (values.isEmpty())
+      return Boolean.FALSE.equals(
+              this.isArgumentSyntacticallySupplied(builder, position, BATCH_SIZE))
+          ? Set.of(DEFAULT_BATCH_SIZE)
+          : null;
+    Set<Long> ret = HashSetFactory.make();
+    for (Long value : values) {
+      if (value != null && value <= 0) return null;
+      ret.add(value == null ? DEFAULT_BATCH_SIZE : value);
+    }
+    return ret;
+  }
+
+  /**
+   * The position of the batch size among the arguments of the summary that packed this data, whose
+   * node is the {@code do} method of a class per Keras method, with {@code x} at position 1: the
+   * position after {@code x} and {@code y} for {@code fit} and {@code evaluate}, and after {@code
+   * x} for {@code predict}.
+   *
+   * @return The position, or {@code -1} when the packing method is none of these.
+   */
+  private int batchSizePosition() {
+    String summary = this.getNode().getMethod().getDeclaringClass().getName().toString();
+    return switch (summary.substring(summary.lastIndexOf('/') + 1)) {
+      case "fit", "evaluate" -> 3;
+      case "predict" -> 2;
+      default -> -1;
+    };
   }
 
   /** The points-to variable of an allocation's numeric slot, or {@code null} if it has none. */
