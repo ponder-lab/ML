@@ -5,9 +5,11 @@ import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
 import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import com.ibm.wala.ipa.callgraph.CGNode;
+import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointsToSetVariable;
 import com.ibm.wala.ipa.callgraph.propagation.PropagationCallGraphBuilder;
 import com.ibm.wala.util.collections.HashSetFactory;
+import com.ibm.wala.util.intset.OrdinalSet;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -55,7 +57,7 @@ public class DecodeRaw extends PassThroughUnaryTensorGenerator {
 
   /**
    * The input's shapes followed by the axis of decoded values: dynamic, or unresolved when a {@code
-   * fixed_length} may be given.
+   * fixed_length} other than {@code None} may be given.
    *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
    * @return The decoded shapes, or {@code null} when the input's are not known.
@@ -64,11 +66,7 @@ public class DecodeRaw extends PassThroughUnaryTensorGenerator {
   protected Set<List<Dimension<?>>> getDefaultShapes(PropagationCallGraphBuilder builder) {
     Set<List<Dimension<?>>> input = super.getDefaultShapes(builder);
     if (input == null) return null;
-    Dimension<?> values =
-        Boolean.FALSE.equals(
-                this.isArgumentSyntacticallySupplied(builder, FIXED_LENGTH_POSITION, FIXED_LENGTH))
-            ? DynamicDim.INSTANCE
-            : UnresolvedDim.INSTANCE;
+    Dimension<?> values = this.fixesLength(builder) ? UnresolvedDim.INSTANCE : DynamicDim.INSTANCE;
     Set<List<Dimension<?>>> ret = HashSetFactory.make();
     for (List<Dimension<?>> shape : input) {
       List<Dimension<?>> decoded = new ArrayList<>(shape);
@@ -76,6 +74,21 @@ public class DecodeRaw extends PassThroughUnaryTensorGenerator {
       ret.add(decoded);
     }
     return ret;
+  }
+
+  /**
+   * Whether the call may give a {@code fixed_length} other than {@code None}, which TensorFlow
+   * reads as none.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @return {@code false} iff every value is {@code None}, or the argument is surely absent.
+   */
+  private boolean fixesLength(PropagationCallGraphBuilder builder) {
+    OrdinalSet<InstanceKey> length =
+        this.getArgumentPointsToSet(builder, FIXED_LENGTH_POSITION, FIXED_LENGTH);
+    if (length != null && !length.isEmpty()) return !allNullConstants(length);
+    return !Boolean.FALSE.equals(
+        this.isArgumentSyntacticallySupplied(builder, FIXED_LENGTH_POSITION, FIXED_LENGTH));
   }
 
   /**

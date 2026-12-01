@@ -48,6 +48,13 @@ public class TestDecodeRaw extends AbstractTensorTest {
     test(FILE, "consume_fixed", 1, 1, Map.of(2, Set.of(of(INT_32, TWO, UnresolvedDim.INSTANCE))));
   }
 
+  /** An explicit {@code fixed_length=None} is no fixed length. */
+  @Test
+  public void testNoneLength() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE, "consume_none_length", 1, 1, Map.of(2, Set.of(of(INT_32, TWO, DynamicDim.INSTANCE))));
+  }
+
   /** Both arguments passed by keyword. */
   @Test
   public void testKeyword() throws ClassHierarchyException, CancelException, IOException {

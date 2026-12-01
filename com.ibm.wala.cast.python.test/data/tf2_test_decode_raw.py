@@ -18,6 +18,11 @@ def consume_fixed(x):
     assert x.dtype == tf.int32
 
 
+def consume_none_length(x):
+    assert x.shape == (2, 2)
+    assert x.dtype == tf.int32
+
+
 def consume_keyword(x):
     assert x.shape == (24,)
     assert x.dtype == tf.uint8
@@ -38,6 +43,9 @@ consume_scalar(tf.io.decode_raw(raw, tf.float32))
 consume_vector(tf.io.decode_raw(tf.constant(["abcdefgh", "ijklmnop"]), tf.int32))
 consume_fixed(
     tf.io.decode_raw(tf.constant(["abcdef", "ijklmnop"]), tf.int32, fixed_length=8)
+)
+consume_none_length(
+    tf.io.decode_raw(tf.constant(["abcdefgh", "ijklmnop"]), tf.int32, fixed_length=None)
 )
 consume_keyword(tf.io.decode_raw(input_bytes=raw, out_type=tf.uint8))
 consume_reshaped(tf.reshape(tf.io.decode_raw(raw, tf.float32), [-1, 3]))
