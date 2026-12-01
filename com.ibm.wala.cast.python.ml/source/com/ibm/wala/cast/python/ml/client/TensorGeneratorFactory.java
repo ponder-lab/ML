@@ -86,6 +86,7 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATASET_UNBATCH_
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATASET_WINDOW_TYPE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATASET_WITH_OPTIONS_TYPE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATASET_ZIP_TYPE;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DECODE_RAW;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DENSE_CALL;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DIAG;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DIAG_PART;
@@ -890,6 +891,8 @@ public class TensorGeneratorFactory {
       return anchor.makeGenerator(LogSoftmax::new, LogSoftmax::new);
     if (isType(type, AS_STRING.getDeclaringClass()))
       return anchor.makeGenerator(AsString::new, AsString::new);
+    if (isType(type, DECODE_RAW.getDeclaringClass()))
+      return anchor.makeGenerator(DecodeRaw::new, DecodeRaw::new);
     if (isType(type, ARGMAX.getDeclaringClass()))
       return anchor.makeGenerator(Argmax::new, Argmax::new);
     if (isType(type, ARGMIN.getDeclaringClass()))
