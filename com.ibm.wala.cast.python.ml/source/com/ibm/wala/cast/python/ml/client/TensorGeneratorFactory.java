@@ -86,6 +86,7 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATASET_UNBATCH_
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATASET_WINDOW_TYPE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATASET_WITH_OPTIONS_TYPE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATASET_ZIP_TYPE;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DECODE_RAW;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DENSE_CALL;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DIAG;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DIAG_PART;
@@ -181,6 +182,7 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.POISSON_OP;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.POW;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.RAGGED_CONSTANT;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.RAGGED_RANGE;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.RAGGED_TO_TENSOR;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.RANDOM_CATEGORICAL;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.RANDOM_CROP;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.RANDOM_FLIP_LEFT_RIGHT;
@@ -237,6 +239,10 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SQUARE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SQUEEZE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.STACK;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.STOP_GRADIENT;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.STRINGS_SPLIT;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.STRINGS_TO_HASH_BUCKET;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.STRINGS_TO_HASH_BUCKET_FAST;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.STRINGS_TO_HASH_BUCKET_STRONG;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SUBTRACT;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.TAN;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.TENSOR;
@@ -890,6 +896,16 @@ public class TensorGeneratorFactory {
       return anchor.makeGenerator(LogSoftmax::new, LogSoftmax::new);
     if (isType(type, AS_STRING.getDeclaringClass()))
       return anchor.makeGenerator(AsString::new, AsString::new);
+    if (isType(type, DECODE_RAW.getDeclaringClass()))
+      return anchor.makeGenerator(DecodeRaw::new, DecodeRaw::new);
+    if (isType(type, STRINGS_SPLIT.getDeclaringClass()))
+      return anchor.makeGenerator(StringsSplit::new, StringsSplit::new);
+    if (isType(type, STRINGS_TO_HASH_BUCKET_FAST.getDeclaringClass())
+        || isType(type, STRINGS_TO_HASH_BUCKET.getDeclaringClass())
+        || isType(type, STRINGS_TO_HASH_BUCKET_STRONG.getDeclaringClass()))
+      return anchor.makeGenerator(StringToHashBucket::new, StringToHashBucket::new);
+    if (isType(type, RAGGED_TO_TENSOR))
+      return anchor.makeGenerator(RaggedToTensorMethod::new, RaggedToTensorMethod::new);
     if (isType(type, ARGMAX.getDeclaringClass()))
       return anchor.makeGenerator(Argmax::new, Argmax::new);
     if (isType(type, ARGMIN.getDeclaringClass()))
@@ -3552,17 +3568,19 @@ public class TensorGeneratorFactory {
   }
 
   /**
-   * Whether a value is the result of a tensor's {@code numpy()} method, {@code t.numpy()}
-   * (wala/ML#1105): a call whose function value is a {@code numpy} attribute read, with no
-   * points-to members of its own since tensor allocations carry no method summaries, off a value
-   * that may be a tensor allocation ({@link #TENSOR_VALUE_TYPES}).
+   * Whether a value is the result of a tensor method the summaries attach to no tensor, such as
+   * {@code t.numpy()} (wala/ML#1105) or a ragged tensor's {@code t.to_tensor()} (wala/ML#1001): a
+   * call whose function value is an attribute read of that name, with no points-to members of its
+   * own since tensor allocations carry no method summaries, off a value that may be a tensor
+   * allocation ({@link #TENSOR_VALUE_TYPES}).
    *
    * @param source The value.
    * @param builder The propagation call graph builder, for the points-to sets.
-   * @return Whether the value is a tensor's {@code numpy()} result.
+   * @param method The method's name.
+   * @return Whether the value is the result of the tensor's method of that name.
    */
-  private static boolean isTensorNumpyCall(
-      PointsToSetVariable source, PropagationCallGraphBuilder builder) {
+  private static boolean isTensorMethodCall(
+      PointsToSetVariable source, PropagationCallGraphBuilder builder, String method) {
     if (!(source.getPointerKey() instanceof LocalPointerKey local)) return false;
     CGNode node = local.getNode();
     if (node.getIR() == null
@@ -3571,8 +3589,7 @@ public class TensorGeneratorFactory {
     if (!(node.getDU().getDef(call.getUse(0)) instanceof PythonPropertyRead read)) return false;
     SymbolTable symtab = node.getIR().getSymbolTable();
     int member = read.getMemberRef();
-    if (!symtab.isConstant(member) || !TENSOR_NUMPY_METHOD.equals(symtab.getConstantValue(member)))
-      return false;
+    if (!symtab.isConstant(member) || !method.equals(symtab.getConstantValue(member))) return false;
     HeapModel heap = builder.getPointerAnalysis().getHeapModel();
     if (!withoutClientOnlyKeys(
             builder
@@ -3592,6 +3609,9 @@ public class TensorGeneratorFactory {
 
   /** The name of a tensor's method converting it to a NumPy array (wala/ML#1105). */
   private static final String TENSOR_NUMPY_METHOD = "numpy";
+
+  /** The name of a ragged tensor's method converting it to a dense tensor (wala/ML#1001). */
+  private static final String RAGGED_TO_TENSOR_METHOD = "to_tensor";
 
   /**
    * The type an instance key allocates, for the two key kinds that name one.
@@ -4664,7 +4684,10 @@ public class TensorGeneratorFactory {
       }
     }
 
-    if (isTensorNumpyCall(source, builder)) return new TensorNumpyMethod(source);
+    if (isTensorMethodCall(source, builder, TENSOR_NUMPY_METHOD))
+      return new TensorNumpyMethod(source);
+    if (isTensorMethodCall(source, builder, RAGGED_TO_TENSOR_METHOD))
+      return new RaggedToTensor(source);
 
     // Python's unary `-` and `~` on a tensor are `tf.negative` and `tf.bitwise.invert`: the result
     // has the operand's shape and dtype. On an operand with no tensor evidence, such as a Python

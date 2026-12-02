@@ -2198,7 +2198,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
                 // A Keras step's read of data that joins its pack with the element of the pack's
                 // dataset is such a read too (wala/ML#1213).
                 if (generator instanceof DatasetTupleElementGenerator
-                    || isFitComponentRead(generator)) {
+                    || isFitComponentRead(generator, builder)) {
                   sources.add(src);
                   LOGGER.fine(
                       () ->
@@ -4780,7 +4780,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
         // data, is pinned for the same reason (wala/ML#997): the pack's slot holds the user's
         // `x`, and when that is a dataset, its whole-element type would otherwise leak into the
         // component the step reads from it.
-        boolean fitComponent = isFitComponentRead(generator);
+        boolean fitComponent = isFitComponentRead(generator, builder);
         // A key read of a comprehension-built dict is pinned too (wala/ML#1071): the dict is
         // written
         // under a key the analysis does not know, so its fields join every key's value, and the
@@ -5918,14 +5918,22 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
   /**
    * Whether a generator reads a component of the data a Keras step is handed (wala/ML#997): a
    * selection of the pack, or a join of a selection of the pack with selections of the element of
-   * the dataset it holds, as a step's data that joins the two reads (wala/ML#1213).
+   * the dataset it holds, as a step's data that joins the two reads (wala/ML#1213). An element of a
+   * step's data that is the batch of its inputs alone, no tuple, is one too, as a row of that
+   * batch, since the pack's slot holds the user's whole {@code x} (wala/ML#1364). An element of
+   * data that may be a tuple is not: its elements are the pack's slots.
    *
    * @param generator The generator.
+   * @param builder The {@link PropagationCallGraphBuilder} for the current analysis.
    * @return {@code true} iff it selects a component of a pack, alone or beside the element's.
    */
-  private static boolean isFitComponentRead(TensorGenerator generator) {
+  private static boolean isFitComponentRead(
+      TensorGenerator generator, PropagationCallGraphBuilder builder) {
     if (generator instanceof DatasetTupleElementGenerator selected)
       return selected.getUnderlying() instanceof FitDataGenerator;
+    if (generator instanceof TensorElementGenerator element)
+      return element.getContainerGenerator() instanceof FitDataGenerator data
+          && !data.yieldsTuple(builder);
     if (!(generator instanceof CreatorJoin join)) return false;
     boolean pack = false;
     for (TensorGenerator part : join.getParts()) {
