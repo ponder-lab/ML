@@ -2495,6 +2495,48 @@ public class TensorFlowTypes extends PythonTypes {
 
   private static final String AS_STRING_SIGNATURE = "tf.strings.as_string()";
 
+  /** https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/strings/split (wala/ML#1001). */
+  public static final MethodReference STRINGS_SPLIT = stringsOp("split");
+
+  private static final String STRINGS_SPLIT_SIGNATURE = "tf.strings.split()";
+
+  /**
+   * The {@code tf.strings} hashing ops, which give {@code int64} bucket ids of their input's shape
+   * (wala/ML#1001).
+   *
+   * @see <a
+   *     href="https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/strings/to_hash_bucket_fast">tf.strings.to_hash_bucket_fast</a>
+   */
+  public static final MethodReference STRINGS_TO_HASH_BUCKET_FAST =
+      stringsOp("to_hash_bucket_fast");
+
+  /** https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/strings/to_hash_bucket. */
+  public static final MethodReference STRINGS_TO_HASH_BUCKET = stringsOp("to_hash_bucket");
+
+  /** https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/strings/to_hash_bucket_strong. */
+  public static final MethodReference STRINGS_TO_HASH_BUCKET_STRONG =
+      stringsOp("to_hash_bucket_strong");
+
+  /**
+   * A ragged tensor's {@code to_tensor} method, which the summaries that give a ragged tensor
+   * attach (wala/ML#1001).
+   *
+   * @see <a
+   *     href="https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/RaggedTensor#to_tensor">tf.RaggedTensor.to_tensor</a>
+   */
+  public static final TypeReference RAGGED_TO_TENSOR =
+      TypeReference.findOrCreate(
+          PythonTypes.pythonLoader,
+          TypeName.string2TypeName(
+              "Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"));
+
+  private static MethodReference stringsOp(String name) {
+    return MethodReference.findOrCreate(
+        TypeReference.findOrCreate(
+            PythonTypes.pythonLoader, TypeName.string2TypeName("Ltensorflow/strings/" + name)),
+        AstMethodReference.fnSelector);
+  }
+
   /** https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/random/categorical. */
   public static final MethodReference RANDOM_CATEGORICAL =
       MethodReference.findOrCreate(
@@ -3637,6 +3679,14 @@ public class TensorFlowTypes extends PythonTypes {
           Map.entry(REPEAT.getDeclaringClass(), REPEAT_SIGNATURE),
           Map.entry(CLIP_BY_VALUE.getDeclaringClass(), CLIP_BY_VALUE_SIGNATURE),
           Map.entry(AS_STRING.getDeclaringClass(), AS_STRING_SIGNATURE),
+          Map.entry(STRINGS_SPLIT.getDeclaringClass(), STRINGS_SPLIT_SIGNATURE),
+          Map.entry(RAGGED_TO_TENSOR, "tf.RaggedTensor.to_tensor()"),
+          Map.entry(
+              STRINGS_TO_HASH_BUCKET_FAST.getDeclaringClass(), "tf.strings.to_hash_bucket_fast()"),
+          Map.entry(STRINGS_TO_HASH_BUCKET.getDeclaringClass(), "tf.strings.to_hash_bucket()"),
+          Map.entry(
+              STRINGS_TO_HASH_BUCKET_STRONG.getDeclaringClass(),
+              "tf.strings.to_hash_bucket_strong()"),
           Map.entry(TOP_K.getDeclaringClass(), TOP_K_SIGNATURE),
           Map.entry(RANDOM_CATEGORICAL.getDeclaringClass(), RANDOM_CATEGORICAL_SIGNATURE),
           Map.entry(MESHGRID.getDeclaringClass(), MESHGRID_SIGNATURE),
