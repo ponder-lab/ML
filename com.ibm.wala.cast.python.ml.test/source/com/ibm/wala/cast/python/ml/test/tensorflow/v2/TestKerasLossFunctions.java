@@ -66,6 +66,23 @@ public class TestKerasLossFunctions extends AbstractTensorTest {
     test(FILE, "consume_broadcast", 1, 1, Map.of(2, Set.of(TENSOR_5_FLOAT32)));
   }
 
+  /**
+   * An {@code axis} computed at run time is not read as a constant, so it may be any of the
+   * prediction's axes: the {@code (2, 3)} prediction's loss reads as either {@code (3,)} or {@code
+   * (2,)}, the run-time loss among them.
+   */
+  @Test
+  public void testComputedAxis() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE, "consume_computed_axis", 1, 1, Map.of(2, Set.of(TENSOR_2_FLOAT32, TENSOR_3_FLOAT32)));
+  }
+
+  /** A binary loss a function returns, read through the loss's allocation. */
+  @Test
+  public void testReturnedBinary() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_returned_binary", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
+
   /** The loss has the prediction's dtype. */
   @Test
   public void testDouble() throws ClassHierarchyException, CancelException, IOException {

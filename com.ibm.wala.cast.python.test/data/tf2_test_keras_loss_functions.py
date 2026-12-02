@@ -38,6 +38,20 @@ def consume_broadcast(x):
     assert x.dtype == tf.float32
 
 
+def consume_computed_axis(x):
+    assert x.shape == (2,)
+    assert x.dtype == tf.float32
+
+
+def consume_returned_binary(x):
+    assert x.shape == (3,)
+    assert x.dtype == tf.float32
+
+
+def binary_of(a, b):
+    return tf.keras.losses.binary_crossentropy(a, b)
+
+
 def consume_double(x):
     assert x.shape == (3,)
     assert x.dtype == tf.float64
@@ -95,3 +109,14 @@ consume_sparse_positional_axis(
 consume_broadcast(
     tf.keras.losses.binary_crossentropy(tf.ones((5, 1)), tf.ones((5,)) * 0.5)
 )
+
+# An `axis` computed at run time, which may be any of the prediction's axes.
+computed_pred = tf.nn.softmax(tf.ones((2, 3)))
+consume_computed_axis(
+    tf.keras.losses.categorical_crossentropy(
+        tf.one_hot([0, 1], 3), computed_pred, axis=len(computed_pred.shape) - 1
+    )
+)
+
+# A binary loss a function returns.
+consume_returned_binary(binary_of(tf.ones((3, 4)), tf.ones((3, 4)) * 0.5))
