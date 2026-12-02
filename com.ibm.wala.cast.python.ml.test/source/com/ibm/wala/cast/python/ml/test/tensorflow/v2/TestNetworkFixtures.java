@@ -1171,7 +1171,9 @@ public class TestNetworkFixtures extends AbstractTensorTest {
    *
    * <p>All three parameters are inferred concretely—shape and dtype: {@code y_true} as {@code (4,)
    * int32}, {@code y_predict} as {@code (4, 10) float32}, and {@code input_mask} as {@code (4,)
-   * float32}, flowing from the {@code tf.constant(np.ones(...))} call site.
+   * float32}, flowing from the {@code tf.constant(np.ones(...))} call site. The loss the {@code
+   * sparse_categorical_crossentropy} call returns, and the mean of it, are tensors too since that
+   * function is modeled (wala/ML#1373).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -1185,7 +1187,7 @@ public class TestNetworkFixtures extends AbstractTensorTest {
         "tf2_test_masked_sparse_ce.py",
         "MaskSparseCategoricalCrossentropy.__call__",
         3,
-        8,
+        10,
         Map.of(
             3, Set.of(TENSOR_4_INT32),
             4, Set.of(TENSOR_4_10_FLOAT32),

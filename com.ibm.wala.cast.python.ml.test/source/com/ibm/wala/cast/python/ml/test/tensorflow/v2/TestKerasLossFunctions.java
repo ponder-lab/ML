@@ -1,0 +1,55 @@
+package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
+
+import com.ibm.wala.ipa.cha.ClassHierarchyException;
+import com.ibm.wala.util.CancelException;
+import java.io.IOException;
+import java.util.Map;
+import java.util.Set;
+import org.junit.Test;
+
+/**
+ * The Keras loss functions {@code categorical_crossentropy}, {@code
+ * sparse_categorical_crossentropy} and {@code binary_crossentropy} (wala/ML#1373), on {@code
+ * tf2_test_keras_loss_functions.py}. They had no summary, so a call to one had no target and its
+ * loss no type.
+ */
+public class TestKerasLossFunctions extends AbstractTensorTest {
+
+  private static final String FILE = "tf2_test_keras_loss_functions.py";
+
+  /** The categorical loss reduces the class axis. */
+  @Test
+  public void testCategorical() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_categorical", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
+
+  /** The sparse loss reduces the prediction's class axis, whatever the labels' rank. */
+  @Test
+  public void testSparse() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_sparse", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
+
+  /** The binary loss is the mean over the last axis. */
+  @Test
+  public void testBinary() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_binary", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
+
+  /** A constant {@code axis} other than the last is the one reduced. */
+  @Test
+  public void testAxis() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_axis", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
+
+  /** The loss has the prediction's dtype. */
+  @Test
+  public void testDouble() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_double", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT64)));
+  }
+
+  /** A loss of a function's parameters, as a wrapping loss computes it. */
+  @Test
+  public void testWrapped() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_wrapped", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
+}
