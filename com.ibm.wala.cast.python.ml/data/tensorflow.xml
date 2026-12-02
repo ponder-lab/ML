@@ -3311,7 +3311,7 @@
         </method>
       </class>
       <class name="binary_crossentropy" allocatable="true">
-        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/losses/binary_crossentropy. As `categorical_crossentropy`: the mean over `axis` (wala/ML#1373). -->
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/losses/binary_crossentropy. The mean over `axis` of an elementwise loss that broadcasts `y_true` against `y_pred` first; `BinaryKerasLossFunction` types it (wala/ML#1373). -->
         <method name="do" descriptor="()LRoot;" numArgs="6" paramNames="self y_true y_pred from_logits label_smoothing axis">
           <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
           <return value="res"/>

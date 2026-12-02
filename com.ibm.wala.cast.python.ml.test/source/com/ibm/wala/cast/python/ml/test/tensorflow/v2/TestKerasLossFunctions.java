@@ -41,6 +41,31 @@ public class TestKerasLossFunctions extends AbstractTensorTest {
     test(FILE, "consume_axis", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
   }
 
+  /** An {@code axis} passed positionally, after {@code label_smoothing}. */
+  @Test
+  public void testPositionalAxis() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_positional_axis", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
+
+  /**
+   * An {@code axis} passed positionally to the sparse loss, which takes no {@code label_smoothing},
+   * so its {@code axis} follows {@code from_logits}.
+   */
+  @Test
+  public void testSparsePositionalAxis()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_sparse_positional_axis", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
+
+  /**
+   * The binary loss broadcasts labels of a larger rank against the prediction before the mean, so
+   * {@code (5, 1)} labels and a {@code (5,)} prediction give a {@code (5,)} loss, not a scalar.
+   */
+  @Test
+  public void testBroadcast() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_broadcast", 1, 1, Map.of(2, Set.of(TENSOR_5_FLOAT32)));
+  }
+
   /** The loss has the prediction's dtype. */
   @Test
   public void testDouble() throws ClassHierarchyException, CancelException, IOException {

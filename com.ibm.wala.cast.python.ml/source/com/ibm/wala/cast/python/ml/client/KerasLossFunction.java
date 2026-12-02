@@ -1,9 +1,8 @@
 package com.ibm.wala.cast.python.ml.client;
 
-import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_CATEGORICAL_CROSSENTROPY;
-
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
+import com.ibm.wala.cast.python.ml.util.TensorShapeUtil;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.ConstantKey;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
@@ -22,11 +21,13 @@ import java.util.Set;
  * sparse_categorical_crossentropy} and {@code binary_crossentropy} (<a
  * href="https://github.com/wala/ML/issues/1373">wala/ML#1373</a>). Each reduces the prediction
  * along {@code axis}, the last by default, so the loss has {@code y_pred}'s shape without that axis
- * and {@code y_pred}'s dtype, which Keras casts {@code y_true} to. Unlike a loss instance's call
- * ({@link SparseCategoricalCrossentropyCall}), the function applies no reduction over the batch. A
- * call whose {@code y_pred} the substrate cannot type declares a {@link TypeFeedKind#TRANSFORM}
- * feed carrying the same rule, so a prediction typed only by the dataflow, such as a model's
- * output, still types its loss.
+ * and {@code y_pred}'s dtype, which Keras casts {@code y_true} to. The binary loss also broadcasts
+ * the labels against the prediction first ({@link BinaryKerasLossFunction}), and the sparse one
+ * takes its {@code axis} at another position ({@link SparseKerasLossFunction}). Unlike a loss
+ * instance's call ({@link SparseCategoricalCrossentropyCall}), the function applies no reduction
+ * over the batch. A call whose {@code y_pred} the substrate cannot type declares a {@link
+ * TypeFeedKind#TRANSFORM} feed carrying the same rule, so a prediction typed only by the dataflow,
+ * such as a model's output, still types its loss.
  *
  * @see <a
  *     href="https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/losses/categorical_crossentropy">tf.keras.losses.categorical_crossentropy</a>
@@ -48,12 +49,6 @@ public class KerasLossFunction extends TensorGenerator {
    * binary_crossentropy}, after {@code from_logits} and {@code label_smoothing}.
    */
   private static final int AXIS_POSITION = 4;
-
-  /**
-   * The position of {@code axis} in {@code sparse_categorical_crossentropy}, which takes no {@code
-   * label_smoothing}.
-   */
-  private static final int SPARSE_AXIS_POSITION = 3;
 
   /** The keyword name of {@code axis}. */
   private static final String AXIS_NAME = "axis";
@@ -79,12 +74,14 @@ public class KerasLossFunction extends TensorGenerator {
 
   @Override
   protected Set<List<Dimension<?>>> getDefaultShapes(PropagationCallGraphBuilder builder) {
-    Set<List<Dimension<?>>> predictions = this.predictionShapes(builder);
+    Set<List<Dimension<?>>> predictions =
+        this.argumentShapes(builder, Y_PRED_POSITION, Y_PRED_NAME);
     if (predictions == null || predictions.isEmpty()) return predictions;
+    Set<List<Dimension<?>>> labels = this.labelShapes(builder);
     Set<Integer> axes = this.axes(builder);
     Set<List<Dimension<?>>> ret = HashSetFactory.make();
     for (List<Dimension<?>> prediction : predictions) {
-      Set<List<Dimension<?>>> losses = lossShapes(prediction, axes);
+      Set<List<Dimension<?>>> losses = lossShapes(prediction, labels, axes);
       if (losses == null) return null;
       ret.addAll(losses);
     }
@@ -103,22 +100,35 @@ public class KerasLossFunction extends TensorGenerator {
   }
 
   /**
-   * The {@code y_pred} argument's shapes: its points-to union first, then the per-context caller
-   * walk, as {@link SparseCategoricalCrossentropyCall} reads it.
+   * An argument's shapes: its points-to union first, then the per-context caller walk, as {@link
+   * SparseCategoricalCrossentropyCall} reads {@code y_pred}.
    *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
-   * @return The prediction shapes, {@code null} when unknown.
+   * @param position The argument's position, after the callable.
+   * @param name The argument's keyword name.
+   * @return The argument's shapes, {@code null} when unknown.
    */
-  private Set<List<Dimension<?>>> predictionShapes(PropagationCallGraphBuilder builder) {
-    OrdinalSet<InstanceKey> pts =
-        this.getArgumentPointsToSet(builder, Y_PRED_POSITION, Y_PRED_NAME);
+  protected Set<List<Dimension<?>>> argumentShapes(
+      PropagationCallGraphBuilder builder, int position, String name) {
+    OrdinalSet<InstanceKey> pts = this.getArgumentPointsToSet(builder, position, name);
     if (pts != null && !pts.isEmpty()) {
       Set<List<Dimension<?>>> fromValue = this.getShapesOfValue(builder, pts);
       if (fromValue != null && !fromValue.isEmpty()) return fromValue;
     }
-    ShapeResult viaCallers =
-        this.getArgumentShapeResultViaCallers(builder, Y_PRED_POSITION, Y_PRED_NAME);
+    ShapeResult viaCallers = this.getArgumentShapeResultViaCallers(builder, position, name);
     if (!viaCallers.members().isEmpty()) return viaCallers.members();
+    return null;
+  }
+
+  /**
+   * The shapes of the labels the loss broadcasts the prediction against before reducing it, or
+   * {@code null} when the labels do not widen the loss. The categorical losses require labels of
+   * the prediction's shape, and the sparse one flattens its labels, so neither widens it.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @return The label shapes, or {@code null}.
+   */
+  protected Set<List<Dimension<?>>> labelShapes(PropagationCallGraphBuilder builder) {
     return null;
   }
 
@@ -132,7 +142,7 @@ public class KerasLossFunction extends TensorGenerator {
    * @return The possible axes.
    */
   private Set<Integer> axes(PropagationCallGraphBuilder builder) {
-    int position = this.isSparse() ? SPARSE_AXIS_POSITION : AXIS_POSITION;
+    int position = this.getAxisPosition();
     OrdinalSet<InstanceKey> pts = this.getArgumentPointsToSet(builder, position, AXIS_NAME);
     if (pts == null || pts.isEmpty())
       return Boolean.FALSE.equals(
@@ -149,41 +159,63 @@ public class KerasLossFunction extends TensorGenerator {
   }
 
   /**
-   * Whether this generator models {@code sparse_categorical_crossentropy}, whose {@code axis}
-   * follows {@code from_logits} directly.
+   * The position of the loss function's {@code axis} argument, after the callable. It is fixed by
+   * the generator's class, so it does not depend on which node anchors the generator.
    *
-   * @return {@code true} iff the loss function is the sparse one.
+   * @return The position.
    */
-  private boolean isSparse() {
-    CGNode node = this.getNode();
-    return node != null
-        && node.getMethod()
-            .getDeclaringClass()
-            .getReference()
-            .equals(SPARSE_CATEGORICAL_CROSSENTROPY.getDeclaringClass());
+  protected int getAxisPosition() {
+    return AXIS_POSITION;
   }
 
   /**
-   * The loss shapes for one prediction shape: the prediction without each possible reduced axis.
+   * The loss shapes for one prediction shape: the prediction, broadcast against each label shape it
+   * is compatible with when the labels widen the loss, without each possible reduced axis. Labels
+   * compatible with no prediction leave the prediction as is, since that call raises.
    *
    * @param prediction The prediction's dimensions.
-   * @param axes The possible axes, {@link #ANY_AXIS} standing for each of the prediction's axes.
-   * @return The loss shapes, or {@code null} for a rank-0 prediction, which has no axis to reduce,
-   *     and for an axis out of the prediction's range.
+   * @param labels The label shapes the prediction is broadcast against, or {@code null}.
+   * @param axes The possible axes, {@link #ANY_AXIS} standing for each axis.
+   * @return The loss shapes, or {@code null} for a rank-0 operand, which has no axis to reduce, and
+   *     for an axis out of its range.
    */
   private static Set<List<Dimension<?>>> lossShapes(
-      List<Dimension<?>> prediction, Set<Integer> axes) {
-    int rank = prediction.size();
+      List<Dimension<?>> prediction, Set<List<Dimension<?>>> labels, Set<Integer> axes) {
+    Set<List<Dimension<?>>> operands = HashSetFactory.make();
+    if (labels != null)
+      for (List<Dimension<?>> label : labels)
+        if (TensorShapeUtil.areBroadcastable(label, prediction))
+          operands.add(TensorShapeUtil.getBroadcastedShapes(label, prediction));
+    if (operands.isEmpty()) operands.add(prediction);
+    Set<List<Dimension<?>>> ret = HashSetFactory.make();
+    for (List<Dimension<?>> operand : operands) {
+      Set<List<Dimension<?>>> losses = reducedShapes(operand, axes);
+      if (losses == null) return null;
+      ret.addAll(losses);
+    }
+    return ret;
+  }
+
+  /**
+   * A shape without each possible reduced axis.
+   *
+   * @param operand The reduced operand's dimensions.
+   * @param axes The possible axes, {@link #ANY_AXIS} standing for each axis.
+   * @return The shapes, or {@code null} for a rank-0 operand and for an axis out of its range.
+   */
+  private static Set<List<Dimension<?>>> reducedShapes(
+      List<Dimension<?>> operand, Set<Integer> axes) {
+    int rank = operand.size();
     if (rank == 0) return null;
     Set<List<Dimension<?>>> ret = HashSetFactory.make();
     for (int axis : axes) {
       if (axis == ANY_AXIS) {
-        for (int i = 0; i < rank; i++) ret.add(without(prediction, i));
+        for (int i = 0; i < rank; i++) ret.add(without(operand, i));
         continue;
       }
       int normalized = axis < 0 ? axis + rank : axis;
       if (normalized < 0 || normalized >= rank) return null;
-      ret.add(without(prediction, normalized));
+      ret.add(without(operand, normalized));
     }
     return ret;
   }
@@ -218,9 +250,10 @@ public class KerasLossFunction extends TensorGenerator {
     if (predVn <= 0 || predVn == Integer.MAX_VALUE) return null;
     PointerKey prediction =
         builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, predVn);
+    Set<List<Dimension<?>>> labels = this.labelShapes(builder);
     Set<Integer> axes = this.axes(builder);
     return new TypeFeed(
-        TypeFeedKind.TRANSFORM, List.of(prediction), input -> lossShapes(input, axes));
+        TypeFeedKind.TRANSFORM, List.of(prediction), input -> lossShapes(input, labels, axes));
   }
 
   @Override

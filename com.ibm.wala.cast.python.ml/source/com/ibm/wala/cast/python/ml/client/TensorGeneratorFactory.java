@@ -745,10 +745,12 @@ public class TensorGeneratorFactory {
         || isType(type, SPARSE_SOFTMAX_CROSS_ENTROPY_WITH_LOGITS.getDeclaringClass()))
       return anchor.makeGenerator(SoftmaxCrossEntropy::new, SoftmaxCrossEntropy::new);
 
-    if (isType(type, CATEGORICAL_CROSSENTROPY.getDeclaringClass())
-        || isType(type, SPARSE_CATEGORICAL_CROSSENTROPY.getDeclaringClass())
-        || isType(type, BINARY_CROSSENTROPY.getDeclaringClass()))
+    if (isType(type, CATEGORICAL_CROSSENTROPY.getDeclaringClass()))
       return anchor.makeGenerator(KerasLossFunction::new, KerasLossFunction::new);
+    if (isType(type, BINARY_CROSSENTROPY.getDeclaringClass()))
+      return anchor.makeGenerator(BinaryKerasLossFunction::new, BinaryKerasLossFunction::new);
+    if (isType(type, SPARSE_CATEGORICAL_CROSSENTROPY.getDeclaringClass()))
+      return anchor.makeGenerator(SparseKerasLossFunction::new, SparseKerasLossFunction::new);
 
     if (isType(type, SPARSE_TENSOR.getDeclaringClass()))
       return anchor.makeGenerator(SparseTensor::new, SparseTensor::new);

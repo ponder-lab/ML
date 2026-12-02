@@ -23,6 +23,21 @@ def consume_axis(x):
     assert x.dtype == tf.float32
 
 
+def consume_positional_axis(x):
+    assert x.shape == (3,)
+    assert x.dtype == tf.float32
+
+
+def consume_sparse_positional_axis(x):
+    assert x.shape == (3,)
+    assert x.dtype == tf.float32
+
+
+def consume_broadcast(x):
+    assert x.shape == (5,)
+    assert x.dtype == tf.float32
+
+
 def consume_double(x):
     assert x.shape == (3,)
     assert x.dtype == tf.float64
@@ -60,3 +75,23 @@ consume_double(
     )
 )
 masked_loss(y_true, tf.ones((3, 3)))
+
+# An `axis` passed positionally, after `label_smoothing` in the categorical loss and after
+# `from_logits` in the sparse one, which takes no `label_smoothing`.
+by_column = tf.nn.softmax(tf.ones((2, 3)), axis=0)
+consume_positional_axis(
+    tf.keras.losses.categorical_crossentropy(
+        tf.one_hot([0, 1, 1], 2, axis=0), by_column, False, 0.0, 0
+    )
+)
+consume_sparse_positional_axis(
+    tf.keras.losses.sparse_categorical_crossentropy(
+        tf.constant([0, 1, 1]), by_column, False, 0
+    )
+)
+
+# The binary loss broadcasts its labels against the prediction before the mean, so labels of a
+# larger rank widen the loss: (5, 1) against (5,) is (5, 5), whose mean over the last axis is (5,).
+consume_broadcast(
+    tf.keras.losses.binary_crossentropy(tf.ones((5, 1)), tf.ones((5,)) * 0.5)
+)
