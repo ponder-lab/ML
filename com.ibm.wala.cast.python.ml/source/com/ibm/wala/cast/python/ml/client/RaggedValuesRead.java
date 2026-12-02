@@ -24,6 +24,18 @@ public class RaggedValuesRead extends TensorGenerator {
     this.receiver = receiver;
   }
 
+  /**
+   * A shallow copy, as {@link TensorGenerator#clone()} makes: the copy shares the receiver's
+   * generator.
+   *
+   * @return The copy.
+   * @throws CloneNotSupportedException Never, since generators implement {@link Cloneable}.
+   */
+  @Override
+  protected RaggedValuesRead clone() throws CloneNotSupportedException {
+    return (RaggedValuesRead) super.clone();
+  }
+
   @Override
   protected Set<List<Dimension<?>>> getDefaultShapes(PropagationCallGraphBuilder builder) {
     Set<List<Dimension<?>>> input = memoizedShapeResult(builder, receiver).toLegacy();
