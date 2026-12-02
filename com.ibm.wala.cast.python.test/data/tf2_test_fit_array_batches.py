@@ -76,6 +76,18 @@ def consume_predict_steps(inputs):
     assert inputs.shape[1:] == (784,) and inputs.dtype == tf.float32
 
 
+def consume_data_row(row):
+    assert row.shape == (784,) and row.dtype == tf.float32
+
+
+def consume_none_steps(inputs):
+    assert inputs.shape[1:] == (784,) and inputs.dtype == tf.float32
+
+
+def consume_zero_split(inputs):
+    assert inputs.shape == (100, 784) and inputs.dtype == tf.float32
+
+
 def consume_targets(y):
     assert y.shape == (100,) and y.dtype == tf.int64
 
@@ -197,6 +209,27 @@ class PredictSteps(tf.keras.Model):
         return tf.reduce_sum(inputs, axis=1)
 
 
+class DataRow(tf.keras.Model):
+    def call(self, inputs):
+        return tf.reduce_sum(inputs, axis=1)
+
+    def predict_step(self, data):
+        consume_data_row(data[0])
+        return self(data)
+
+
+class NoneSteps(tf.keras.Model):
+    def call(self, inputs):
+        consume_none_steps(inputs)
+        return tf.reduce_sum(inputs, axis=1)
+
+
+class ZeroSplit(tf.keras.Model):
+    def call(self, inputs):
+        consume_zero_split(inputs)
+        return tf.reduce_sum(inputs, axis=1)
+
+
 class Targets(tf.keras.Model):
     def call(self, inputs):
         return tf.reduce_sum(inputs, axis=1)
@@ -299,3 +332,14 @@ steps.fit(x600, y600, steps_per_epoch=6, epochs=1, verbose=0)
 
 predict_steps = PredictSteps()
 predict_steps.predict(x600, steps=6, verbose=0)
+
+data_row = DataRow()
+data_row.predict(x600, batch_size=100, verbose=0)
+
+none_steps = NoneSteps()
+none_steps.compile(optimizer="sgd", loss="mse")
+none_steps.fit(x600, y600, steps_per_epoch=None, epochs=1, verbose=0)
+
+zero_split = ZeroSplit()
+zero_split.compile(optimizer="sgd", loss="mse")
+zero_split.fit(x600, y600, batch_size=100, validation_split=0.0, epochs=1, verbose=0)

@@ -191,6 +191,32 @@ public class TestFitArrayBatches extends AbstractTensorTest {
             Set.of(new TensorType(FLOAT_32, List.of(new SymbolicDim("?"), new NumericDim(784))))));
   }
 
+  /**
+   * A {@code predict_step} override's subscript of its data reads a row of the batch, since the
+   * data is the batch itself (<a href="https://github.com/wala/ML/issues/1364">wala/ML#1364</a>).
+   */
+  @Test
+  public void testDataRow() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_data_row", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 784))));
+  }
+
+  /** A number of steps of {@code None} is none, so the batch size is the default. */
+  @Test
+  public void testNoneSteps() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_none_steps",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 32, 784), TensorType.of(FLOAT_32, 24, 784))));
+  }
+
+  /** A validation split of zero is none, so the rows are batched whole. */
+  @Test
+  public void testZeroSplit() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_zero_split", 1, 1, Map.of(2, Set.of(TENSOR_100_784_FLOAT32)));
+  }
+
   /** The targets a {@code train_step} override unpacks are batched with the inputs. */
   @Test
   public void testTargets() throws ClassHierarchyException, CancelException, IOException {

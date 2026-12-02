@@ -5905,7 +5905,9 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
   /**
    * Whether a generator reads a component of the data a Keras step is handed (wala/ML#997): a
    * selection of the pack, or a join of a selection of the pack with selections of the element of
-   * the dataset it holds, as a step's data that joins the two reads (wala/ML#1213).
+   * the dataset it holds, as a step's data that joins the two reads (wala/ML#1213). A subscript of
+   * a step's data that is the batch of its inputs alone is one too, as a row of that batch, since
+   * the pack's slot holds the user's whole {@code x} (wala/ML#1364).
    *
    * @param generator The generator.
    * @return {@code true} iff it selects a component of a pack, alone or beside the element's.
@@ -5913,6 +5915,8 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
   private static boolean isFitComponentRead(TensorGenerator generator) {
     if (generator instanceof DatasetTupleElementGenerator selected)
       return selected.getUnderlying() instanceof FitDataGenerator;
+    if (generator instanceof TensorElementGenerator element)
+      return element.getContainerGenerator() instanceof FitDataGenerator;
     if (!(generator instanceof CreatorJoin join)) return false;
     boolean pack = false;
     for (TensorGenerator part : join.getParts()) {

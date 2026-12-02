@@ -150,9 +150,18 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
     return null;
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * @implNote The data is no tuple where it is the batch of its inputs alone, unwrapped (see {@link
+   *     #untargetedInputs(PropagationCallGraphBuilder)}): a step override's subscript of it, as in
+   *     {@code data[0]}, reads a row of that batch (wala/ML#1364). A summary's own read of the
+   *     pack's slots does not ask this; it reads the slot.
+   */
   @Override
   public boolean yieldsTuple(PropagationCallGraphBuilder builder) {
-    return true;
+    Component inputs = this.untargetedInputs(builder);
+    return inputs == null || inputs.dtypes(builder).isEmpty();
   }
 
   @Override
