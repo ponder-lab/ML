@@ -192,6 +192,15 @@
         <putfield class="LRoot" field="strings" fieldType="LRoot" ref="x" value="strings"/>
         <new def="as_string" class="Ltensorflow/strings/as_string"/>
         <putfield class="LRoot" field="as_string" fieldType="LRoot" ref="strings" value="as_string"/>
+        <!-- The tokenizing and hashing ops of a text pipeline (wala/ML#1001). -->
+        <new def="strings_split" class="Ltensorflow/strings/split"/>
+        <putfield class="LRoot" field="split" fieldType="LRoot" ref="strings" value="strings_split"/>
+        <new def="to_hash_bucket_fast" class="Ltensorflow/strings/to_hash_bucket_fast"/>
+        <putfield class="LRoot" field="to_hash_bucket_fast" fieldType="LRoot" ref="strings" value="to_hash_bucket_fast"/>
+        <new def="to_hash_bucket" class="Ltensorflow/strings/to_hash_bucket"/>
+        <putfield class="LRoot" field="to_hash_bucket" fieldType="LRoot" ref="strings" value="to_hash_bucket"/>
+        <new def="to_hash_bucket_strong" class="Ltensorflow/strings/to_hash_bucket_strong"/>
+        <putfield class="LRoot" field="to_hash_bucket_strong" fieldType="LRoot" ref="strings" value="to_hash_bucket_strong"/>
         <putfield class="LRoot" field="mnist" fieldType="LRoot" ref="datasets" value="keras_mnist"/>
         <new def="load_data" class="Ltensorflow/keras/datasets/mnist/load_data"/>
         <putfield class="LRoot" field="load_data" fieldType="LRoot" ref="keras_mnist" value="load_data"/>
@@ -2456,6 +2465,9 @@
       <class name="from_nested_value_rowids" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="6" paramNames="self flat_values nested_value_rowids nested_nrows name validate">
           <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
+          <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
           <return value="res"/>
         </method>
       </class>
@@ -2819,6 +2831,9 @@
       <class name="ragged_range" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="7" paramNames="self starts limits deltas dtype name row_splits_dtype">
           <new def="x" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="x"/>
+          <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="x" value="to_tensor_fn"/>
           <return value="x"/>
         </method>
       </class>
@@ -2826,6 +2841,9 @@
         <method name="do" descriptor="()LRoot;" numArgs="7" paramNames="self pylist dtype ragged_rank inner_shape name row_splits_dtype">
           <new def="x" class="Ltensorflow/python/framework/ops/Tensor"/>
           <putfield class="Ltensorflow/python/ops/ragged/ragged_factory_ops/constant" field="value" fieldType="LRoot" ref="x" value="pylist"/>
+          <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="x"/>
+          <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="x" value="to_tensor_fn"/>
           <return value="x"/>
         </method>
       </class>
@@ -2990,42 +3008,63 @@
       <class name="from_nested_row_lengths" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="5" paramNames="self flat_values nested_row_lengths name validate">
           <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
+          <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
           <return value="res"/>
         </method>
       </class>
       <class name="from_nested_row_splits" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="5" paramNames="self flat_values nested_row_splits name validate">
           <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
+          <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
           <return value="res"/>
         </method>
       </class>
       <class name="from_row_lengths" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="5" paramNames="self values row_lengths name validate">
           <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
+          <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
           <return value="res"/>
         </method>
       </class>
       <class name="from_row_limits" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="5" paramNames="self values row_limits name validate">
           <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
+          <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
           <return value="res"/>
         </method>
       </class>
       <class name="from_row_splits" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="5" paramNames="self values row_splits name validate">
           <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
+          <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
           <return value="res"/>
         </method>
       </class>
       <class name="from_row_starts" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="5" paramNames="self values row_starts name validate">
           <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
+          <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
           <return value="res"/>
         </method>
       </class>
       <class name="from_value_rowids" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="6" paramNames="self values value_rowids nrows name validate">
           <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
+          <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
           <return value="res"/>
         </method>
       </class>
@@ -11822,11 +11861,61 @@
         </method>
       </class>
     </package>
+    <package name="tensorflow/python/ops/ragged/ragged_tensor/RaggedTensor">
+      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/RaggedTensor#to_tensor. A ragged tensor's `to_tensor`, attached as an object holding the tensor as its `receiver` by each summary that gives a ragged tensor, the class-per-method shape `tf.TensorArray`'s methods use. The body reads the receiver into a local and allocates a dense tensor, which `RaggedToTensorMethod` types: the receiver's dtype and rank, each ragged axis dynamic (wala/ML#1001). A summary whose result is dense at run time carries the method too, which a program never calls. -->
+      <class name="to_tensor" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self default_value name shape">
+          <getfield class="LRoot" field="receiver" fieldType="LRoot" ref="self" def="ragged"/>
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
+    </package>
     <package name="tensorflow/strings">
       <!-- https://www.tensorflow.org/api_docs/python/tf/strings/as_string. Shape passthrough on `input`; output dtype is fixed to `string`. -->
       <class name="as_string" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="8" paramNames="self input precision scientific shortest width fill name">
           <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/strings/split. A fresh `string` tensor, which `StringsSplit` types: a scalar input gives a dense vector of the tokens, and an input of rank `r` a ragged tensor of rank `r + 1` whose last axis is ragged (wala/ML#1001). -->
+      <class name="split" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="5" paramNames="self input sep maxsplit name">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
+          <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/strings/to_hash_bucket_fast. An `int64` tensor of `input`'s shape, ragged axes included, which `StringToHashBucket` types (wala/ML#1001). -->
+      <class name="to_hash_bucket_fast" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self input num_buckets name">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
+          <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/strings/to_hash_bucket. As `to_hash_bucket_fast` (wala/ML#1001). -->
+      <class name="to_hash_bucket" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self input num_buckets name">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
+          <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/strings/to_hash_bucket_strong. As `to_hash_bucket_fast`, with a `key` (wala/ML#1001). -->
+      <class name="to_hash_bucket_strong" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="5" paramNames="self input num_buckets key name">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
+          <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
           <return value="res"/>
         </method>
       </class>
