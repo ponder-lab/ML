@@ -965,10 +965,12 @@ public class SliceBuiltinOperation extends TensorGenerator {
   /**
    * Computes the output extent of one axis under a slice dimension, per Python slice semantics with
    * a unit (or absent) step. A full slice ({@code :}) preserves the axis. Constant bounds against a
-   * numeric axis compute the extent numerically (negative bounds index from the end); a {@code :k}
-   * slice against an unknown axis still yields {@code k}. Anything else degrades — to {@link
-   * DynamicDim} when the receiver's axis is itself {@code None}-evidenced, else to {@link
-   * UnresolvedDim} (wala/ML#721) — never to ⊤; the axis stays present but its extent is unknown.
+   * numeric axis compute the extent numerically (negative bounds index from the end). Anything else
+   * degrades — to {@link DynamicDim} when the receiver's axis is itself {@code None}-evidenced,
+   * else to {@link UnresolvedDim} (wala/ML#721) — never to ⊤; the axis stays present but its extent
+   * is unknown. That includes a {@code :k} slice against an unknown axis, whose extent is the
+   * smaller of {@code k} and the axis's length: {@code k} bounds it but does not fix it
+   * (wala/ML#1366), as {@code sliceExtentFromZero} reads the single-axis form (wala/ML#841).
    *
    * @param recv The receiver's dimension for this axis.
    * @param d The slice dimension.
@@ -985,12 +987,7 @@ public class SliceBuiltinOperation extends TensorGenerator {
     int s = step.isNone() ? 1 : (step.isInt() ? step.value() : 0);
     if (s != 1) return degraded; // non-unit/non-constant/negative step.
     Integer n = (recv instanceof NumericDim) ? ((NumericDim) recv).value() : null;
-    if (n == null) {
-      // Unknown axis: only `:k` (lower None, constant non-negative upper) is computable.
-      if (lower.isNone() && upper.isInt() && upper.value() >= 0)
-        return new NumericDim(upper.value());
-      return degraded;
-    }
+    if (n == null) return degraded; // unknown axis: `:k` gives `min(k, length)`, not `k`.
     if ((!lower.isNone() && !lower.isInt()) || (!upper.isNone() && !upper.isInt()))
       return degraded; // non-constant bound against a known axis.
     int lo = lower.isNone() ? 0 : lower.value();
