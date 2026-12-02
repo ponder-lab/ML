@@ -4094,8 +4094,15 @@
         </method>
         <method name="fit" descriptor="()LRoot;" numArgs="22" paramNames="func self x y batch_size epochs verbose callbacks validation_split validation_data shuffle class_weight sample_weight initial_epoch steps_per_epoch validation_steps validation_batch_size validation_freq max_queue_size workers use_multiprocessing">
           <new def="data" class="Ltensorflow/keras/FitData"/>
-          <putfield class="LRoot" field="0" fieldType="LRoot" ref="data" value="x"/>
-          <putfield class="LRoot" field="1" fieldType="LRoot" ref="data" value="y"/>
+          <!-- Each slot holds the batches Keras cuts the value into, not the value itself, so a reader of the step's points-to sets sees the batch, as the dataflow does (wala/ML#1367). The batches exist only where `x` is no dataset: the builder leaves datasets out of the pack's `x` field, and allocates the batches once that field's read may hold anything. -->
+          <putfield class="LRoot" field="x" fieldType="LRoot" ref="data" value="x"/>
+          <getfield class="LRoot" field="x" fieldType="LRoot" ref="data" def="x_value"/>
+          <new def="x_batch" class="Ltensorflow/keras/FitBatch"/>
+          <putfield class="LRoot" field="source" fieldType="LRoot" ref="x_batch" value="x_value"/>
+          <putfield class="LRoot" field="0" fieldType="LRoot" ref="data" value="x_batch"/>
+          <new def="y_batch" class="Ltensorflow/keras/FitBatch"/>
+          <putfield class="LRoot" field="source" fieldType="LRoot" ref="y_batch" value="y"/>
+          <putfield class="LRoot" field="1" fieldType="LRoot" ref="data" value="y_batch"/>
           <!-- The step is read off the instance and called with the data alone: the method-dispatch trampoline binds the instance, as it does for `self.train_step(data)` in user code, so passing `self` here would land it in `data`. -->
           <!-- Keras iterates a dataset it is given and calls the step on each element, so the step's data is also the element a loop over `x` binds (wala/ML#997): the element copied from the dataset's source, or the generic one for a producer not modeled that way. Only a dataset defines `__iter__`, so another `x` contributes no element. -->
           <getfield class="LRoot" field="__iter__" fieldType="LRoot" ref="x" def="iter_method"/>
@@ -4117,8 +4124,15 @@
         </method>
         <method name="evaluate" descriptor="()LRoot;" numArgs="13" paramNames="func self x y batch_size verbose sample_weight steps callbacks max_queue_size workers use_multiprocessing return_dict">
           <new def="data" class="Ltensorflow/keras/FitData"/>
-          <putfield class="LRoot" field="0" fieldType="LRoot" ref="data" value="x"/>
-          <putfield class="LRoot" field="1" fieldType="LRoot" ref="data" value="y"/>
+          <!-- Each slot holds the batches Keras cuts the value into, not the value itself, so a reader of the step's points-to sets sees the batch, as the dataflow does (wala/ML#1367). The batches exist only where `x` is no dataset: the builder leaves datasets out of the pack's `x` field, and allocates the batches once that field's read may hold anything. -->
+          <putfield class="LRoot" field="x" fieldType="LRoot" ref="data" value="x"/>
+          <getfield class="LRoot" field="x" fieldType="LRoot" ref="data" def="x_value"/>
+          <new def="x_batch" class="Ltensorflow/keras/FitBatch"/>
+          <putfield class="LRoot" field="source" fieldType="LRoot" ref="x_batch" value="x_value"/>
+          <putfield class="LRoot" field="0" fieldType="LRoot" ref="data" value="x_batch"/>
+          <new def="y_batch" class="Ltensorflow/keras/FitBatch"/>
+          <putfield class="LRoot" field="source" fieldType="LRoot" ref="y_batch" value="y"/>
+          <putfield class="LRoot" field="1" fieldType="LRoot" ref="data" value="y_batch"/>
           <!-- Keras iterates a dataset it is given and calls the step on each element, so the step's data is also the element a loop over `x` binds (wala/ML#997): the element copied from the dataset's source, or the generic one for a producer not modeled that way. Only a dataset defines `__iter__`, so another `x` contributes no element. -->
           <getfield class="LRoot" field="__iter__" fieldType="LRoot" ref="x" def="iter_method"/>
           <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="iter_method" numArgs="1" def="it"/>
@@ -4136,7 +4150,12 @@
         </method>
         <method name="predict" descriptor="()LRoot;" numArgs="10" paramNames="func self x batch_size verbose steps callbacks max_queue_size workers use_multiprocessing">
           <new def="data" class="Ltensorflow/keras/FitData"/>
-          <putfield class="LRoot" field="0" fieldType="LRoot" ref="data" value="x"/>
+          <!-- The slot holds the batches Keras cuts `x` into, where `x` is no dataset, as `fit`'s do (wala/ML#1367). -->
+          <putfield class="LRoot" field="x" fieldType="LRoot" ref="data" value="x"/>
+          <getfield class="LRoot" field="x" fieldType="LRoot" ref="data" def="x_value"/>
+          <new def="x_batch" class="Ltensorflow/keras/FitBatch"/>
+          <putfield class="LRoot" field="source" fieldType="LRoot" ref="x_batch" value="x_value"/>
+          <putfield class="LRoot" field="0" fieldType="LRoot" ref="data" value="x_batch"/>
           <!-- Keras iterates a dataset it is given and calls the step on each element, so the step's data is also the element a loop over `x` binds (wala/ML#997): the element copied from the dataset's source, or the generic one for a producer not modeled that way. Only a dataset defines `__iter__`, so another `x` contributes no element. -->
           <getfield class="LRoot" field="__iter__" fieldType="LRoot" ref="x" def="iter_method"/>
           <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="iter_method" numArgs="1" def="it"/>
@@ -4479,8 +4498,10 @@
       </class>
     </package>
     <package name="tensorflow/keras">
-      <!-- The data a training, evaluation or prediction call packs for the model's step (slot 0 is `x`, slot 1 is `y`), and the result of `tf.keras.utils.unpack_x_y_sample_weight` (slot 0 is the data); `FitDataGenerator` types their components (wala/ML#997). -->
+      <!-- The data a training, evaluation or prediction call packs for the model's step (slot 0 holds the batches of `x`, slot 1 those of `y`), and the result of `tf.keras.utils.unpack_x_y_sample_weight` (slot 0 is the data); `FitDataGenerator` types their components (wala/ML#997). -->
       <class name="FitData" allocatable="true"></class>
+      <!-- The batches a training, evaluation or prediction call cuts a value it packs into, the value being its `source`; `FitDataGenerator` types them (wala/ML#1367). -->
+      <class name="FitBatch" allocatable="true"></class>
       <class name="UnpackedData" allocatable="true"></class>
       <!-- Joins the packed data and the element of a dataset `x` for the step (wala/ML#997). -->
       <class name="StepData" allocatable="true"></class>
