@@ -184,6 +184,8 @@
         <putfield class="LRoot" field="GFile" fieldType="LRoot" ref="gfile" value="GFile"/>
         <!-- The parsing APIs are `tf.io.*` (wala/ML#645); also expose them under the `io` object, not just `tf`. -->
         <putfield class="LRoot" field="parse_single_example" fieldType="LRoot" ref="io" value="parse_single_example"/>
+        <new def="decode_raw" class="Ltensorflow/io/decode_raw"/>
+        <putfield class="LRoot" field="decode_raw" fieldType="LRoot" ref="io" value="decode_raw"/>
         <putfield class="LRoot" field="FixedLenFeature" fieldType="LRoot" ref="io" value="FixedLenFeature"/>
         <putfield class="LRoot" field="VarLenFeature" fieldType="LRoot" ref="io" value="VarLenFeature"/>
         <new def="strings" class="Lobject"/>
@@ -11919,6 +11921,13 @@
       </class>
     </package>
     <package name="tensorflow/io">
+      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/io/decode_raw. A fresh tensor of `out_type`, which `DecodeRaw` types: the input's axes followed by one of the decoded values, whose length TensorFlow's static shape reports as `None` unless `fixed_length` is given (wala/ML#1365). -->
+      <class name="decode_raw" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="6" paramNames="self input_bytes out_type little_endian fixed_length name">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
       <!-- https://www.tensorflow.org/api_docs/python/tf/io/gfile. The module object of `tf.io.gfile`; its `files` field stands for the file system (wala/ML#1080). -->
       <class name="gfile" allocatable="true"/>
     </package>

@@ -2495,6 +2495,15 @@ public class TensorFlowTypes extends PythonTypes {
 
   private static final String AS_STRING_SIGNATURE = "tf.strings.as_string()";
 
+  /** https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/io/decode_raw (wala/ML#1365). */
+  public static final MethodReference DECODE_RAW =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader, TypeName.string2TypeName("Ltensorflow/io/decode_raw")),
+          AstMethodReference.fnSelector);
+
+  private static final String DECODE_RAW_SIGNATURE = "tf.io.decode_raw()";
+
   /** https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/strings/split (wala/ML#1001). */
   public static final MethodReference STRINGS_SPLIT = stringsOp("split");
 
@@ -3679,6 +3688,7 @@ public class TensorFlowTypes extends PythonTypes {
           Map.entry(REPEAT.getDeclaringClass(), REPEAT_SIGNATURE),
           Map.entry(CLIP_BY_VALUE.getDeclaringClass(), CLIP_BY_VALUE_SIGNATURE),
           Map.entry(AS_STRING.getDeclaringClass(), AS_STRING_SIGNATURE),
+          Map.entry(DECODE_RAW.getDeclaringClass(), DECODE_RAW_SIGNATURE),
           Map.entry(STRINGS_SPLIT.getDeclaringClass(), STRINGS_SPLIT_SIGNATURE),
           Map.entry(RAGGED_TO_TENSOR, "tf.RaggedTensor.to_tensor()"),
           Map.entry(
