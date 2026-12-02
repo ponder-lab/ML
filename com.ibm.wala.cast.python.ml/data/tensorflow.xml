@@ -8626,7 +8626,9 @@
           <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="map_func" arg1="a4_0" arg2="a4_1" arg3="a4_2" arg4="a4_3" numArgs="5" def="r4"/>
           <!-- Spreads the receiver's element into the holder, and mirrors the return of each arity that occurs into this dataset's element, storing it on `element` for this dataset's generator (wala/ML#164). -->
           <new def="spread_fn" class="Ltensorflow/data/map_spread"/>
-          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="spread_fn" arg1="received" arg2="holder" arg3="legacy" arg4="argument" arg5="r1" arg6="r2" arg7="r3" arg8="r4" arg9="x" numArgs="10" def="element"/>
+          <!-- The element structure the receiver carries, whose tuples are spread when its element is not mirrored (wala/ML#1371). -->
+          <getfield class="LRoot" field="element_structure" fieldType="LRoot" ref="self" def="structure"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="spread_fn" arg1="received" arg2="holder" arg3="legacy" arg4="argument" arg5="r1" arg6="r2" arg7="r3" arg8="r4" arg9="x" arg10="structure" numArgs="11" def="element"/>
           <putfield class="LRoot" field="mirrored_element" fieldType="LRoot" ref="x" value="element"/>
           <!-- The function's returns, joined, as the element structure the methods installed here carry. -->
           <new def="returns" class="Ltensorflow/data/map_arguments"/>
@@ -9019,7 +9021,9 @@
           <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="map_func" arg1="a4_0" arg2="a4_1" arg3="a4_2" arg4="a4_3" numArgs="5" def="r4"/>
           <!-- Spreads the receiver's element into the holder. The result is the return of each arity that occurs, the datasets the function returns, which it also stores on `element` for this dataset's generator (wala/ML#1214). -->
           <new def="spread_fn" class="Ltensorflow/data/map_spread"/>
-          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="spread_fn" arg1="received" arg2="holder" arg3="received_legacy" arg4="argument" arg5="r1" arg6="r2" arg7="r3" arg8="r4" arg9="x" numArgs="10" def="returned"/>
+          <!-- The element structure the receiver carries, whose tuples are spread when its element is not mirrored (wala/ML#1371). -->
+          <getfield class="LRoot" field="element_structure" fieldType="LRoot" ref="self" def="structure"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="spread_fn" arg1="received" arg2="holder" arg3="received_legacy" arg4="argument" arg5="r1" arg6="r2" arg7="r3" arg8="r4" arg9="x" arg10="structure" numArgs="11" def="returned"/>
           <!-- The element is any element of the datasets the function returns: their mirrored elements, and their markers that their element is not mirrored, so an iterator over this dataset allocates the element its generator types from theirs (wala/ML#1214). -->
           <getfield class="LRoot" field="mirrored_element" fieldType="LRoot" ref="returned" def="element"/>
           <putfield class="LRoot" field="mirrored_element" fieldType="LRoot" ref="x" value="element"/>
@@ -9184,7 +9188,9 @@
           <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="map_func" arg1="a4_0" arg2="a4_1" arg3="a4_2" arg4="a4_3" numArgs="5" def="r4"/>
           <!-- Spreads the receiver's element into the holder. The result is the return of each arity that occurs, the datasets the function returns, which it also stores on `element` for this dataset's generator (wala/ML#1214). -->
           <new def="spread_fn" class="Ltensorflow/data/map_spread"/>
-          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="spread_fn" arg1="received" arg2="holder" arg3="received_legacy" arg4="argument" arg5="r1" arg6="r2" arg7="r3" arg8="r4" arg9="x" numArgs="10" def="returned"/>
+          <!-- The element structure the receiver carries, whose tuples are spread when its element is not mirrored (wala/ML#1371). -->
+          <getfield class="LRoot" field="element_structure" fieldType="LRoot" ref="self" def="structure"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="spread_fn" arg1="received" arg2="holder" arg3="received_legacy" arg4="argument" arg5="r1" arg6="r2" arg7="r3" arg8="r4" arg9="x" arg10="structure" numArgs="11" def="returned"/>
           <!-- The element is any element of the datasets the function returns: their mirrored elements, and their markers that their element is not mirrored, so an iterator over this dataset allocates the element its generator types from theirs (wala/ML#1214). -->
           <getfield class="LRoot" field="mirrored_element" fieldType="LRoot" ref="returned" def="element"/>
           <putfield class="LRoot" field="mirrored_element" fieldType="LRoot" ref="x" value="element"/>
