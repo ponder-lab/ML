@@ -694,12 +694,26 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   /**
    * An allocation that happens only when a value the allocating method reads from a field may be of
    * the allocation's own type (wala/ML#1088): a summary cannot branch on a value's type, so the
-   * builder decides it from the points-to set of the read.
+   * builder decides it from the points-to set of the read. With {@code anyInstance}, the read need
+   * only hold some instance, of any type, as a read of a field whose store leaves out the values
+   * the allocation is not for does (wala/ML#1367).
    *
    * @param conditionField The field whose read the allocation depends on.
-   * @param type The allocated type, which the read must be able to hold.
+   * @param type The allocated type, which the read must be able to hold unless {@code anyInstance}.
+   * @param anyInstance Whether any instance the read may hold meets the condition.
    */
-  public record ConditionalAllocation(String conditionField, TypeReference type) {}
+  public record ConditionalAllocation(
+      String conditionField, TypeReference type, boolean anyInstance) {
+    /**
+     * An allocation conditional on the read's holding an instance of the allocated type.
+     *
+     * @param conditionField The field whose read the allocation depends on.
+     * @param type The allocated type, which the read must be able to hold.
+     */
+    public ConditionalAllocation(String conditionField, TypeReference type) {
+      this(conditionField, type, false);
+    }
+  }
 
   /**
    * The conditional allocations, by the summary class whose method allocates (wala/ML#1088,
@@ -1492,7 +1506,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
                   system,
                   getPointerKeyForLocal(instruction.getDef()),
                   instance,
-                  conditional.type()),
+                  conditional.anyInstance() ? null : conditional.type()),
               getPointerKeyForLocal(get.getDef()));
         }
     }
@@ -7689,7 +7703,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
 
   /**
    * Adds a conditional allocation's instance to its result once the condition read may hold an
-   * instance of the allocated type (wala/ML#1088); see {@link ConditionalAllocation}.
+   * instance of the allocated type (wala/ML#1088), or any instance where no type is given
+   * (wala/ML#1367); see {@link ConditionalAllocation}.
    */
   private static final class ConditionalAllocationOperator
       extends UnaryOperator<PointsToSetVariable> {
@@ -7715,7 +7730,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
           .foreach(
               i -> {
                 IClass klass = system.getInstanceKey(i).concreteType();
-                if (klass != null && klass.getReference().equals(type)) holds[0] = true;
+                if (type == null || (klass != null && klass.getReference().equals(type)))
+                  holds[0] = true;
               });
       logger.finer(
           () ->

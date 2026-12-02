@@ -1,6 +1,7 @@
 package com.ibm.wala.cast.python.ml.client;
 
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATA_PACKAGE_PREFIX;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.FIT_BATCH_TYPE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.FIT_DATA_TYPE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.UNPACKED_DATA_TYPE;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
@@ -58,6 +59,13 @@ import java.util.Set;
  * <p>An element's component that is itself a structure, as {@code (x, mask)} in a {@code ((x,
  * mask), y)} element, is the tuple or dict of the element's copy (wala/ML#1190), which the step's
  * data points to, so it is no tensor there, and its members are read at longer paths.
+ *
+ * <p>A pack's slot holds not the value itself but its batches, an allocation whose {@code source}
+ * is the value, so that a reader of the step's points-to sets finds the batch, which this generator
+ * types too, rather than the whole value (wala/ML#1367). The batches of a value that is no
+ * structure are the batches of {@link #batched(Component)}; those of a list, a tuple or a dict are
+ * no tensor, and their component {@code i} is the batches of the value's component {@code i}. The
+ * pack's own reads look through the batches to the value.
  */
 public class FitDataGenerator extends TensorGenerator implements TupleElementProvider {
 
@@ -66,6 +74,9 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
 
   /** Whether this is an unpack result ({@code true}) or a pack ({@code false}). */
   private final boolean unpack;
+
+  /** Whether this is the batches of a packed value (wala/ML#1367). */
+  private final boolean batches;
 
   /**
    * Constructs the generator for a pack or unpack allocation.
@@ -77,21 +88,36 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
     super(node);
     this.allocation = allocation;
     this.unpack = UNPACKED_DATA_TYPE.equals(allocation.concreteType().getReference());
+    this.batches = FIT_BATCH_TYPE.equals(allocation.concreteType().getReference());
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * @implNote The allocation: a {@code fit} summary allocates its pack and the batches of each
+   *     value it packs in one node, so the node alone would let one's memoized result replay for
+   *     another (wala/ML#830, wala/ML#1367).
+   */
+  @Override
+  protected Object operationDiscriminator() {
+    return this.allocation;
   }
 
   /**
    * Whether this generator describes allocations of the given type.
    *
    * @param type An allocation's type.
-   * @return {@code true} iff the type is a pack or an unpack result.
+   * @return {@code true} iff the type is a pack, the batches of a packed value or an unpack result.
    */
   public static boolean describes(TypeReference type) {
-    return FIT_DATA_TYPE.equals(type) || UNPACKED_DATA_TYPE.equals(type);
+    return FIT_DATA_TYPE.equals(type)
+        || FIT_BATCH_TYPE.equals(type)
+        || UNPACKED_DATA_TYPE.equals(type);
   }
 
   @Override
   protected Set<List<Dimension<?>>> getDefaultShapes(PropagationCallGraphBuilder builder) {
-    Component inputs = this.untargetedInputs(builder);
+    Component inputs = this.batches ? this.whole(builder) : this.untargetedInputs(builder);
     // The data is otherwise a tuple, not a tensor (⊥).
     if (inputs == null || inputs.dtypes(builder).isEmpty()) return Collections.emptySet();
     return inputs.shapes(builder);
@@ -99,7 +125,7 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
 
   @Override
   protected Set<DType> getDefaultDTypes(PropagationCallGraphBuilder builder) {
-    Component inputs = this.untargetedInputs(builder);
+    Component inputs = this.batches ? this.whole(builder) : this.untargetedInputs(builder);
     if (inputs == null) return EnumSet.noneOf(DType.class);
     return inputs.dtypes(builder);
   }
@@ -116,7 +142,7 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
    * @return The batched inputs, or {@code null} when the data is a tuple.
    */
   private Component untargetedInputs(PropagationCallGraphBuilder builder) {
-    if (this.unpack) return null;
+    if (this.unpack || this.batches) return null;
     for (InstanceKey y : this.slot(builder, 1))
       if (!(y instanceof ConstantKey<?> constant && constant.getValue() == null)) return null;
     OrdinalSet<InstanceKey> x = this.slot(builder, 0);
@@ -127,6 +153,24 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
       if (isDataset(type) || isStructure(type)) return null;
     }
     return this.batched(this.ofValues(x));
+  }
+
+  /**
+   * The batches read whole, when these are the batches of a packed value that is no structure:
+   * those of the value, cut as {@link #batched(Component)} cuts it (wala/ML#1367).
+   *
+   * @param builder The builder.
+   * @return The batches, or {@code null} when the value is a structure, or there is none.
+   */
+  private Component whole(PropagationCallGraphBuilder builder) {
+    OrdinalSet<InstanceKey> source = this.source(builder, this.allocation);
+    if (source.isEmpty()) return null;
+    for (InstanceKey member : source) {
+      AllocationSiteInNode asin = getAllocationSiteInNode(member);
+      TypeReference type = asin == null ? null : asin.concreteType().getReference();
+      if (isDataset(type) || isStructure(type)) return null;
+    }
+    return this.batched(this.ofValues(source));
   }
 
   /** The data has no shape argument; its components are typed from the slots. */
@@ -156,10 +200,12 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
    * @implNote The data is no tuple where it is the batch of its inputs alone, unwrapped (see {@link
    *     #untargetedInputs(PropagationCallGraphBuilder)}): a step override's subscript of it, as in
    *     {@code data[0]}, reads a row of that batch (wala/ML#1364). A summary's own read of the
-   *     pack's slots does not ask this; it reads the slot.
+   *     pack's slots does not ask this; it reads the slot. The batches of a packed value are a
+   *     tuple only where the value is a structure (wala/ML#1367).
    */
   @Override
   public boolean yieldsTuple(PropagationCallGraphBuilder builder) {
+    if (this.batches) return this.structures(builder) != null;
     Component inputs = this.untargetedInputs(builder);
     return inputs == null || inputs.dtypes(builder).isEmpty();
   }
@@ -259,6 +305,19 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
    *     keeps the members that resolve.
    */
   private List<Component> components(PropagationCallGraphBuilder builder, List<Object> path) {
+    if (this.batches) {
+      // The batches of a structure's component are those of the component (wala/ML#1367); a
+      // longer path is not followed.
+      List<AllocationSiteInNode> structures = this.structures(builder);
+      if (structures == null) return path.size() == 1 ? List.of() : null;
+      if (path.size() > 1) return null;
+      List<Component> ret = new ArrayList<>();
+      for (AllocationSiteInNode structure : structures) {
+        OrdinalSet<InstanceKey> member = this.field(builder, structure, path.get(0));
+        if (!member.isEmpty()) ret.add(this.batched(this.ofValues(member)));
+      }
+      return ret;
+    }
     if (!(path.get(0) instanceof Integer index)) return path.size() == 1 ? List.of() : null;
     boolean nested = path.size() > 1;
     List<Component> ret = new ArrayList<>();
@@ -520,36 +579,112 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
     return summary.substring(summary.lastIndexOf('/') + 1);
   }
 
-  /** The points-to variable of an allocation's numeric slot, or {@code null} if it has none. */
+  /**
+   * The points-to variable of an allocation's numeric slot, or {@code null} if it has none. A
+   * pack's slot holding the batches of a value is read through them, as the value's own variable
+   * (wala/ML#1367).
+   */
   private PointsToSetVariable slotVariable(
       PropagationCallGraphBuilder builder, AllocationSiteInNode asin, int index) {
     IField f = this.slotField(builder, index);
     if (f == null) return null;
     PointerKey key = builder.getPointerKeyForInstanceField(asin, f);
     if (builder.getPropagationSystem().isImplicit(key)) return null;
+    AllocationSiteInNode batches = null;
+    for (InstanceKey member :
+        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(key))) {
+      AllocationSiteInNode held = getAllocationSiteInNode(member);
+      if (held == null || !FIT_BATCH_TYPE.equals(held.concreteType().getReference())) {
+        batches = null;
+        break;
+      }
+      if (batches == null) batches = held;
+      else if (!batches.equals(held)) {
+        batches = null;
+        break;
+      }
+    }
+    if (batches != null) {
+      IField source = this.namedField(builder, SOURCE);
+      if (source == null) return null;
+      key = builder.getPointerKeyForInstanceField(batches, source);
+      if (builder.getPropagationSystem().isImplicit(key)) return null;
+    }
     return builder.getPropagationSystem().findOrCreatePointsToSet(key);
+  }
+
+  /** The field of the batches of a packed value that holds the value (wala/ML#1367). */
+  private static final String SOURCE = "source";
+
+  /**
+   * The values the batches of a packed value are cut from (wala/ML#1367).
+   *
+   * @param builder The builder.
+   * @param batches The batches' allocation.
+   * @return The points-to set of its {@code source}, empty when it has none.
+   */
+  private OrdinalSet<InstanceKey> source(
+      PropagationCallGraphBuilder builder, AllocationSiteInNode batches) {
+    return this.field(builder, batches, SOURCE);
+  }
+
+  /**
+   * The structures, lists, tuples or dicts, the batches of a packed value are cut from, as Keras
+   * cuts each of their components (wala/ML#1367).
+   *
+   * @param builder The builder.
+   * @return The structures, or {@code null} when the value is none.
+   */
+  private List<AllocationSiteInNode> structures(PropagationCallGraphBuilder builder) {
+    List<AllocationSiteInNode> ret = new ArrayList<>();
+    for (InstanceKey member : this.source(builder, this.allocation)) {
+      AllocationSiteInNode asin = getAllocationSiteInNode(member);
+      if (asin != null && isStructure(asin.concreteType().getReference())) ret.add(asin);
+    }
+    return ret.isEmpty() ? null : ret;
   }
 
   /** The {@code Root} field of a numeric slot, or {@code null} if the hierarchy has none. */
   private IField slotField(PropagationCallGraphBuilder builder, int index) {
+    return this.namedField(builder, Integer.toString(index));
+  }
+
+  /** The {@code Root} field of the given name, or {@code null} if the hierarchy has none. */
+  private IField namedField(PropagationCallGraphBuilder builder, String name) {
     return builder
         .getClassHierarchy()
         .resolveField(
             FieldReference.findOrCreate(
-                PythonTypes.Root,
-                findOrCreateAsciiAtom(Integer.toString(index)),
-                PythonTypes.Root));
+                PythonTypes.Root, findOrCreateAsciiAtom(name), PythonTypes.Root));
   }
 
-  /** The points-to set of this allocation's numeric slot. */
+  /**
+   * The points-to set of this allocation's numeric slot. The batches of a value a pack's slot holds
+   * are read as the value (wala/ML#1367).
+   */
   private OrdinalSet<InstanceKey> slot(PropagationCallGraphBuilder builder, int index) {
-    return this.field(builder, this.allocation, index);
+    OrdinalSet<InstanceKey> slot = this.field(builder, this.allocation, index);
+    if (this.unpack) return slot;
+    OrdinalSet<InstanceKey> ret = OrdinalSet.empty();
+    for (InstanceKey member : slot) {
+      AllocationSiteInNode asin = getAllocationSiteInNode(member);
+      ret =
+          OrdinalSet.unify(
+              ret,
+              asin != null && FIT_BATCH_TYPE.equals(asin.concreteType().getReference())
+                  ? this.source(builder, asin)
+                  : this.singleton(builder, member));
+    }
+    return ret;
   }
 
-  /** The points-to set of an allocation's numeric field, empty when the field does not resolve. */
+  /**
+   * The points-to set of an allocation's field of the given key, a number or a name, empty when the
+   * field does not resolve.
+   */
   private OrdinalSet<InstanceKey> field(
-      PropagationCallGraphBuilder builder, AllocationSiteInNode asin, int index) {
-    IField f = this.slotField(builder, index);
+      PropagationCallGraphBuilder builder, AllocationSiteInNode asin, Object key) {
+    IField f = this.namedField(builder, key.toString());
     if (f == null) return OrdinalSet.empty();
     OrdinalSet<InstanceKey> pts =
         withoutClientOnlyKeys(

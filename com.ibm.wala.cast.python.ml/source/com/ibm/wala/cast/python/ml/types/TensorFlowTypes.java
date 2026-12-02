@@ -1223,6 +1223,30 @@ public class TensorFlowTypes extends PythonTypes {
   private static final String FIT_DATA_SIGNATURE = "tf.keras.Model.fit()";
 
   /**
+   * The summary classes of a Keras model's {@code fit}, {@code evaluate} and {@code predict}, whose
+   * methods pack the data for the model's step (wala/ML#997, wala/ML#1367).
+   */
+  public static final List<TypeReference> MODEL_PACKING_METHODS =
+      List.of(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader,
+              TypeName.string2TypeName("Ltensorflow/keras/models/Model/fit")),
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader,
+              TypeName.string2TypeName("Ltensorflow/keras/models/Model/evaluate")),
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader,
+              TypeName.string2TypeName("Ltensorflow/keras/models/Model/predict")));
+
+  /**
+   * The batches a Keras training, evaluation or prediction call cuts a value it packs for its step
+   * into: its {@code source} field holds the value (wala/ML#1367).
+   */
+  public static final TypeReference FIT_BATCH_TYPE =
+      TypeReference.findOrCreate(
+          PythonTypes.pythonLoader, TypeName.string2TypeName("Ltensorflow/keras/FitBatch"));
+
+  /**
    * The inputs a Keras step unpacks from its data: the data's first member when it is a tuple or a
    * list, and the data itself otherwise (wala/ML#997).
    */
@@ -3389,6 +3413,7 @@ public class TensorFlowTypes extends PythonTypes {
           RNN_STEP.getDeclaringClass(),
           summaryClass("Ltensorflow/functions/map_fn_element"),
           summaryClass("Ltensorflow/keras/FitData"),
+          summaryClass("Ltensorflow/keras/FitBatch"),
           summaryClass("Ltensorflow/keras/UnpackedData"),
           summaryClass("Ltensorflow/functions/ndarray"),
           summaryClass("Ltensorflow/examples/tutorials/mnist/read_data_sets"),
@@ -3578,6 +3603,7 @@ public class TensorFlowTypes extends PythonTypes {
           Map.entry(POISSON.getDeclaringClass(), POISSON_SIGNATURE),
           Map.entry(VARIABLE.getDeclaringClass(), VARIABLE_SIGNATURE),
           Map.entry(FIT_DATA_TYPE, FIT_DATA_SIGNATURE),
+          Map.entry(FIT_BATCH_TYPE, FIT_DATA_SIGNATURE),
           Map.entry(UNPACKED_DATA_TYPE, UNPACKED_DATA_SIGNATURE),
           Map.entry(INPUT.getDeclaringClass(), INPUT_SIGNATURE),
           Map.entry(RAGGED_CONSTANT.getDeclaringClass(), RAGGED_CONSTANT_SIGNATURE),

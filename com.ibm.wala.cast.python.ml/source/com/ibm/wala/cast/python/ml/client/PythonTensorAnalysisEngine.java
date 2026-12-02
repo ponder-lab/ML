@@ -1277,22 +1277,35 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
           List.of(
               new PythonSSAPropagationCallGraphBuilder.ConditionalAllocation(
                   "legacy_element", TensorFlowTypes.DATASET_ELEMENT_TYPE)));
+    // A Keras `fit`, `evaluate` or `predict` cuts a value it packs for the step into batches only
+    // when `x` is no dataset, which it iterates instead (wala/ML#1367): the pack's `x` field leaves
+    // datasets out, so the batches are allocated once that field may hold anything.
+    for (TypeReference packing : TensorFlowTypes.MODEL_PACKING_METHODS)
+      conditionalAllocations.put(
+          packing,
+          List.of(
+              new PythonSSAPropagationCallGraphBuilder.ConditionalAllocation(
+                  "x", TensorFlowTypes.FIT_BATCH_TYPE, true)));
     builder.setConditionalAllocations(conditionalAllocations);
     // A Keras `fit`, `evaluate` or `predict` packs `x` for the step only when it is not a dataset:
     // the step receives a dataset's element, which the summary iterates `x` for (wala/ML#997).
     // The classes are those whose summaries define `__iter__`. The step then takes its data
     // itself as its inputs only when the data is no tuple, list or pack, whose first member it
     // takes instead.
+    // The pack's slots hold the batches of `x` and `y`, which are allocated only when the pack's
+    // `x` field may hold something, and whose `source` is the value itself (wala/ML#1367).
+    Set<TypeReference> datasets =
+        Set.of(
+            TensorFlowTypes.DATASET,
+            TensorFlowTypes.TEXT_LINE_DATASET_TYPE,
+            TensorFlowTypes.TFRECORD_DATASET_TYPE,
+            TensorFlowTypes.TFDS_DATASET_TYPE);
     builder.setExcludingStores(
         Map.of(
             TensorFlowTypes.FIT_DATA_TYPE,
-            Map.of(
-                "0",
-                Set.of(
-                    TensorFlowTypes.DATASET,
-                    TensorFlowTypes.TEXT_LINE_DATASET_TYPE,
-                    TensorFlowTypes.TFRECORD_DATASET_TYPE,
-                    TensorFlowTypes.TFDS_DATASET_TYPE)),
+            Map.of("x", datasets),
+            TensorFlowTypes.FIT_BATCH_TYPE,
+            Map.of("source", datasets),
             TensorFlowTypes.STEP_INPUTS_TYPE,
             Map.of(
                 "whole",
@@ -5874,7 +5887,9 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
   /**
    * Whether a parameter is the data a Keras step is handed where its call passes no targets: the
    * batch of the inputs, which Keras hands the step alone, unwrapped (wala/ML#1360). Its points-to
-   * set is a pack, which {@link FitDataGenerator} reads whole as that batch.
+   * set is a pack, which {@link FitDataGenerator} reads whole as that batch. The batches a pack's
+   * slot holds are not: a step override's subscript of its data reads them as the pointer analysis
+   * stores them, although the value is a row of the batch (wala/ML#1364, wala/ML#1367).
    *
    * @param parameter The parameter.
    * @param builder The builder.
@@ -5889,7 +5904,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     for (InstanceKey ik :
         withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(local))) {
       AllocationSiteInNode asin = findAllocationSiteInNode(ik);
-      if (asin == null || !FitDataGenerator.describes(asin.concreteType().getReference()))
+      if (asin == null || !TensorFlowTypes.FIT_DATA_TYPE.equals(asin.concreteType().getReference()))
         return false;
       pack = true;
     }
