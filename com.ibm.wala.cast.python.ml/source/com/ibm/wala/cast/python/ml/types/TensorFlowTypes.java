@@ -2530,6 +2530,20 @@ public class TensorFlowTypes extends PythonTypes {
           TypeName.string2TypeName(
               "Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"));
 
+  /**
+   * The body that each summary giving a ragged tensor calls on its result for the tensor's {@code
+   * values} attribute (wala/ML#1368). No program calls it, so it is one of {@link
+   * #NOT_API_CLASSES}.
+   *
+   * @see <a
+   *     href="https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/RaggedTensor#values">tf.RaggedTensor.values</a>
+   */
+  public static final TypeReference RAGGED_VALUES =
+      TypeReference.findOrCreate(
+          PythonTypes.pythonLoader,
+          TypeName.string2TypeName(
+              "Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/values"));
+
   private static MethodReference stringsOp(String name) {
     return MethodReference.findOrCreate(
         TypeReference.findOrCreate(
@@ -3375,7 +3389,8 @@ public class TensorFlowTypes extends PythonTypes {
           summaryClass("Ltensorflow/keras/preprocessing/image/directory_iterator_labels"),
           summaryClass("Ltensorflow/keras/applications/Application/__call__"),
           summaryClass("Ltensorflow/keras/applications/Application/call"),
-          summaryClass("Ltensorflow/keras/layers/Embedding/weight"));
+          summaryClass("Ltensorflow/keras/layers/Embedding/weight"),
+          RAGGED_VALUES);
 
   /**
    * A mapping from a {@link TypeReference} to its associated TensorFlow signature. A signature of

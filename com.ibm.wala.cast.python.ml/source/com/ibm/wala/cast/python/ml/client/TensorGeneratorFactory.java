@@ -182,6 +182,7 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.POW;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.RAGGED_CONSTANT;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.RAGGED_RANGE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.RAGGED_TO_TENSOR;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.RAGGED_VALUES;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.RANDOM_CATEGORICAL;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.RANDOM_CROP;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.RANDOM_FLIP_LEFT_RIGHT;
@@ -903,6 +904,8 @@ public class TensorGeneratorFactory {
       return anchor.makeGenerator(StringToHashBucket::new, StringToHashBucket::new);
     if (isType(type, RAGGED_TO_TENSOR))
       return anchor.makeGenerator(RaggedToTensorMethod::new, RaggedToTensorMethod::new);
+    if (isType(type, RAGGED_VALUES))
+      return anchor.makeGenerator(RaggedValues::new, RaggedValues::new);
     if (isType(type, ARGMAX.getDeclaringClass()))
       return anchor.makeGenerator(Argmax::new, Argmax::new);
     if (isType(type, ARGMIN.getDeclaringClass()))
@@ -3604,6 +3607,30 @@ public class TensorGeneratorFactory {
     return false;
   }
 
+  /**
+   * Whether a value holds only the flat values the summaries giving a ragged tensor store in its
+   * {@code values} attribute (wala/ML#1368).
+   *
+   * @param source The value.
+   * @param builder The propagation call graph builder, for the points-to set.
+   * @return {@code true} iff the value holds at least one such allocation and nothing else.
+   */
+  private static boolean holdsRaggedValuesOnly(
+      PointsToSetVariable source, PropagationCallGraphBuilder builder) {
+    if (source.getPointerKey() == null) return false;
+    boolean any = false;
+    for (InstanceKey ik :
+        withoutClientOnlyKeys(
+            builder.getPointerAnalysis().getPointsToSet(source.getPointerKey()))) {
+      AllocationSiteInNode asin = findAllocationSiteInNode(ik);
+      if (asin == null
+          || !asin.getNode().getMethod().getDeclaringClass().getReference().equals(RAGGED_VALUES))
+        return false;
+      any = true;
+    }
+    return any;
+  }
+
   /** The name of a tensor's method converting it to a NumPy array (wala/ML#1105). */
   private static final String TENSOR_NUMPY_METHOD = "numpy";
 
@@ -4463,6 +4490,14 @@ public class TensorGeneratorFactory {
         if ("T".equals(propertyName) && containerGenerator != null) {
           return new NpTranspose(source, false, true);
         }
+
+        // A ragged tensor's `values` is the object its summary stored in the attribute, typed in
+        // the reading frame from the receiver's own reading; an element of the receiver would peel
+        // its outer axis instead (wala/ML#1368).
+        if ("values".equals(propertyName) && holdsRaggedValuesOnly(source, builder))
+          return containerGenerator == null
+              ? null
+              : new RaggedValuesRead(source, containerGenerator);
 
         // The enumerated element itself, not a component already selected from it, whose read the
         // path below continues: `element[1][0]` reads the receiver's element at `[0]`, not the

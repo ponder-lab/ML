@@ -2466,6 +2466,9 @@
           <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
           <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
           <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
+          <new def="values_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/values"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="values_fn" arg1="res" numArgs="2" def="values_res"/>
+          <putfield class="LRoot" field="values" fieldType="LRoot" ref="res" value="values_res"/>
           <return value="res"/>
         </method>
       </class>
@@ -2832,6 +2835,9 @@
           <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
           <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="x"/>
           <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="x" value="to_tensor_fn"/>
+          <new def="values_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/values"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="values_fn" arg1="x" numArgs="2" def="values_res"/>
+          <putfield class="LRoot" field="values" fieldType="LRoot" ref="x" value="values_res"/>
           <return value="x"/>
         </method>
       </class>
@@ -2842,6 +2848,9 @@
           <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
           <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="x"/>
           <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="x" value="to_tensor_fn"/>
+          <new def="values_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/values"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="values_fn" arg1="x" numArgs="2" def="values_res"/>
+          <putfield class="LRoot" field="values" fieldType="LRoot" ref="x" value="values_res"/>
           <return value="x"/>
         </method>
       </class>
@@ -3009,6 +3018,9 @@
           <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
           <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
           <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
+          <new def="values_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/values"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="values_fn" arg1="res" numArgs="2" def="values_res"/>
+          <putfield class="LRoot" field="values" fieldType="LRoot" ref="res" value="values_res"/>
           <return value="res"/>
         </method>
       </class>
@@ -3018,6 +3030,9 @@
           <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
           <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
           <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
+          <new def="values_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/values"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="values_fn" arg1="res" numArgs="2" def="values_res"/>
+          <putfield class="LRoot" field="values" fieldType="LRoot" ref="res" value="values_res"/>
           <return value="res"/>
         </method>
       </class>
@@ -3027,6 +3042,9 @@
           <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
           <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
           <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
+          <new def="values_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/values"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="values_fn" arg1="res" numArgs="2" def="values_res"/>
+          <putfield class="LRoot" field="values" fieldType="LRoot" ref="res" value="values_res"/>
           <return value="res"/>
         </method>
       </class>
@@ -3036,6 +3054,9 @@
           <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
           <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
           <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
+          <new def="values_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/values"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="values_fn" arg1="res" numArgs="2" def="values_res"/>
+          <putfield class="LRoot" field="values" fieldType="LRoot" ref="res" value="values_res"/>
           <return value="res"/>
         </method>
       </class>
@@ -3045,6 +3066,9 @@
           <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
           <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
           <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
+          <new def="values_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/values"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="values_fn" arg1="res" numArgs="2" def="values_res"/>
+          <putfield class="LRoot" field="values" fieldType="LRoot" ref="res" value="values_res"/>
           <return value="res"/>
         </method>
       </class>
@@ -3054,6 +3078,9 @@
           <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
           <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
           <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
+          <new def="values_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/values"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="values_fn" arg1="res" numArgs="2" def="values_res"/>
+          <putfield class="LRoot" field="values" fieldType="LRoot" ref="res" value="values_res"/>
           <return value="res"/>
         </method>
       </class>
@@ -3063,6 +3090,9 @@
           <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
           <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
           <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
+          <new def="values_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/values"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="values_fn" arg1="res" numArgs="2" def="values_res"/>
+          <putfield class="LRoot" field="values" fieldType="LRoot" ref="res" value="values_res"/>
           <return value="res"/>
         </method>
       </class>
@@ -11861,6 +11891,13 @@
     </package>
     <package name="tensorflow/python/ops/ragged/ragged_tensor/RaggedTensor">
       <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/RaggedTensor#to_tensor. A ragged tensor's `to_tensor`, attached as an object holding the tensor as its `receiver` by each summary that gives a ragged tensor, the class-per-method shape `tf.TensorArray`'s methods use. The body reads the receiver into a local and allocates a dense tensor, which `RaggedToTensorMethod` types: the receiver's dtype and rank, each ragged axis dynamic (wala/ML#1001). A summary whose result is dense at run time carries the method too, which a program never calls. -->
+      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/RaggedTensor#values. A ragged tensor's `values` attribute, the flat values of its outermost ragged axis. Each summary that gives a ragged tensor calls this body on its result and stores what it allocates in the result's `values` field, since an attribute read calls nothing. `RaggedValues` types it: the receiver's dtype, its two outer axes merged into one of unknown length (wala/ML#1368). -->
+      <class name="values" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="2" paramNames="self ragged">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
       <class name="to_tensor" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self default_value name shape">
           <getfield class="LRoot" field="receiver" fieldType="LRoot" ref="self" def="ragged"/>
@@ -11884,6 +11921,9 @@
           <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
           <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
           <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
+          <new def="values_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/values"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="values_fn" arg1="res" numArgs="2" def="values_res"/>
+          <putfield class="LRoot" field="values" fieldType="LRoot" ref="res" value="values_res"/>
           <return value="res"/>
         </method>
       </class>
@@ -11894,6 +11934,9 @@
           <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
           <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
           <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
+          <new def="values_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/values"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="values_fn" arg1="res" numArgs="2" def="values_res"/>
+          <putfield class="LRoot" field="values" fieldType="LRoot" ref="res" value="values_res"/>
           <return value="res"/>
         </method>
       </class>
@@ -11904,6 +11947,9 @@
           <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
           <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
           <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
+          <new def="values_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/values"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="values_fn" arg1="res" numArgs="2" def="values_res"/>
+          <putfield class="LRoot" field="values" fieldType="LRoot" ref="res" value="values_res"/>
           <return value="res"/>
         </method>
       </class>
@@ -11914,6 +11960,9 @@
           <new def="to_tensor_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/to_tensor"/>
           <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_tensor_fn" value="res"/>
           <putfield class="LRoot" field="to_tensor" fieldType="LRoot" ref="res" value="to_tensor_fn"/>
+          <new def="values_fn" class="Ltensorflow/python/ops/ragged/ragged_tensor/RaggedTensor/values"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="values_fn" arg1="res" numArgs="2" def="values_res"/>
+          <putfield class="LRoot" field="values" fieldType="LRoot" ref="res" value="values_res"/>
           <return value="res"/>
         </method>
       </class>
