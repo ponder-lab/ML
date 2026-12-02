@@ -512,7 +512,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     InstanceKey enclosing = this.dispatchReceiver;
     this.dispatchReceiver = site.isDispatch() && iKey != null && iKey.length > 0 ? iKey[0] : null;
     try {
-      return super.getTargetForCall(caller, site, recv, iKey);
+      CGNode target = super.getTargetForCall(caller, site, recv, iKey);
+      return target != null && isInfeasibleExactArityCall(caller, site, target) ? null : target;
     } finally {
       this.dispatchReceiver = enclosing;
     }
@@ -2044,7 +2045,10 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
               getPointerKeyForLocal(inst.getUse(4)),
               returns,
               getPointerKeyForLocal(inst.getUse(5 + max)),
-              invariantKeys(symtab, inst.getUse(5 + max)));
+              invariantKeys(symtab, inst.getUse(5 + max)),
+              inst.getNumberOfPositionalParameters() > 6 + max
+                  ? getPointerKeyForLocal(inst.getUse(6 + max))
+                  : null);
       if (contentsAreInvariant(symtab, du, calleeVn) || system.isImplicit(calleeKey)) {
         for (InstanceKey key : getInvariantContents(symtab, du, node, calleeVn))
           operator.start(key);
@@ -3770,6 +3774,43 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
                 if (use <= m.getNumberOfParameters()) ret.add(use - 1);
           return ret.isEmpty() ? Collections.emptySet() : Set.copyOf(ret);
         });
+  }
+
+  /**
+   * Whether a call of a summary whose calls pass exactly the program's positional arguments passes
+   * a program function fewer positional arguments than it requires, or more than it takes, which
+   * never happens at run time (wala/ML#1371): {@code map} calls its function with exactly the
+   * element's members, one call per arity in its summary, so only the call of the function's arity
+   * is made. Such a call gets no target, so the whole element a receiver whose element is not
+   * mirrored passes the single argument does not reach a function of two parameters.
+   *
+   * @param caller The calling node.
+   * @param site The call site.
+   * @param target The target dispatch chose.
+   * @return {@code true} iff every call at the site is one that cannot happen.
+   */
+  private boolean isInfeasibleExactArityCall(CGNode caller, CallSiteReference site, CGNode target) {
+    IMethod callerMethod = caller.getMethod();
+    if (!(callerMethod instanceof SummarizedMethodWithNames)
+        || callerMethod instanceof PythonSummarizedFunction
+        || !exactArityCallers.contains(callerMethod.getDeclaringClass().getReference()))
+      return false;
+    IMethod method = target.getMethod();
+    if (!(method instanceof StarFormalDeclaration declaration)) return false;
+    int last =
+        method.getNumberOfParameters() - declaration.getNumberOfTrailingNonDefaultableParameters();
+    int required = last - method.getNumberOfDefaultParameters();
+    SSAAbstractInvokeInstruction[] calls = caller.getIR().getCalls(site);
+    if (calls.length == 0) return false;
+    for (SSAAbstractInvokeInstruction instruction : calls) {
+      if (!(instruction instanceof PythonInvokeInstruction call)
+          || call.getStarredPositions().length > 0
+          || !call.getKeywords().isEmpty()) return false;
+      int positional = call.getNumberOfPositionalParameters();
+      if (positional >= required && (declaration.getVarargsParameter() >= 0 || positional <= last))
+        return false;
+    }
+    return true;
   }
 
   @Override
@@ -5803,7 +5844,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     private final List<PointerKey> returns;
     private final PointerKey datasetKey;
     private final Set<InstanceKey> datasets;
+    private final PointerKey structureKey;
     private final Set<Integer> arities = HashSetFactory.make();
+    private final Set<Integer> legacyArities = HashSetFactory.make();
     private final Set<InstanceKey> spread = HashSetFactory.make();
     private boolean started;
     private boolean legacy;
@@ -5819,7 +5862,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         PointerKey argumentKey,
         List<PointerKey> returns,
         PointerKey datasetKey,
-        Set<InstanceKey> datasets) {
+        Set<InstanceKey> datasets,
+        PointerKey structureKey) {
       this.node = node;
       this.pc = pc;
       this.resultKey = resultKey;
@@ -5830,6 +5874,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       this.returns = returns;
       this.datasetKey = datasetKey;
       this.datasets = datasets;
+      this.structureKey = structureKey;
     }
 
     @Override
@@ -6022,11 +6067,14 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
 
     /**
      * Passes the argument a receiver whose element is not mirrored gives the function, its legacy
-     * one, to the single argument, and stores that call's return unmirrored.
+     * one, to the single argument, and stores that call's return unmirrored. A tuple of the element
+     * structure the receiver carries, which an earlier function returned, is spread too, as {@code
+     * tf.data} spreads it (wala/ML#1371).
      */
     private void passLegacy() {
       if (legacy) return;
       legacy = true;
+      spreadStructure();
       IField field = resolveRootField(getClassHierarchy(), mapArgumentField(1, 0));
       IField returned = resolveRootField(getClassHierarchy(), elementMapReturnField);
       AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
@@ -6044,6 +6092,127 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
                   factory.getPointerKeyForInstanceField(dataset, returned),
                   assignOperator,
                   returns.get(0));
+    }
+
+    /**
+     * Spreads each tuple of the element structure a receiver whose element is not mirrored carries
+     * into the arguments of its arity, as its catalogued positions arrive, without mirroring the
+     * return (wala/ML#1371). The structure is what an earlier function returned, so its positions
+     * are that function's returns, typed by its own dataflow. Any other key of the structure stands
+     * for an element that is one value, which the legacy argument already gives the single
+     * argument. A tuple longer than the summary's calls spread into is not spread.
+     */
+    private void spreadStructure() {
+      if (structureKey == null || holders == null || datasets == null) return;
+      IClassHierarchy cha = getClassHierarchy();
+      IClass tuple = cha.lookupClass(PythonTypes.tuple);
+      if (tuple == null) return;
+      AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
+      Set<InstanceKey> seen = HashSetFactory.make();
+      getSystem()
+          .newSideEffect(
+              new UnaryOperator<PointsToSetVariable>() {
+                @Override
+                public byte evaluate(PointsToSetVariable l, PointsToSetVariable structure) {
+                  if (structure.getValue() == null) return NOT_CHANGED;
+                  structure
+                      .getValue()
+                      .foreach(
+                          i -> {
+                            InstanceKey key = getSystem().getInstanceKey(i);
+                            if (key.concreteType().equals(tuple) && seen.add(key))
+                              spreadLegacyTuple(key, factory);
+                          });
+                  return NOT_CHANGED;
+                }
+
+                @Override
+                public int hashCode() {
+                  return MapSpreadOperator.this.hashCode() * 31 + 3;
+                }
+
+                @Override
+                public boolean equals(Object o) {
+                  return this == o;
+                }
+
+                @Override
+                public String toString() {
+                  return "map spread of the legacy element structure at " + pc + " in " + node;
+                }
+              },
+              structureKey);
+    }
+
+    /**
+     * Spreads a tuple of a legacy receiver's element structure into the arguments of its arity, as
+     * its catalogued positions arrive.
+     *
+     * @param key The tuple.
+     * @param factory The pointer key factory.
+     */
+    private void spreadLegacyTuple(InstanceKey key, AstPointerKeyFactory factory) {
+      IClassHierarchy cha = getClassHierarchy();
+      getSystem()
+          .newSideEffect(
+              new UnaryOperator<PointsToSetVariable>() {
+                private final Set<Integer> positions = HashSetFactory.make();
+
+                @Override
+                public byte evaluate(PointsToSetVariable l, PointsToSetVariable catalog) {
+                  if (catalog.getValue() == null) return NOT_CHANGED;
+                  catalog
+                      .getValue()
+                      .foreach(
+                          c -> {
+                            if (getSystem().getInstanceKey(c) instanceof ConstantKey<?> name
+                                && name.getValue() instanceof Number number
+                                && number.longValue() >= 0
+                                && number.longValue() <= Integer.MAX_VALUE)
+                              positions.add(number.intValue());
+                          });
+                  // As for a mirrored tuple, a catalog filling over several rounds may first
+                  // activate a lower arity, which only over-approximates.
+                  int n = positions.size();
+                  if (n < 2 || n > elementMapMaxArity) return NOT_CHANGED;
+                  IField returned = resolveRootField(cha, elementMapReturnField);
+                  for (int i = 0; i < n; i++) {
+                    IField position = resolveRootField(cha, Integer.toString(i));
+                    IField field = resolveRootField(cha, mapArgumentField(n, i));
+                    if (position == null || field == null) continue;
+                    for (InstanceKey holder : holders)
+                      getSystem()
+                          .newConstraint(
+                              factory.getPointerKeyForInstanceField(holder, field),
+                              assignOperator,
+                              factory.getPointerKeyForInstanceField(key, position));
+                  }
+                  if (returned != null && legacyArities.add(n))
+                    for (InstanceKey dataset : datasets)
+                      getSystem()
+                          .newConstraint(
+                              factory.getPointerKeyForInstanceField(dataset, returned),
+                              assignOperator,
+                              returns.get(n - 1));
+                  return NOT_CHANGED;
+                }
+
+                @Override
+                public int hashCode() {
+                  return key.hashCode() * 31 + 5;
+                }
+
+                @Override
+                public boolean equals(Object o) {
+                  return this == o;
+                }
+
+                @Override
+                public String toString() {
+                  return "map spread of legacy structure tuple " + key;
+                }
+              },
+              factory.getPointerKeyForObjectCatalog(key));
     }
 
     /**

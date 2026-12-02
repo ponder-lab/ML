@@ -54,15 +54,13 @@ public class TestRaggedValues extends AbstractTensorTest {
   }
 
   /**
-   * A component of a tuple a later {@code map} builds from them, hashed. The hash reads its input
-   * through the values' allocation, whose receiver does not resolve in every context the split is
-   * called in, so the shape is unknown.
+   * A component of a tuple a later {@code map} builds from them, hashed. The later function is no
+   * longer called with the whole element as its first parameter, whose values did not resolve, so
+   * the hash reads the values alone (wala/ML#1371).
    */
   @Test
   public void testUnpacked() throws ClassHierarchyException, CancelException, IOException {
-    // TODO: wala/ML#1368: expect `(?)` of `int64`, the rank-1 ids, once a delegated read of the
-    // values resolves its receiver in each context.
-    test(FILE, "consume_unpacked", 1, 1, Map.of(2, Set.of(new TensorType(INT_64, null))));
+    test(FILE, "consume_unpacked", 1, 1, Map.of(2, Set.of(of(INT_64, DynamicDim.INSTANCE))));
   }
 
   /** A tokenizing pipeline's batches, as a {@code tf.function} step takes them. */
