@@ -3782,7 +3782,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * never happens at run time (wala/ML#1371): {@code map} calls its function with exactly the
    * element's members, one call per arity in its summary, so only the call of the function's arity
    * is made. Such a call gets no target, so the whole element a receiver whose element is not
-   * mirrored passes the single argument does not reach a function of two parameters.
+   * mirrored passes the single argument does not reach a function of two parameters. A function
+   * none of the summary's calls fits, one of more parameters than its calls pass, keeps all of
+   * them, so its body stays reachable.
    *
    * @param caller The calling node.
    * @param site The call site.
@@ -3800,6 +3802,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     int last =
         method.getNumberOfParameters() - declaration.getNumberOfTrailingNonDefaultableParameters();
     int required = last - method.getNumberOfDefaultParameters();
+    boolean varargs = declaration.getVarargsParameter() >= 0;
+    // The summary's calls pass the function and one to `elementMapMaxArity` of the element's
+    // members.
+    boolean fits = false;
+    for (int positional = 2; positional <= 1 + elementMapMaxArity; positional++)
+      if (positional >= required && (varargs || positional <= last)) fits = true;
+    if (!fits) return false;
     SSAAbstractInvokeInstruction[] calls = caller.getIR().getCalls(site);
     if (calls.length == 0) return false;
     for (SSAAbstractInvokeInstruction instruction : calls) {
@@ -3807,8 +3816,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
           || call.getStarredPositions().length > 0
           || !call.getKeywords().isEmpty()) return false;
       int positional = call.getNumberOfPositionalParameters();
-      if (positional >= required && (declaration.getVarargsParameter() >= 0 || positional <= last))
-        return false;
+      if (positional >= required && (varargs || positional <= last)) return false;
     }
     return true;
   }
@@ -6174,7 +6182,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
                   // As for a mirrored tuple, a catalog filling over several rounds may first
                   // activate a lower arity, which only over-approximates.
                   int n = positions.size();
-                  if (n < 2 || n > elementMapMaxArity) return NOT_CHANGED;
+                  if (n < 1 || n > elementMapMaxArity) return NOT_CHANGED;
                   IField returned = resolveRootField(cha, elementMapReturnField);
                   for (int i = 0; i < n; i++) {
                     IField position = resolveRootField(cha, Integer.toString(i));

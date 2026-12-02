@@ -31,6 +31,26 @@ def consume_flat(x):
     assert x.dtype == tf.string
 
 
+def consume_five(x):
+    assert x.shape == (2,)
+    assert x.dtype == tf.float32
+
+
+def consume_five_lines(x):
+    assert x.shape == (2,)
+    assert x.dtype == tf.float32
+
+
+def five(a, b, c, d, e):
+    consume_five(tf.ones([2]))
+    return a
+
+
+def five_lines(a, b, c, d, e):
+    consume_five_lines(tf.ones([2]))
+    return a
+
+
 @tf.function
 def step(sentence, labels):
     assert sentence.shape.rank == 2 and sentence.dtype == tf.int64
@@ -83,3 +103,13 @@ ds = ds.map(lambda s, n: (vocab.lookup(s), n))
 ds = ds.map(lambda s, n: (s[:-1], s[1:]))
 for sentence, labels in ds.batch(64, drop_remainder=True):
     step(sentence=sentence, labels=labels)
+
+# A function of more parameters than `map`'s calls pass stays reachable, over a dataset whose
+# element is mirrored and over one whose element is not.
+columns = tf.data.Dataset.from_tensor_slices(
+    (tf.ones([3]), tf.ones([3]), tf.ones([3]), tf.ones([3]), tf.ones([3]))
+)
+for x in columns.map(five):
+    break
+for x in lines.map(lambda s: (s, s, s, s, s)).map(five_lines):
+    break

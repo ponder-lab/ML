@@ -65,4 +65,19 @@ public class TestTextLinePairs extends AbstractTensorTest {
     TensorType batch = of(INT_64, new NumericDim(64), DynamicDim.INSTANCE);
     test(FILE, "step", 2, 2, Map.of(2, Set.of(batch), 3, Set.of(batch)));
   }
+
+  /**
+   * A function of more parameters than {@code map}'s calls pass, over a dataset whose element is
+   * mirrored, stays reachable: no call of the summary fits it, so none is dropped.
+   */
+  @Test
+  public void testFive() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_five", 1, 1, Map.of(2, Set.of(of(FLOAT_32, new NumericDim(2)))));
+  }
+
+  /** The same over a dataset whose element is not mirrored. */
+  @Test
+  public void testFiveLines() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_five_lines", 1, 1, Map.of(2, Set.of(of(FLOAT_32, new NumericDim(2)))));
+  }
 }
