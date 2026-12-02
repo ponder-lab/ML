@@ -3348,6 +3348,7 @@ public class TensorFlowTypes extends PythonTypes {
           RNN_STEP.getDeclaringClass(),
           summaryClass("Ltensorflow/functions/map_fn_element"),
           summaryClass("Ltensorflow/keras/FitData"),
+          summaryClass("Ltensorflow/keras/FitBatch"),
           summaryClass("Ltensorflow/keras/UnpackedData"),
           summaryClass("Ltensorflow/functions/ndarray"),
           summaryClass("Ltensorflow/examples/tutorials/mnist/read_data_sets"),
