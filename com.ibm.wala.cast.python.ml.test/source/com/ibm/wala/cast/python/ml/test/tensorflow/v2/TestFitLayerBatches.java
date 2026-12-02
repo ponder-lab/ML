@@ -33,6 +33,12 @@ public class TestFitLayerBatches extends AbstractTensorTest {
     test(FILE, "consume_inputs", 1, 1, Map.of(2, Set.of(TENSOR_100_784_FLOAT32)));
   }
 
+  /** A row of the batch. */
+  @Test
+  public void testRow() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_row", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 784))));
+  }
+
   /** A matrix product of the batch. */
   @Test
   public void testMatmul() throws ClassHierarchyException, CancelException, IOException {

@@ -44,6 +44,10 @@ def consume_second(x):
     assert x.shape == (100, 16) and x.dtype == tf.float32
 
 
+def consume_row(x):
+    assert x.shape == (784,) and x.dtype == tf.float32
+
+
 def consume_direct(x):
     assert x.shape == (10, 32) and x.dtype == tf.float32
 
@@ -68,6 +72,7 @@ class Ops(tf.keras.Model):
 
     def call(self, inputs):
         consume_inputs(inputs)
+        consume_row(inputs[0])
         consume_matmul(tf.matmul(inputs, self.w))
         consume_mul(inputs * 2.0)
         consume_reshape(tf.reshape(inputs, [-1, 28, 28]))

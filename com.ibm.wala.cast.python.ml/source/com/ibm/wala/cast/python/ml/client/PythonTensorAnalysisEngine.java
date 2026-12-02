@@ -5887,7 +5887,9 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
   /**
    * Whether a parameter is the data a Keras step is handed where its call passes no targets: the
    * batch of the inputs, which Keras hands the step alone, unwrapped (wala/ML#1360). Its points-to
-   * set is a pack, which {@link FitDataGenerator} reads whole as that batch.
+   * set is a pack, which {@link FitDataGenerator} reads whole as that batch. The batches a pack's
+   * slot holds are not: a step override's subscript of its data reads them as the pointer analysis
+   * stores them, although the value is a row of the batch (wala/ML#1364, wala/ML#1367).
    *
    * @param parameter The parameter.
    * @param builder The builder.
@@ -5902,7 +5904,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     for (InstanceKey ik :
         withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(local))) {
       AllocationSiteInNode asin = findAllocationSiteInNode(ik);
-      if (asin == null || !FitDataGenerator.describes(asin.concreteType().getReference()))
+      if (asin == null || !TensorFlowTypes.FIT_DATA_TYPE.equals(asin.concreteType().getReference()))
         return false;
       pack = true;
     }
