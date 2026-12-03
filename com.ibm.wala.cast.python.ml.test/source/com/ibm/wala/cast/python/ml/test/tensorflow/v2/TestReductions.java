@@ -828,6 +828,37 @@ public class TestReductions extends AbstractTensorTest {
   }
 
   /**
+   * A supplied {@code axis} the analysis cannot read is not the omitted default and may be any
+   * axis, so the reduction of an input of unknown shape stays unknown rather than a scalar
+   * (wala/ML#1380).
+   */
+  @Test
+  public void testReduceSumUnreadAxisUnknownInput()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_unknown_input.py",
+        "consume_unread_axis",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * A supplied {@code keepdims} the analysis cannot read may be true, so the reduction of an input
+   * of unknown shape stays unknown rather than a scalar (wala/ML#1380).
+   */
+  @Test
+  public void testReduceMaxUnreadKeepDimsUnknownInput()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_unknown_input.py",
+        "consume_unread_keep",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
    * {@code argmax}'s omitted axis is axis 0, not every axis, so its result of an input of unknown
    * shape stays unknown rather than a scalar (wala/ML#1380).
    */
