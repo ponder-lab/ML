@@ -1082,7 +1082,7 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    * pred} types too: the stubbed model body's forward output is a rank-3 union with the vocab
    * dimension recovered. This pins that wala/ML#618's residual gpt-2 failure is downstream of
    * Ariadne, not an emission gap.
-   * The function-local count is nine: the {@code loss_ = self.loss_object(real, pred)} call result is a tensor local once the loss instance call is modeled (wala/ML#951).
+   * The function-local count is ten: the mask {@code logical_not} builds is a tensor local (wala/ML#1374), and the {@code loss_ = self.loss_object(real, pred)} call result is a tensor local once the loss instance call is modeled (wala/ML#951).
    */
   @Test
   public void testGpt2InterprocGetLoss()
@@ -1100,7 +1100,7 @@ public class TestCorpusFixtures extends AbstractTensorTest {
         "Gpt2.get_loss",
         "gpt2_proj",
         2,
-        9,
+        10,
         Map.of(
             3,
             Set.of(TensorType.of(INT_32, 2, 2)),
@@ -1161,7 +1161,8 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    * <p>The former {@code (32, Dynamic, 8, 8)}/{@code (?, Dynamic, 8, 8)} members, the {@code
    * mode="projection"} call's rank-3 input crossing into the embedding-mode lookup, are gone: <a
    * href="https://github.com/wala/ML/issues/746">wala/ML#746</a>'s per-call-site arm filtering
-   * prunes the embedding arm at that site. The function-local count is nine: the {@code loss_ =
+   * prunes the embedding arm at that site. The function-local count is ten: the mask {@code
+   * logical_not} builds is a tensor local (wala/ML#1374), and the {@code loss_ =
    * self.loss_object(real, pred)} call result is a tensor local once the loss instance call is
    * modeled (wala/ML#951).
    *
@@ -1188,7 +1189,7 @@ public class TestCorpusFixtures extends AbstractTensorTest {
         "Gpt2.get_loss",
         "gpt2_vendored",
         2,
-        9,
+        10,
         Map.of(
             3,
             Set.of(
@@ -1351,10 +1352,12 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    * call modeled (wala/ML#951), {@code get_loss}'s {@code loss_ = self.loss_object(real, pred)}
    * reads {@code pred}'s float32 at the per-token shape, and the dtype survives the mask, sum and
    * mean down to the parameter. Before, the loss call resolved nothing and the parameter read
-   * {@code ? of unknown} in every context. The rank is still unknown: {@code loss_} reads shaped
-   * and some value between it and the mean reads rankless, at a site not identified here (a direct
-   * {@code tf.cast(mask, dtype=loss_.dtype)} over a shaped mask keeps its shape, so it is not that
-   * cast alone). The dtype is what this pin says.
+   * {@code ? of unknown} in every context. With {@code tf.math.logical_not} modeled (wala/ML#1374),
+   * the mask keeps its rank, and so does everything it reaches: {@code _train_step}'s full {@code
+   * tf.reduce_mean} is a scalar, and {@code _test_step} passes {@code get_loss}'s per-sequence
+   * result, rank 1. That result also reads two rank-2 members, which TensorFlow does not give,
+   * carried from the loss call's own extra members. The distributed steps' {@code strategy.reduce}
+   * has no summary (wala/ML#111), so their {@code mean_loss} contributes nothing.
    */
   @Test
   public void testGpt2GetPerplexityVendored()
@@ -1373,7 +1376,15 @@ public class TestCorpusFixtures extends AbstractTensorTest {
         "gpt2_vendored",
         1,
         2,
-        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_32, asList()),
+                new TensorType(FLOAT_32, asList(new NumericDim(32))),
+                new TensorType(FLOAT_32, asList(new SymbolicDim("?"))),
+                new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE)),
+                new TensorType(FLOAT_32, asList(new NumericDim(32), DynamicDim.INSTANCE)),
+                new TensorType(FLOAT_32, asList(new SymbolicDim("?"), DynamicDim.INSTANCE)))));
   }
 
   /**
@@ -1391,8 +1402,9 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    * args} parameter name surviving summary loading (the <a
    * href="https://github.com/wala/WALA/pull/1972">wala/WALA#1972</a> fix to {@code
    * XMLMethodSummaryReader}'s name filter), without which the keyword {@code args=} could not bind.
-   * The function-local count is nine: the {@code loss_ = self.loss_object(real, pred)} call result
-   * is a tensor local once the loss instance call is modeled (wala/ML#951).
+   * The function-local count is ten: the mask {@code logical_not} builds is a tensor local
+   * (wala/ML#1374), and the {@code loss_ = self.loss_object(real, pred)} call result is a tensor
+   * local once the loss instance call is modeled (wala/ML#951).
    */
   @Test
   public void testGpt2DistributedGetLoss()
@@ -1410,7 +1422,7 @@ public class TestCorpusFixtures extends AbstractTensorTest {
         "Gpt2.get_loss",
         "gpt2_proj",
         2,
-        9,
+        10,
         Map.of(
             3,
             Set.of(TensorType.of(INT_32, 2, 2)),
