@@ -17,6 +17,7 @@ import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_3_INT64;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_INT32_UNKNOWN_SHAPE;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_UNKNOWN_SHAPE_FLOAT32;
+import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_UNKNOWN_SHAPE_INT64;
 import static java.util.Arrays.asList;
 
 import com.ibm.wala.cast.python.ml.types.TensorType;
@@ -768,6 +769,108 @@ public class TestReductions extends AbstractTensorTest {
         1,
         1,
         Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /**
+   * A reduction with no {@code axis}, of an input whose shape is unknown, is a scalar: it reduces
+   * every axis whatever the input's rank (wala/ML#1380).
+   */
+  @Test
+  public void testReduceMaxUnknownInput()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_unknown_input.py",
+        "consume_omitted",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /** As {@link #testReduceMaxUnknownInput()}, with {@code axis=None} supplied (wala/ML#1380). */
+  @Test
+  public void testReduceSumNoneAxisUnknownInput()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_unknown_input.py",
+        "consume_none",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /**
+   * A reduction over every axis that keeps them has the input's rank, so it stays unknown for an
+   * input of unknown shape (wala/ML#1380).
+   */
+  @Test
+  public void testReduceMaxKeepDimsUnknownInput()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_unknown_input.py",
+        "consume_keep",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * A reduction over a given axis of an input of unknown shape has an unknown shape (wala/ML#1380).
+   */
+  @Test
+  public void testReduceSumAxisUnknownInput()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_unknown_input.py",
+        "consume_axis",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * A supplied {@code axis} the analysis cannot read is not the omitted default and may be any
+   * axis, so the reduction of an input of unknown shape stays unknown rather than a scalar
+   * (wala/ML#1380).
+   */
+  @Test
+  public void testReduceSumUnreadAxisUnknownInput()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_unknown_input.py",
+        "consume_unread_axis",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * A supplied {@code keepdims} the analysis cannot read may be true, so the reduction of an input
+   * of unknown shape stays unknown rather than a scalar (wala/ML#1380).
+   */
+  @Test
+  public void testReduceMaxUnreadKeepDimsUnknownInput()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_unknown_input.py",
+        "consume_unread_keep",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * {@code argmax}'s omitted axis is axis 0, not every axis, so its result of an input of unknown
+   * shape stays unknown rather than a scalar (wala/ML#1380).
+   */
+  @Test
+  public void testArgmaxUnknownInput()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_unknown_input.py",
+        "consume_argmax",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_INT64)));
   }
 
   /** {@code tf.math.is_nan} is a {@code bool} tensor of its argument's shape (wala/ML#1076). */

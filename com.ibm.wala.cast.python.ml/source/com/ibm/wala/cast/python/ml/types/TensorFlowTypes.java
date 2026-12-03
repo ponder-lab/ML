@@ -1512,6 +1512,25 @@ public class TensorFlowTypes extends PythonTypes {
 
   private static final String IS_NAN_SIGNATURE = "tf.math.is_nan()";
 
+  /** https://www.tensorflow.org/api_docs/python/tf/distribute/Strategy#reduce. */
+  public static final MethodReference STRATEGY_REDUCE =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader,
+              TypeName.string2TypeName("Ltensorflow/distribute/run/reduce")),
+          AstMethodReference.fnSelector);
+
+  private static final String STRATEGY_REDUCE_SIGNATURE = "tf.distribute.Strategy.reduce()";
+
+  /** https://www.tensorflow.org/api_docs/python/tf/math/logical_not. */
+  public static final MethodReference LOGICAL_NOT =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader, TypeName.string2TypeName("Ltensorflow/math/logical_not")),
+          AstMethodReference.fnSelector);
+
+  private static final String LOGICAL_NOT_SIGNATURE = "tf.math.logical_not()";
+
   public static final MethodReference MODEL =
       MethodReference.findOrCreate(
           TypeReference.findOrCreate(
@@ -3681,6 +3700,8 @@ public class TensorFlowTypes extends PythonTypes {
           Map.entry(REDUCE_ALL.getDeclaringClass(), REDUCE_ALL_SIGNATURE),
           Map.entry(REDUCE_ANY.getDeclaringClass(), REDUCE_ANY_SIGNATURE),
           Map.entry(IS_NAN.getDeclaringClass(), IS_NAN_SIGNATURE),
+          Map.entry(STRATEGY_REDUCE.getDeclaringClass(), STRATEGY_REDUCE_SIGNATURE),
+          Map.entry(LOGICAL_NOT.getDeclaringClass(), LOGICAL_NOT_SIGNATURE),
           Map.entry(MODEL.getDeclaringClass(), MODEL_SIGNATURE),
           Map.entry(MODEL_CALL.getDeclaringClass(), MODEL_CALL_SIGNATURE),
           Map.entry(MODEL_KERAS_CALL.getDeclaringClass(), MODEL_KERAS_CALL_SIGNATURE),

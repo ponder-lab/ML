@@ -132,6 +132,17 @@ public class Argmax extends Reduction {
   }
 
   /**
+   * {@inheritDoc}
+   *
+   * <p>False: {@code argmax}'s {@code None} axis is axis 0, so its result keeps every other axis of
+   * its input.
+   */
+  @Override
+  protected boolean reducesEveryAxisWhenAxisIsNone() {
+    return false;
+  }
+
+  /**
    * Forces {@code keepdims=false}: {@code argmax} (and {@code argmin}) have no {@code keepdims}
    * parameter and always remove the scanned axis. This also prevents {@link Reduction} from
    * misreading {@code argmax}'s {@code output_type} argument &mdash; which sits at the same
