@@ -30,6 +30,14 @@ public class TestWhileLoopEagerTraced extends AbstractTensorTest {
           TensorType.of(FLOAT_32, 1, 4),
           new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(4))));
 
+  /** The readings of the same accumulator where the loop may run traced, with the invariant's. */
+  private static final Set<TensorType> TRACED_GROWTH =
+      Set.of(
+          TensorType.of(FLOAT_32, 0, 4),
+          TensorType.of(FLOAT_32, 1, 4),
+          new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(4))),
+          new TensorType(FLOAT_32, asList(DynamicDim.INSTANCE, new NumericDim(4))));
+
   /**
    * A sampler's loop that runs eagerly: its samples keep their shape, so they read exactly {@code
    * (2, 1)}, though the invariant leaves the second axis {@code None}.
@@ -91,9 +99,60 @@ public class TestWhileLoopEagerTraced extends AbstractTensorTest {
    */
   @Test
   public void testFitGrowth() throws ClassHierarchyException, CancelException, IOException {
-    Set<TensorType> expected = new java.util.HashSet<>(EAGER_GROWTH);
-    expected.add(new TensorType(FLOAT_32, asList(DynamicDim.INSTANCE, new NumericDim(4))));
-    test(FILE, "consume_fit_growth", 1, 1, Map.of(2, expected));
+    test(FILE, "consume_fit_growth", 1, 1, Map.of(2, TRACED_GROWTH));
+  }
+
+  /**
+   * The loop under a function the decorator factory {@code @tf.function(input_signature=[...])}
+   * wraps: the factory's {@code Function} is applied to the function.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testDecoratorFactoryGrowth()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_factory_growth", 1, 1, Map.of(2, TRACED_GROWTH));
+  }
+
+  /**
+   * The loop under a function {@code @tf.function(jit_compile=False)} wraps, the factory with an
+   * option and no signature.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testDecoratorOptionGrowth()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_jit_growth", 1, 1, Map.of(2, TRACED_GROWTH));
+  }
+
+  /**
+   * The loop under a bound method {@code tf.function(self._step)} wraps and stores on the instance.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testBoundMethodGrowth() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_bound_growth", 1, 1, Map.of(2, TRACED_GROWTH));
+  }
+
+  /**
+   * The loop under another object's method {@code tf.function(obj.method)} wraps.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testWrappedMethodGrowth()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_wrapped_method_growth", 1, 1, Map.of(2, TRACED_GROWTH));
   }
 
   /**

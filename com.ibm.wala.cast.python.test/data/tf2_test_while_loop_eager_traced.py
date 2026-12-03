@@ -34,6 +34,49 @@ def consume_run_eagerly_growth(acc):
     return acc
 
 
+def consume_factory_growth(acc):
+    assert acc.shape[1] == 4
+    return acc
+
+
+def consume_jit_growth(acc):
+    assert acc.shape[1] == 4
+    return acc
+
+
+def consume_bound_growth(acc):
+    assert acc.shape[1] == 4
+    return acc
+
+
+def consume_wrapped_method_growth(acc):
+    assert acc.shape[1] == 4
+    return acc
+
+
+@tf.function(input_signature=[tf.TensorSpec([], tf.int32)])
+def grow_with_signature(n):
+    return pick(tf.zeros([0, 4]), consume_factory_growth, n)
+
+
+@tf.function(jit_compile=False)
+def grow_with_option(n):
+    return pick(tf.zeros([0, 4]), consume_jit_growth, n)
+
+
+class Stepper:
+    def __init__(self):
+        self.step = tf.function(self._step)
+
+    def _step(self, n):
+        return pick(tf.zeros([0, 4]), consume_bound_growth, n)
+
+
+class Grower:
+    def grow(self, n):
+        return pick(tf.zeros([0, 4]), consume_wrapped_method_growth, n)
+
+
 def sample(n):
     # As a text sampler's loop: the samples keep their shape, and the invariant leaves an axis
     # `None` that no eager iteration needs.
@@ -79,9 +122,9 @@ def keep(acc, n):
     return tf.while_loop(cond, body, [tf.constant(0), acc])[1]
 
 
-def pick(acc, consume):
+def pick(acc, consume, n=2):
     def cond(i, acc):
-        return i < 2
+        return i < n
 
     def body(i, acc):
         consume(acc)
@@ -122,6 +165,11 @@ traced = Picker(consume_fit_growth)
 traced.compile(optimizer="sgd", loss="mse")
 traced.fit(tf.ones([4, 4]), tf.ones([4, 4]), epochs=1, verbose=0)
 traced.predict(tf.ones([4, 4]))
+
+grow_with_signature(tf.constant(2))
+grow_with_option(tf.constant(2))
+Stepper().step(tf.constant(2))
+tf.function(Grower().grow)(tf.constant(2))
 
 eager = Picker(consume_run_eagerly_growth)
 eager.compile(optimizer="sgd", loss="mse", run_eagerly=True)

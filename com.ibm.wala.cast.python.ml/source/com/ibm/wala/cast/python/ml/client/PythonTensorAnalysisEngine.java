@@ -1581,6 +1581,12 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
   /** {@code tf.function}'s summary. */
   private static final String TF_FUNCTION_TYPE = "Ltensorflow/class/function";
 
+  /**
+   * The {@code Function} {@code tf.function} returns, which its decorator-factory form applies to
+   * the decorated function.
+   */
+  private static final String TF_FUNCTION_OBJECT_TYPE = "Ltensorflow/class/Function";
+
   /** {@code tf.py_function}'s summary, whose function runs eagerly. */
   private static final String PY_FUNCTION_TYPE = "Ltensorflow/functions/py_function";
 
@@ -3529,8 +3535,9 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
   }
 
   /**
-   * The function types {@code tf.function} wraps, from the {@code func} each of its summary's nodes
-   * is passed, as a decorator or a direct call.
+   * The function types {@code tf.function} wraps: the {@code func} each of its summary's nodes is
+   * passed, as a bare decorator or a direct call, and the function the {@code Function} it returns
+   * is applied to, as the decorator factory {@code @tf.function(input_signature=...)} does.
    *
    * @param builder The propagation call graph builder.
    * @return The wrapped functions' types.
@@ -3539,12 +3546,8 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     Set<TypeReference> ret = HashSetFactory.make();
     HeapModel heapModel = builder.getPointerAnalysis().getHeapModel();
     for (CGNode node : builder.getCallGraph()) {
-      if (!node.getMethod()
-          .getDeclaringClass()
-          .getReference()
-          .getName()
-          .toString()
-          .equals(TF_FUNCTION_TYPE)) continue;
+      String type = node.getMethod().getDeclaringClass().getReference().getName().toString();
+      if (!type.equals(TF_FUNCTION_TYPE) && !type.equals(TF_FUNCTION_OBJECT_TYPE)) continue;
       IR ir = node.getIR();
       if (ir == null || ir.getNumberOfParameters() < 2) continue;
       for (InstanceKey ik :
