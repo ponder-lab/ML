@@ -508,4 +508,41 @@ public class TestRelativeImportResolution extends TestPythonMLCallGraphShape {
             a -> parameterTypesInAnyScript(a, "consume_shadowed"),
             Set.of(TensorType.of(DType.FLOAT32, 7))));
   }
+
+  /**
+   * Under nested PYTHONPATH entries, the project root then {@code x/src}, a plain {@code import pr}
+   * binds the module the nested entry holds, {@code x/src/pr.py}, with its {@code (2, 2)}, not the
+   * namespace package {@code pr/} at the root, as Python takes a module from any entry before a
+   * namespace portion. The module is named {@code x/src/pr.py}, against the root, so it matches
+   * {@code pr.py} only by its path's suffix (<a
+   * href="https://github.com/wala/ML/issues/1386">wala/ML#1386</a>).
+   */
+  @Test
+  public void testNestedEntryModuleBeforeNamespacePackage() throws Exception {
+    assertEquals(
+        "Checkouts binding the import to another module than Python",
+        List.of(),
+        checkoutsGivingOtherThan(
+            "nested_suffix_proj",
+            root -> List.of(root.toFile(), root.resolve("x/src").toFile()),
+            a -> parameterTypes(a, "consume_pr"),
+            Set.of(TensorType.of(DType.FLOAT32, 2, 2))));
+  }
+
+  /**
+   * The same for a module a summary models as a library, {@code glob}: the nested entry's {@code
+   * x/src/glob.py} comes before the library, as the PYTHONPATH entries come before the standard
+   * library's (<a href="https://github.com/wala/ML/issues/1386">wala/ML#1386</a>).
+   */
+  @Test
+  public void testNestedEntryModuleBeforeLibrary() throws Exception {
+    assertEquals(
+        "Checkouts binding the import to another module than Python",
+        List.of(),
+        checkoutsGivingOtherThan(
+            "nested_suffix_proj",
+            root -> List.of(root.toFile(), root.resolve("x/src").toFile()),
+            a -> parameterTypes(a, "consume_glob"),
+            Set.of(TensorType.of(DType.FLOAT32, 5))));
+  }
 }
