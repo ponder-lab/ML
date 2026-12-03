@@ -3,7 +3,6 @@ package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
 import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.SymbolicDim;
-import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
 import com.ibm.wala.util.CancelException;
 import java.io.IOException;
@@ -24,9 +23,7 @@ public class TestSelfAttentionTransposeForScores extends AbstractTensorTest {
   /**
    * The head split's input is the {@code (2, 5, 8)} projection, before its own reshape. The second
    * layer's input is the first layer's context, reshaped with a {@code -1}, so its sequence axis is
-   * the {@code ?} placeholder; no member is rank 4. The projection's size, {@code
-   * num_attention_heads * attention_head_size}, does not resolve, so its last axis is {@code
-   * Unresolved}; it read 8 only because the layer's input is 8 wide too (wala/ML#1112).
+   * the {@code ?} placeholder; no member is rank 4.
    */
   @Test
   public void testHeadSplitInput() throws ClassHierarchyException, CancelException, IOException {
@@ -38,11 +35,9 @@ public class TestSelfAttentionTransposeForScores extends AbstractTensorTest {
         Map.of(
             2,
             Set.of(
+                TensorType.of(FLOAT_32, 2, 5, 8),
                 new TensorType(
                     FLOAT_32,
-                    List.of(new NumericDim(2), new NumericDim(5), UnresolvedDim.INSTANCE)),
-                new TensorType(
-                    FLOAT_32,
-                    List.of(new NumericDim(2), new SymbolicDim("?"), UnresolvedDim.INSTANCE)))));
+                    List.of(new NumericDim(2), new SymbolicDim("?"), new NumericDim(8))))));
   }
 }
