@@ -1357,8 +1357,8 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    * tf.reduce_mean} is a scalar, and {@code _test_step} passes {@code get_loss}'s per-sequence
    * result, rank 1. The loss call reads its predictions per calling context, so no member of
    * another tensor sharing their allocation reaches it (wala/ML#1381). The distributed steps'
-   * {@code strategy.reduce} has no summary (wala/ML#111), so their {@code mean_loss} contributes
-   * nothing.
+   * {@code strategy.reduce} over axis 0 reduces that result to a scalar (wala/ML#111), which the
+   * set already holds.
    */
   @Test
   public void testGpt2GetPerplexityVendored()
