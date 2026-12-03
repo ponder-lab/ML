@@ -1651,18 +1651,49 @@ public class PythonCAstToIRTranslator extends AstTranslator {
       // A package is the script its initialization file defines, so `import pkg` binds
       // `pkg/__init__.py` when no module `pkg.py` is in scope; its preamble holds the package's
       // submodules and subpackages as fields, which an attribute chain then reads (wala/ML#210).
-      String script = name + ".py";
-      if (!definesScript(script)) {
-        String initialization = name + "/" + MODULE_INITIALIZATION_FILENAME;
-        if (definesScript(initialization)) script = initialization;
-      }
+      // A script a PYTHONPATH entry holds under the imported name is the one Python imports, so it
+      // is preferred to one whose path only ends with that name (wala/ML#1386).
+      String module = name + ".py";
+      String initialization = name + "/" + MODULE_INITIALIZATION_FILENAME;
+      SortedSet<String> underPythonPath = getScriptsUnderPythonPath();
+      String script = module;
+      if (!underPythonPath.contains(module))
+        if (underPythonPath.contains(initialization)) script = initialization;
+        else if (!definesScript(module) && definesScript(initialization)) script = initialization;
       String bound = script;
       boolean alreadyTranslated =
           loader.lookupClass(TypeName.findOrCreate("Lscript " + bound)) != null;
       boolean inScope =
           loader instanceof PythonLoader pythonLoader && pythonLoader.definesScriptInScope(bound);
+      // A script in scope only by the suffix of its path, such as `pkg/name.py` for `name`, names a
+      // global no script defines, as scripts are named relative to their PYTHONPATH entry. Python
+      // imports a library of that name, or else the namespace package a directory of that name
+      // under a PYTHONPATH entry is, so those are bound instead where they exist (wala/ML#1386).
+      // Without PYTHONPATH entries, scripts are not named relative to any, so the suffix match
+      // stands, as wala/ML#687 needs.
+      boolean suffixOnly =
+          !alreadyTranslated
+              && inScope
+              && !underPythonPath.isEmpty()
+              && !underPythonPath.contains(bound);
+      boolean bindsElsewhere =
+          suffixOnly
+              && (modelsLibraryImport(name)
+                  || !underPythonPath
+                      .subSet(name + "/", name + "/" + Character.MAX_VALUE)
+                      .isEmpty());
+      if (bindsElsewhere)
+        traceImportBinding(
+            LOGGER,
+            () ->
+                "Import of: "
+                    + name
+                    + " matches the script "
+                    + bound
+                    + " only by its path's suffix; binding the library or namespace package of"
+                    + " that name instead (wala/ML#1386).");
 
-      if (alreadyTranslated || inScope) {
+      if ((alreadyTranslated || inScope) && !bindsElsewhere) {
         traceImportBinding(
             LOGGER,
             () ->
