@@ -1139,14 +1139,14 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     sliceResults.put(TensorFlowTypes.DATASET_ELEMENT_LEAF, TensorFlowTypes.TENSOR_TYPE);
     builder.setFreshSliceResultTypes(sliceResults);
 
-    // A dataset's element mirrors the structure it was built from: tuples, dicts and namedtuples
-    // are copied as structure, and anything else, a list or an array `tf.data` stacks, is a leaf
-    // (wala/ML#1190).
     // A `tf.while_loop`'s result is a new list of its loop variables' last values, with the
     // positions the call's loop variables have rather than every position the summary writes
     // (wala/ML#1379).
     builder.setLoopResult(WHILE_LOOP.getDeclaringClass(), WHILE_LOOP_VARS_PARAMETER);
 
+    // A dataset's element mirrors the structure it was built from: tuples, dicts and namedtuples
+    // are copied as structure, and anything else, a list or an array `tf.data` stacks, is a leaf
+    // (wala/ML#1190).
     builder.setElementMirror(
         TensorFlowTypes.DATASET_ELEMENT_MIRROR,
         TensorFlowTypes.DATASET_ELEMENT_LEAF,
@@ -6033,11 +6033,11 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
 
       tt.solve(new NullProgressMonitor());
 
-      // A member a loop's body returns that no initial value of its rank pairs with is passed on as
-      // it is, once the solve shows none does (wala/ML#1379). A restored member reaches the body,
-      // which may return new members that pair with nothing either, so this repeats until none is
-      // restored; it ends, as states only grow and only body members are restored. It runs first,
-      // so the restores below see the loops' complete states.
+      // A member a loop's body returns that no initial value of its rank pairs with is passed on,
+      // once the solve shows none does (wala/ML#1379). A restored member reaches the body, whose
+      // return may differ from it, so this repeats until none is restored; the restore joins what
+      // the body returns with the read, so it ends. It runs first, so the restores below see the
+      // loops' complete states.
       while (tt.restoreUnpairedLoopReturns(loopVariables)) {
         LOGGER.fine("wala/ML#1379 restored unpaired loop-body returns.");
         tt.solve(new NullProgressMonitor());

@@ -388,11 +388,11 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * (wala/ML#1379). The summary allocates the list and writes each variable it reads into the
    * position it read it from, up to the number of positions it reads; this gives the list the
    * positions the call's loop variables have instead, so an operation over the whole result counts
-   * the call's variables, not the summary's writes. A position past those the summary reads holds
-   * the variable's initial value, and a list the program appended to passes its appended contents
-   * on. Where the loop variables may be lists of different lengths, the result is also each of
-   * those lists, as a summary returning them does, so no length is reported that a run does not
-   * have.
+   * the call's variables, not the summary's writes. Each position also holds the loop variables'
+   * list's value there, which past the positions the summary reads is the variable's initial value
+   * alone, and a list the program appended to passes its appended contents on. Where the loop
+   * variables may be lists of different lengths, the result is also each of those lists, as a
+   * summary returning them does, so no length is reported that a run does not have.
    *
    * @param type The loop's summary class.
    * @param loopVariablesParameter The position of the loop variables among its parameters, the

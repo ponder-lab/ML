@@ -2054,6 +2054,13 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
   private boolean solved;
 
   /**
+   * Per loop-variable read, the members {@link #restoreUnpairedLoopReturns} restored as they are
+   * because nothing in the read paired with them (wala/ML#1379).
+   */
+  private final Map<PointsToSetVariable, Set<TensorType>> unpairedLoopReturns =
+      HashMapFactory.make();
+
+  /**
    * The memoized post-solve coercion report; inputs are frozen once {@link #solved} is set.
    * Volatile, since a client may read the report from several threads at once: each computes the
    * same report from the frozen inputs, and none sees another's before it is complete.
@@ -2518,9 +2525,18 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
    * Restores, on each loop variable's read, each member the body returns that no initial member of
    * its rank, dtype and layout reached by the end of the solve (wala/ML#1379): {@code
    * LoopVariableOp} holds such a member back so that it is not added before the initial value it
-   * joins with, and one that never pairs is what the loop passes on as it is. Relaxed to the
-   * variable's invariant where it has one. Callers re-run {@link #solve} afterward so the restored
-   * members propagate.
+   * joins with, and one that never pairs is what the loop passes on. A restored member reaches the
+   * body, whose return may differ from it, so each such member is first joined with every member of
+   * the read it shares a rank, dtype and layout with, restored ones included, as {@code
+   * LoopVariableOp} joins one with the initial members. Only a member that joins with nothing is
+   * restored as it is. Where the body has already changed a dtype's rank once, a member of that
+   * dtype that joins with nothing is restored as an unknown rank instead, so a body that changes
+   * the rank every iteration ends. Each member is relaxed to the variable's invariant where it has
+   * one. Callers re-run {@link #solve} afterward so the restored members propagate, and call this
+   * again until it restores nothing. That ends: a join keeps each axis or reads it {@code
+   * Unresolved} or {@code Dynamic}, so there are finitely many per member restored as it is, and
+   * those are restored for a dtype in one call at most, past which its unknown rank covers the
+   * rest.
    *
    * @param loopVariables The loop variables' reads, each mapped to how it is read.
    * @return Whether any member was restored.
@@ -2540,19 +2556,48 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
         TensorVariable state = getOut(predecessor);
         if (state != null && state.state != null) initial.addAll(state.state);
       }
+      if (out.state == null) out.state = HashSetFactory.make();
+      Set<TensorType> unpaired =
+          this.unpairedLoopReturns.computeIfAbsent(read, _ -> HashSetFactory.make());
       Set<TensorType> restored = HashSetFactory.make();
+      Set<TensorType> restoredAsIs = HashSetFactory.make();
       for (PointsToSetVariable returned : variable.bodyReturns()) {
         TensorVariable state = getOut(returned);
         if (state == null || state.state == null) continue;
         for (TensorType b : state.state) {
+          // The solve joined it with the initial members.
           if (initial.contains(b)) continue;
           if (initial.stream().anyMatch(m -> LoopVariable.widen(m, b) != null)) continue;
-          restored.add(b);
-          if (variable.invariant() != null) restored.add(variable.invariant().relax(b));
+          if (out.state.contains(b)) continue;
+          // An unknown rank of its dtype and layout already covers it.
+          if (out.state.stream()
+              .anyMatch(
+                  m ->
+                      m.getDims() == null
+                          && m.getDType().equals(b.getDType())
+                          && m.layout() == b.layout())) continue;
+          boolean joined = false;
+          for (TensorType m : out.state) {
+            TensorType w = LoopVariable.widen(m, b);
+            if (w != null) {
+              restored.add(w);
+              joined = true;
+            }
+          }
+          if (joined) continue;
+          // The body has changed this dtype's rank before, so it may change it every iteration.
+          if (unpaired.stream()
+              .anyMatch(u -> u.getDType().equals(b.getDType()) && u.layout() == b.layout()))
+            restored.add(TensorType.of(b.getDType(), null, b.layout()));
+          else {
+            restored.add(b);
+            restoredAsIs.add(b);
+          }
         }
       }
-      if (restored.isEmpty()) continue;
-      if (out.state == null) out.state = HashSetFactory.make();
+      unpaired.addAll(restoredAsIs);
+      if (variable.invariant() != null)
+        for (TensorType t : List.copyOf(restored)) restored.add(variable.invariant().relax(t));
       if (out.state.addAll(restored)) {
         changedVariable(out);
         changed = true;
