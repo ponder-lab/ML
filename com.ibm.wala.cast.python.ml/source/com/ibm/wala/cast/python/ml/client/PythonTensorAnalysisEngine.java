@@ -4890,6 +4890,11 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
         // A partial dtype union (wala/ML#862): the proven-dtype members are retained and only the
         // unknown-dtype ones take their dtype from the operands, as an all-unknown seed's do.
         else if (anyUnknownDType) mode = TensorTypeAnalysis.FeedMode.DTYPE_FILL;
+        // Both axes proven on every member, but an axis the generator could not size may still be
+        // sized by operands that agree with the result there (wala/ML#1382); a feed declaring none
+        // leaves the seed as it is.
+        else if (types.stream().anyMatch(TensorTypeAnalysis::hasUnsizedAxis))
+          mode = TensorTypeAnalysis.FeedMode.AXIS_FILL;
         else continue; // Both axes proven on every member: nothing to fill.
         TensorGenerator generator;
         try {
@@ -4908,6 +4913,16 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
           continue;
         }
         if (feed == null) continue;
+        if (mode == TensorTypeAnalysis.FeedMode.AXIS_FILL && feed.agreement() == null) continue;
+        // A dtype fill of a ranked seed whose operands share the result's dtype becomes an axis
+        // fill,
+        // which takes the dtypes every operand allows rather than any one's, and fills the extents
+        // too (wala/ML#1382).
+        if (mode == TensorTypeAnalysis.FeedMode.DTYPE_FILL
+            && feed.agreement() != null
+            && feed.agreement().dtype()
+            && types.stream().allMatch(t -> t.getDims() != null))
+          mode = TensorTypeAnalysis.FeedMode.AXIS_FILL;
         if (mode == TensorTypeAnalysis.FeedMode.SHAPE_FILL
             && feed.kind() == TensorGenerator.TypeFeedKind.DTYPE_ONLY) continue;
         // The mirror carve-out (wala/ML#481): a SHAPE_ONLY declaration has no operand-to-result
@@ -4936,6 +4951,20 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
                 && (feed.kind() == TensorGenerator.TypeFeedKind.BROADCAST
                     || feed.kind() == TensorGenerator.TypeFeedKind.MATMUL)
                 && feedSources.size() != 2)) continue;
+        // An axis fill reads every agreeing operand's state, so each must be a located operand
+        // with its own variable (wala/ML#1382).
+        List<PointsToSetVariable> agreeing = null;
+        if (mode == TensorTypeAnalysis.FeedMode.AXIS_FILL) {
+          agreeing = new ArrayList<>();
+          for (PointerKey operandKey : feed.agreement().operands()) {
+            if (builder.getPropagationSystem().isImplicit(operandKey)) break;
+            PointsToSetVariable operand =
+                builder.getPropagationSystem().findOrCreatePointsToSet(operandKey);
+            if (!feedSources.contains(operand)) break;
+            agreeing.add(operand);
+          }
+          if (agreeing.size() != feed.agreement().operands().size()) continue;
+        }
         for (PointsToSetVariable operand : feedSources) {
           if (!dataflow.containsNode(operand)) dataflow.addNode(operand);
           if (!dataflow.hasEdge(operand, src)) dataflow.addEdge(operand, src);
@@ -4951,7 +4980,10 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
                 origins != null ? origins : generator.getOrigins(builder),
                 feed.transform(),
                 feed.dtypeTransform(),
-                feed.matmulReadings()));
+                feed.matmulReadings(),
+                agreeing,
+                agreeing == null ? 0 : feed.agreement().axis(),
+                agreeing != null && feed.agreement().dtype()));
         suppressedSeeds.put(src, types);
         if (origins != null) suppressedOrigins.put(src, origins);
         init.remove(src);
@@ -5479,6 +5511,11 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
 
       tt.solve(new NullProgressMonitor());
 
+      // A seed member an axis fill refined into nothing takes what the operands that did receive
+      // members allow, or stands as the generator read it (wala/ML#1382). This runs first, so a
+      // destination it serves is not restored wholesale below.
+      if (tt.restoreUnfilledAxisSeeds(typeFeeds)) tt.solve(new NullProgressMonitor());
+
       // A dtype feed that never delivered any operand state left its destination stateless,
       // although the suppressed seed at least asserted an unknown tensor; restore those seeds
       // and continue the (monotone) fixpoint so the restored members propagate (wala/ML#736).
@@ -5488,13 +5525,23 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       // A parameter's types are all the parameter receives only when a None that reaches it is
       // among them (wala/ML#1040).
       addNoneMembers(builder, tt, flowVarsByKey, heapModel, deadNodes);
-      for (PointsToSetVariable fed : typeFeeds.keySet())
+      for (Map.Entry<PointsToSetVariable, TensorTypeAnalysis.FeedPlan> fed : typeFeeds.entrySet()) {
         LOGGER.fine(
             () ->
                 "post-feed state for "
-                    + describe(fed.getPointerKey())
+                    + describe(fed.getKey().getPointerKey())
                     + ": "
-                    + tt.getOutState(fed));
+                    + tt.getOutState(fed.getKey()));
+        if (fed.getValue().agreeing() != null)
+          for (PointsToSetVariable operand : fed.getValue().agreeing())
+            LOGGER.fine(
+                () ->
+                    "  agreeing operand "
+                        + describe(operand.getPointerKey())
+                        + ": "
+                        + tt.getOutState(operand)
+                        + " (wala/ML#1382)");
+      }
 
       recordDepthLimitedResults(tt, builder.getClassHierarchy());
       recordShapeAnnotationCandidates(builder);

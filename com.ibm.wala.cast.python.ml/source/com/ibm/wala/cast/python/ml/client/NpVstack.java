@@ -45,6 +45,17 @@ public class NpVstack extends NpConcatenate {
     return 0;
   }
 
+  /**
+   * Never: an element of rank below 2 is raised to a row before it is joined, so it need not agree
+   * with the result on the other axes as it is (wala/ML#1382).
+   *
+   * @return {@code false}.
+   */
+  @Override
+  protected boolean joinsElementsAsTheyAre() {
+    return false;
+  }
+
   @Override
   protected Set<List<Dimension<?>>> promoteElementShapes(Set<List<Dimension<?>>> shapes) {
     Set<List<Dimension<?>>> ret = HashSetFactory.make();
