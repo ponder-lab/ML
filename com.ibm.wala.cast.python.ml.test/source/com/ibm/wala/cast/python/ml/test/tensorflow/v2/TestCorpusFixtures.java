@@ -3,6 +3,7 @@ package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.FLOAT_32;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.INT_32;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.INT_64;
+import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.SCALAR_TENSOR_OF_FLOAT32;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_2_2_FLOAT32;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_2_5_INT32;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_3_3_FLOAT32;
@@ -1351,10 +1352,12 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    * call modeled (wala/ML#951), {@code get_loss}'s {@code loss_ = self.loss_object(real, pred)}
    * reads {@code pred}'s float32 at the per-token shape, and the dtype survives the mask, sum and
    * mean down to the parameter. Before, the loss call resolved nothing and the parameter read
-   * {@code ? of unknown} in every context. The rank is still unknown: {@code loss_} reads shaped
-   * and some value between it and the mean reads rankless, at a site not identified here (a direct
-   * {@code tf.cast(mask, dtype=loss_.dtype)} over a shaped mask keeps its shape, so it is not that
-   * cast alone). The dtype is what this pin says.
+   * {@code ? of unknown} in every context. The rank is still unknown where the parameter is {@code
+   * get_loss}'s result or the distributed steps' {@code mean_loss}: {@code loss_} reads shaped and
+   * some value between it and {@code get_loss}'s result reads rankless, at a site not identified
+   * here (a direct {@code tf.cast(mask, dtype=loss_.dtype)} over a shaped mask keeps its shape, so
+   * it is not that cast alone). {@code _train_step}'s {@code tf.reduce_mean} reduces every axis, so
+   * it is a scalar however its input reads (wala/ML#1380).
    */
   @Test
   public void testGpt2GetPerplexityVendored()
@@ -1373,7 +1376,7 @@ public class TestCorpusFixtures extends AbstractTensorTest {
         "gpt2_vendored",
         1,
         2,
-        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32, SCALAR_TENSOR_OF_FLOAT32)));
   }
 
   /**
