@@ -9594,13 +9594,31 @@ public abstract class TensorGenerator implements Cloneable {
    *     flags, which the composition reads as the generator does, {@link MatMulReading#PLAIN} alone
    *     for a call setting no flag, and {@code null} for every other kind (wala/ML#1164). A {@link
    *     TypeFeedKind#MATMUL} feed declared without readings composes the plain reading.
+   * @param agreement The operands that agree with the result on every axis but one, whose dataflow
+   *     states may then fill the seed's {@link UnresolvedDim} axes (wala/ML#1382), or {@code null}
+   *     where the generator declares none.
    */
   public record TypeFeed(
       TypeFeedKind kind,
       List<PointerKey> operands,
       ShapeTransform transform,
       DTypeTransform dtypeTransform,
-      Set<MatMulReading> matmulReadings) {
+      Set<MatMulReading> matmulReadings,
+      Agreement agreement) {
+
+    /**
+     * The operands of an operation that agree with its result on every axis but one, as the
+     * elements of a concatenation do on every axis but the concatenated one (wala/ML#1382). In any
+     * one execution, each of these operands has the result's extent on each other axis, so the
+     * result's possible extents there are those all of the operands allow.
+     *
+     * @param axis The axis on which the operands and the result may differ, negative counting from
+     *     the last.
+     * @param operands The agreeing operands' pointer keys, each one value of the operation's input.
+     * @param dtype Whether the operands also have the result's dtype, as {@code tf.concat}'s must,
+     *     where NumPy's concatenation promotes them instead.
+     */
+    public record Agreement(int axis, List<PointerKey> operands, boolean dtype) {}
 
     public TypeFeed {
       if ((kind == TypeFeedKind.TRANSFORM) != (transform != null))
@@ -9670,6 +9688,41 @@ public abstract class TensorGenerator implements Cloneable {
      */
     public TypeFeed(TypeFeedKind kind, List<PointerKey> operands) {
       this(kind, operands, null, null);
+    }
+
+    /**
+     * A feed declaring no agreeing operands.
+     *
+     * @param kind The composition kind.
+     * @param operands The operand pointer keys, in operand order.
+     * @param transform The shape rule for {@link TypeFeedKind#TRANSFORM}, else {@code null}.
+     * @param dtypeTransform The dtype rule for {@link TypeFeedKind#DTYPE_ONLY}, else {@code null}.
+     * @param matmulReadings The operand flag readings for {@link TypeFeedKind#MATMUL}, else {@code
+     *     null}.
+     */
+    public TypeFeed(
+        TypeFeedKind kind,
+        List<PointerKey> operands,
+        ShapeTransform transform,
+        DTypeTransform dtypeTransform,
+        Set<MatMulReading> matmulReadings) {
+      this(kind, operands, transform, dtypeTransform, matmulReadings, null);
+    }
+
+    /**
+     * This feed, declaring agreeing operands (wala/ML#1382).
+     *
+     * @param agreement The agreeing operands.
+     * @return The feed.
+     */
+    public TypeFeed withAgreement(Agreement agreement) {
+      return new TypeFeed(
+          this.kind,
+          this.operands,
+          this.transform,
+          this.dtypeTransform,
+          this.matmulReadings,
+          agreement);
     }
   }
 

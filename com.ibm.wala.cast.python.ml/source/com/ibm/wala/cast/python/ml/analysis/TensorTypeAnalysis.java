@@ -713,7 +713,48 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
      * seed members are retained verbatim, and each ⊤-shape member takes its dims from the operand
      * state composed per the declared kind, keeping its own dtype when proven.
      */
-    SHAPE_FILL
+    SHAPE_FILL,
+
+    /**
+     * The generator proved the seed's rank, but some member has an axis with no size (see {@link
+     * #isUnsized}) or, where the operands share the result's dtype, an unknown dtype, and the feed
+     * declares operands that agree with the result on every axis but one (wala/ML#1382). A member
+     * with neither is retained verbatim, and each other member takes, on each axis with no size,
+     * the extents the agreeing operands' states allow there, and for an unknown dtype, the dtypes
+     * every one allows (see {@link FeedPlan#axisRefinements}). A member none of whose refinements
+     * exists by the end of the solve is restored by {@link #restoreUnfilledAxisSeeds}.
+     */
+    AXIS_FILL
+  }
+
+  /**
+   * The most members one seed member is refined into by {@link FeedMode#AXIS_FILL}, beyond which it
+   * is refined into none and restored as it is (wala/ML#1382).
+   */
+  private static final int MAX_AXIS_REFINEMENTS = 16;
+
+  /**
+   * Whether an axis has no size: {@link UnresolvedDim}, {@link DynamicDim}, or the {@code ?} a
+   * reshape's {@code -1} leaves (wala/ML#1382).
+   *
+   * @param dim The axis.
+   * @return Whether it has no size.
+   */
+  static boolean isUnsized(Dimension<?> dim) {
+    return dim instanceof UnresolvedDim
+        || dim instanceof DynamicDim
+        || (dim instanceof SymbolicDim symbolic && "?".equals(symbolic.value()));
+  }
+
+  /**
+   * Whether a member has a known rank and an axis with no size (see {@link #isUnsized}).
+   *
+   * @param member The member.
+   * @return Whether it has such an axis.
+   */
+  public static boolean hasUnsizedAxis(TensorType member) {
+    List<Dimension<?>> dims = member.getDims();
+    return dims != null && dims.stream().anyMatch(TensorTypeAnalysis::isUnsized);
   }
 
   /**
@@ -739,6 +780,13 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
    *     call's operand flags, the plain reading alone for a call setting no flag, and {@code null}
    *     for every other kind, or for a {@link TensorGenerator.TypeFeedKind#MATMUL} feed declared
    *     without readings, which composes the plain reading (wala/ML#1164).
+   * @param agreeing The operand variables that agree with the result on every axis but {@code
+   *     agreementAxis}, for {@link FeedMode#AXIS_FILL}, and {@code null} for every other mode
+   *     (wala/ML#1382).
+   * @param agreementAxis The axis on which the agreeing operands and the result may differ,
+   *     negative counting from the last; unused where {@code agreeing} is {@code null}.
+   * @param agreeingDType Whether the agreeing operands also have the result's dtype; unused where
+   *     {@code agreeing} is {@code null}.
    */
   public record FeedPlan(
       TensorGenerator.TypeFeedKind kind,
@@ -748,7 +796,164 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       Set<TensorOrigin> seedOrigins,
       TensorGenerator.ShapeTransform transform,
       TensorGenerator.DTypeTransform dtypeTransform,
-      Set<TensorShapeUtil.MatMulReading> matmulReadings) {
+      Set<TensorShapeUtil.MatMulReading> matmulReadings,
+      List<PointsToSetVariable> agreeing,
+      int agreementAxis,
+      boolean agreeingDType) {
+
+    /**
+     * Whether {@link FeedMode#AXIS_FILL} refines a seed member: one with a known rank and an axis
+     * with no size (see {@link #isUnsized}), or an unknown dtype where the agreeing operands share
+     * the result's.
+     *
+     * @param member The seed member.
+     * @return Whether the agreeing operands' states refine it.
+     */
+    boolean axisFills(TensorType member) {
+      return hasUnsizedAxis(member)
+          || (this.agreeingDType && member.getDims() != null && member.getDType() == DType.UNKNOWN);
+    }
+
+    /**
+     * The members a seed member is refined into by the agreeing operands' states (wala/ML#1382). In
+     * any one execution, every agreeing operand has the result's extent on each axis but {@link
+     * #agreementAxis}, so on each such axis where the member has no size (see {@link #isUnsized}),
+     * the result's possible extents are those every operand allows: an operand allows the numbers
+     * its members of the member's rank and dtype have there, or any extent once one of them has no
+     * number there or one has an unknown rank. On {@link #agreementAxis}, the result's extent is
+     * the sum of the operands' there, so its possible extents are the sums of one each operand
+     * allows, and any extent once one operand allows any. An axis where the operands allow any
+     * extent keeps the member's own, or reads {@link DynamicDim} if one of their members is dynamic
+     * there.
+     *
+     * <p>A member whose dtype is unknown, where the operands share the result's dtype, likewise
+     * takes the dtypes every operand allows: those its members of the member's rank have, or any
+     * dtype once one of them has an unknown dtype, which leaves the dtype unknown.
+     *
+     * <p>An operand with no members yet allows nothing, so the refinements are empty until every
+     * agreeing operand has a member, and grow as their states grow: they are a monotone function of
+     * the operands' states, and what the solve ends with does not depend on the order the states
+     * arrive in. Empty refinements also mean that no execution reaches the operation with these
+     * operands, or that the refinements number more than {@link #MAX_AXIS_REFINEMENTS}.
+     *
+     * @param member A seed member {@link #axisFills} holds of.
+     * @param out The variables' current states.
+     * @param bottomAllowsAny Whether an operand with no members allows any extent and dtype rather
+     *     than none: sound only once the solve is over, when no operand's state grows any more.
+     * @return The refinements, empty where there are none.
+     */
+    Set<TensorType> axisRefinements(
+        TensorType member,
+        Function<PointsToSetVariable, TensorVariable> out,
+        boolean bottomAllowsAny) {
+      List<Dimension<?>> dims = member.getDims();
+      if (dims == null || this.agreeing == null) return Collections.emptySet();
+      int rank = dims.size();
+      int axis = this.agreementAxis < 0 ? this.agreementAxis + rank : this.agreementAxis;
+      if (axis < 0 || axis >= rank) return Collections.emptySet();
+      // Per axis, the numbers every operand so far allows, or null where they allow any extent.
+      List<Set<Integer>> allowed = new ArrayList<>(Collections.nCopies(rank, null));
+      boolean[] dynamic = new boolean[rank];
+      // The dtypes every operand so far allows, or null where they allow any; read only for a
+      // member whose dtype is unknown.
+      boolean fillsDType = member.getDType() == DType.UNKNOWN && this.agreeingDType;
+      Set<DType> dtypes = null;
+      // The sums of one extent each operand so far allows on the agreement axis, or null once one
+      // allows any.
+      Set<Integer> sums = HashSetFactory.make();
+      sums.add(0);
+      for (PointsToSetVariable operand : this.agreeing) {
+        TensorVariable variable = out.apply(operand);
+        // An unknown tensor allows any extent on every axis, the summed one included.
+        if (variable != null && variable.state == null) {
+          sums = null;
+          continue;
+        }
+        if (variable == null || variable.state.isEmpty()) {
+          if (!bottomAllowsAny) return Collections.emptySet();
+          sums = null;
+          continue;
+        }
+        List<List<Dimension<?>>> members = new ArrayList<>();
+        boolean anyRank = false;
+        for (TensorType t : variable.state)
+          if (t.getDims() == null) anyRank = true;
+          else if (t.getDims().size() == rank
+              && (t.getDType() == DType.UNKNOWN
+                  || member.getDType() == DType.UNKNOWN
+                  || t.getDType() == member.getDType())) members.add(t.getDims());
+        if (anyRank) {
+          sums = null;
+          continue;
+        }
+        if (members.isEmpty()) return Collections.emptySet();
+        if (fillsDType) {
+          Set<DType> operandDTypes = EnumSet.noneOf(DType.class);
+          boolean anyDType = false;
+          for (TensorType t : variable.state)
+            if (t.getDims() != null && t.getDims().size() == rank)
+              if (t.getDType() == DType.UNKNOWN) anyDType = true;
+              else operandDTypes.add(t.getDType());
+          if (!anyDType) {
+            if (dtypes == null) dtypes = operandDTypes;
+            else dtypes.retainAll(operandDTypes);
+            if (dtypes.isEmpty()) return Collections.emptySet();
+          }
+        }
+        for (int d = 0; d < rank; d++) {
+          if (!isUnsized(dims.get(d))) continue;
+          Set<Integer> numbers = HashSetFactory.make();
+          boolean any = false;
+          for (List<Dimension<?>> m : members) {
+            Dimension<?> dim = m.get(d);
+            if (dim instanceof DynamicDim) dynamic[d] = true;
+            if (dim instanceof NumericDim numeric) numbers.add(numeric.value());
+            else any = true;
+          }
+          if (d == axis) {
+            if (any || sums == null) sums = null;
+            else {
+              Set<Integer> extended = HashSetFactory.make();
+              for (int sum : sums) for (int n : numbers) extended.add(sum + n);
+              sums = extended.size() > MAX_AXIS_REFINEMENTS ? null : extended;
+            }
+            continue;
+          }
+          if (any) continue;
+          Set<Integer> previous = allowed.get(d);
+          if (previous == null) allowed.set(d, numbers);
+          else previous.retainAll(numbers);
+          if (allowed.get(d).isEmpty()) return Collections.emptySet();
+        }
+      }
+      if (sums != null && isUnsized(dims.get(axis))) allowed.set(axis, sums);
+      List<List<Dimension<?>>> refinements = new ArrayList<>();
+      refinements.add(new ArrayList<>());
+      for (int d = 0; d < rank; d++) {
+        List<Dimension<?>> choices = new ArrayList<>();
+        if (!isUnsized(dims.get(d))) choices.add(dims.get(d));
+        else if (allowed.get(d) == null)
+          choices.add(dynamic[d] ? DynamicDim.INSTANCE : dims.get(d));
+        else allowed.get(d).stream().sorted().forEach(n -> choices.add(new NumericDim(n)));
+        if (refinements.size() * choices.size() > MAX_AXIS_REFINEMENTS)
+          return Collections.emptySet();
+        List<List<Dimension<?>>> extended = new ArrayList<>();
+        for (List<Dimension<?>> prefix : refinements)
+          for (Dimension<?> choice : choices) {
+            List<Dimension<?>> next = new ArrayList<>(prefix);
+            next.add(choice);
+            extended.add(next);
+          }
+        refinements = extended;
+      }
+      Set<DType> refinedDTypes = dtypes == null ? EnumSet.of(member.getDType()) : dtypes;
+      if (refinements.size() * refinedDTypes.size() > MAX_AXIS_REFINEMENTS)
+        return Collections.emptySet();
+      Set<TensorType> ret = HashSetFactory.make();
+      for (List<Dimension<?>> refined : refinements)
+        for (DType dtype : refinedDTypes) ret.add(TensorType.of(dtype, refined, member.layout()));
+      return ret;
+    }
 
     /**
      * The result's dtype for a fed operand dtype: the operand's own, or the generator's mapping of
@@ -1036,6 +1241,20 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
                           lhs.state.add(
                               TensorType.of(dtype, composed.getDims(), composed.layout()));
                     }
+                  break;
+                case AXIS_FILL:
+                  // A member the generator resolved on every axis is kept, and each other takes
+                  // the extents the agreeing operands allow, read from their current states
+                  // whichever operand's edge fired (wala/ML#1382).
+                  for (TensorType s : this.plan.seedMembers()) {
+                    if (!this.plan.axisFills(s)) {
+                      changed |= lhs.state.add(s);
+                      continue;
+                    }
+                    for (TensorType refined :
+                        this.plan.axisRefinements(s, outAccessor.get(), false))
+                      changed |= lhs.state.add(refined);
+                  }
                   break;
                 case REPLACE:
                   switch (this.plan.kind()) {
@@ -2045,6 +2264,41 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       Set<TensorOrigin> seedOrigins = origins.get(entry.getKey());
       if (seedOrigins != null) restored |= out.origins.addAll(seedOrigins);
       if (restored) {
+        changedVariable(out);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /**
+   * Restores, on each destination an {@link FeedMode#AXIS_FILL} feed serves, each seed member it
+   * fills that the agreeing operands' final states refine into nothing (wala/ML#1382). Where the
+   * reason is an operand that never received a member, the solve is over, so that operand
+   * constrains nothing, and the member takes what the others allow. Otherwise, for extents no
+   * execution has or more refinements than are kept, the member is what the generator read, so it
+   * stands where the feed offers nothing in its place. Callers re-run {@link #solve} afterward so
+   * the restored members propagate.
+   *
+   * @param typeFeeds The installed feeds, keyed by their destination.
+   * @return Whether any member was restored.
+   */
+  public boolean restoreUnfilledAxisSeeds(Map<PointsToSetVariable, FeedPlan> typeFeeds) {
+    boolean changed = false;
+    for (Map.Entry<PointsToSetVariable, FeedPlan> entry : typeFeeds.entrySet()) {
+      FeedPlan plan = entry.getValue();
+      if (plan.mode() != FeedMode.AXIS_FILL) continue;
+      TensorVariable out = getOut(entry.getKey());
+      if (out == null || out.state == null) continue;
+      boolean restored = false;
+      for (TensorType s : plan.seedMembers())
+        if (plan.axisFills(s) && plan.axisRefinements(s, this::getOut, false).isEmpty()) {
+          // The solve is over, so an operand that never received a member constrains nothing.
+          Set<TensorType> refined = plan.axisRefinements(s, this::getOut, true);
+          restored |= refined.isEmpty() ? out.state.add(s) : out.state.addAll(refined);
+        }
+      if (restored) {
+        out.origins.addAll(plan.seedOrigins());
         changedVariable(out);
         changed = true;
       }

@@ -59,6 +59,17 @@ public class NpConcatenate extends Concat {
   }
 
   /**
+   * Never: NumPy promotes the arrays' dtypes, so an array need not have the result's
+   * (wala/ML#1382).
+   *
+   * @return {@code false}.
+   */
+  @Override
+  protected boolean joinsElementsOfItsDType() {
+    return false;
+  }
+
+  /**
    * Reads every element's dtypes, where {@link Concat} reads the first element's, and promotes them
    * as NumPy does. As in {@link Concat}, a values member that is not a list or tuple contributes
    * nothing, and a list holding an element that is always {@code None} is no tensor, so the dtype
