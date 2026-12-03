@@ -3395,13 +3395,15 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
    * @param builder The propagation call graph builder.
    * @param node The node whose IR defines the axis.
    * @param vn The axis's value.
-   * @return {@link DynamicDim} for {@code None}, the size for an integer the analysis reads, and
-   *     {@link UnresolvedDim} for one it does not.
+   * @return {@link DynamicDim} for a value that may be {@code None}, the size for an integer the
+   *     analysis reads, and {@link UnresolvedDim} for one it does not, which leaves the incoming
+   *     axis as it is. That assumes a value with no {@code None} among its points-to set is an
+   *     integer, which TensorFlow requires the incoming extent to match.
    */
   private static Dimension<?> invariantAxis(
       PropagationCallGraphBuilder builder, CGNode node, int vn) {
     SymbolTable st = node.getIR().getSymbolTable();
-    if (st.isNullConstant(vn)) return DynamicDim.INSTANCE;
+    if (st.isNullConstant(vn) || mayBeNone(builder, node, vn)) return DynamicDim.INSTANCE;
     Integer size =
         st.isNumberConstant(vn)
             ? Integer.valueOf(((Number) st.getConstantValue(vn)).intValue())
@@ -3412,6 +3414,22 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
                 HashSetFactory.make(),
                 TensorGenerator.FLOW_SENSITIVE_CONSTANT_DEPTH_CAP);
     return size != null && size >= 0 ? new NumericDim(size) : UnresolvedDim.INSTANCE;
+  }
+
+  /**
+   * Whether a value may be {@code None}, as an invariant axis chosen at run time may be (<a
+   * href="https://github.com/wala/ML/issues/1379">wala/ML#1379</a>).
+   *
+   * @param builder The propagation call graph builder.
+   * @param node The node whose IR defines the value.
+   * @param vn The value.
+   * @return {@code true} iff the {@code None} constant is among the value's points-to set.
+   */
+  private static boolean mayBeNone(PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    PointerKey key = builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, vn);
+    for (InstanceKey ik : builder.getPointerAnalysis().getPointsToSet(key))
+      if (ik instanceof ConstantKey<?> constant && constant.getValue() == null) return true;
+    return false;
   }
 
   /**

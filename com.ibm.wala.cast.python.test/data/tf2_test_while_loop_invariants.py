@@ -37,6 +37,12 @@ def consume_unread_axis(acc):
     return acc
 
 
+def consume_maybe_none(acc):
+    assert acc.shape[0] is None or acc.shape[0] >= 0
+    assert acc.shape[1] in (None, 4)
+    return acc
+
+
 def consume_kept(acc):
     assert acc.shape == (2, 4) and acc.dtype == tf.float32
     return acc
@@ -97,6 +103,25 @@ def grow_unread(n):
     )[1]
 
 
+def grow_maybe_none(n, flag):
+    width = None if flag else 4
+    acc = tf.zeros([0, 4])
+
+    def cond(i, acc):
+        return i < n
+
+    def body(i, acc):
+        consume_maybe_none(acc)
+        return i + 1, tf.concat([acc, tf.ones([1, 4])], axis=0)
+
+    return tf.while_loop(
+        cond,
+        body,
+        [tf.constant(0), acc],
+        shape_invariants=[tf.TensorShape([]), tf.TensorShape([None, width])],
+    )[1]
+
+
 def keep(n):
     def cond(i, acc):
         return i < n
@@ -115,3 +140,7 @@ keep(3)
 tf.function(grow)(3)
 tf.function(grow_unknown)(3)
 tf.function(grow_unread)(3)
+grow_maybe_none(3, True)
+grow_maybe_none(3, False)
+tf.function(grow_maybe_none)(3, True)
+tf.function(grow_maybe_none)(3, False)

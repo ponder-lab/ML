@@ -104,6 +104,27 @@ public class TestWhileLoopInvariants extends AbstractTensorTest {
   }
 
   /**
+   * An invariant axis that may be {@code None}, {@code None if flag else 4}, is {@code Dynamic}:
+   * TensorFlow gives the body {@code (None, None)} where the flag holds and {@code (None, 4)} where
+   * it does not, so keeping the incoming 4 would be a wrong concrete size in the first.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testMaybeNoneInvariantAxis()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_maybe_none",
+        1,
+        1,
+        Map.of(
+            2, Set.of(new TensorType(FLOAT_32, asList(DynamicDim.INSTANCE, DynamicDim.INSTANCE)))));
+  }
+
+  /**
    * Control: a loop with no invariants, whose body keeps the shape, is unchanged.
    *
    * @throws ClassHierarchyException if the class hierarchy cannot be built.
