@@ -2,11 +2,11 @@ import tensorflow as tf
 
 
 def consume_pr(x):
-    assert x.shape == (2, 2)
+    assert x.shape == (2, 2) and x.dtype == tf.float32
 
 
 def consume_glob(x):
-    assert x.shape == (5,)
+    assert x.shape == (5,) and x.dtype == tf.float32
 
 
 def use():
