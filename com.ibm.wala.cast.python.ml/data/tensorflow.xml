@@ -11195,6 +11195,8 @@
           <putfield class="LRoot" field="experimental_distribute_datasets_from_function" fieldType="LRoot" ref="self" value="ddff"/>
           <new def="edd" class="Ltensorflow/distribute/run/experimental_distribute_dataset"/>
           <putfield class="LRoot" field="experimental_distribute_dataset" fieldType="LRoot" ref="self" value="edd"/>
+          <new def="red" class="Ltensorflow/distribute/run/reduce"/>
+          <putfield class="LRoot" field="reduce" fieldType="LRoot" ref="self" value="red"/>
           <return value="arg0"/>
         </method>
       </class>
@@ -11208,6 +11210,8 @@
           <putfield class="LRoot" field="experimental_distribute_datasets_from_function" fieldType="LRoot" ref="self" value="ddff"/>
           <new def="edd" class="Ltensorflow/distribute/run/experimental_distribute_dataset"/>
           <putfield class="LRoot" field="experimental_distribute_dataset" fieldType="LRoot" ref="self" value="edd"/>
+          <new def="red" class="Ltensorflow/distribute/run/reduce"/>
+          <putfield class="LRoot" field="reduce" fieldType="LRoot" ref="self" value="red"/>
           <return value="arg0"/>
         </method>
       </class>
@@ -11221,6 +11225,8 @@
           <putfield class="LRoot" field="experimental_distribute_datasets_from_function" fieldType="LRoot" ref="self" value="ddff"/>
           <new def="edd" class="Ltensorflow/distribute/run/experimental_distribute_dataset"/>
           <putfield class="LRoot" field="experimental_distribute_dataset" fieldType="LRoot" ref="self" value="edd"/>
+          <new def="red" class="Ltensorflow/distribute/run/reduce"/>
+          <putfield class="LRoot" field="reduce" fieldType="LRoot" ref="self" value="red"/>
           <return value="arg0"/>
         </method>
       </class>
@@ -11238,6 +11244,13 @@
           <getfield class="LRoot" field="6" fieldType="LRoot" ref="arg2" def="x6"/>
           <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="arg1" arg1="x0" arg2="x1" arg3="x2" arg4="x3" arg5="x4" arg6="x5" arg7="x6" numArgs="8" def="v"/>
           <return value="v"/>
+        </method>
+      </class>
+      <class name="reduce" allocatable="true">
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/distribute/Strategy#reduce. `strategy.reduce(reduce_op, value, axis)` reduces `value` across replicas and, unless `axis` is `None`, along `axis` within each replica's value. `<new>+<return>` paired with the `StrategyReduce` generator: `value`'s shape without `axis`, and `value`'s dtype (wala/ML#111). -->
+        <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self reduce_op value axis">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
         </method>
       </class>
       <class name="experimental_run_v2" allocatable="true">
