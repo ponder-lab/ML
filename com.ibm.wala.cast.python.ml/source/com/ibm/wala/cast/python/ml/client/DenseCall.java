@@ -217,6 +217,11 @@ public class DenseCall extends TensorGenerator {
               unitsFromInheritedConstructor(builder, selfASIN, this.getUnitsFieldName());
           if (inherited != null) ret.addAll(inherited);
         }
+
+        if (ret.size() == before) {
+          Set<Long> passed = this.unitsFromConstructorCalls(builder, selfASIN);
+          if (passed != null) ret.addAll(passed);
+        }
       }
 
     return ret;
@@ -285,6 +290,44 @@ public class DenseCall extends TensorGenerator {
       ret.add(units.longValue());
     }
     return ret;
+  }
+
+  /**
+   * The sizes the program's calls of a layer's constructor pass, resolved in each caller's frame
+   * through the dimension-fold arms of {@link #resolveValueDims} (wala/ML#1112). The field the
+   * constructor stores the size in holds nothing the analysis reads when the size is computed:
+   * {@code Dense(input_shape[-1])} in a layer's {@code build}, whose {@code input_shape} is the
+   * layer call's input shape, or {@code Dense(self.heads * self.head_size)}.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} for the analysis.
+   * @param self The layer instance.
+   * @return The sizes, or {@code null} when a call is not the program's own, passes no readable
+   *     size, or passes one that does not resolve to integers, since a size that one call leaves
+   *     unread may be any.
+   */
+  private Set<Long> unitsFromConstructorCalls(
+      PropagationCallGraphBuilder builder, AllocationSiteInNode self) {
+    CGNode constructor = self.getNode();
+    Set<Long> ret = HashSetFactory.make();
+    for (Pair<CGNode, SSAAbstractInvokeInstruction> caller :
+        getCallerInvokes(builder, constructor)) {
+      // Only a program's own call passes the constructor's arguments in their written order.
+      if (caller.fst.getMethod().isSynthetic()) return null;
+      if (!(caller.snd instanceof PythonInvokeInstruction call)) return null;
+      int size;
+      if (call.getNumberOfPositionalParameters() > 1 && !call.isPositionalSlotStarred(1))
+        size = call.getUse(1);
+      else if (call.firstStarredPosition() == -1) size = call.getUse(this.getUnitsFieldName());
+      else return null;
+      if (size < 0) return null;
+      Set<Dimension<?>> dims = this.resolveValueDims(builder, caller.fst, size);
+      if (dims == null || dims.isEmpty()) return null;
+      for (Dimension<?> dim : dims) {
+        if (!(dim instanceof NumericDim numeric)) return null;
+        ret.add((long) numeric.value());
+      }
+    }
+    return ret.isEmpty() ? null : ret;
   }
 
   /**
