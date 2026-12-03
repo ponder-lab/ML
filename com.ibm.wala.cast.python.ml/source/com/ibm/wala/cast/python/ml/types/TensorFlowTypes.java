@@ -2621,6 +2621,14 @@ public class TensorFlowTypes extends PythonTypes {
 
   private static final String WHERE_SIGNATURE = "tf.where()";
 
+  /** https://www.tensorflow.org/api_docs/python/tf/while_loop. */
+  public static final MethodReference WHILE_LOOP =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader,
+              TypeName.string2TypeName("Ltensorflow/functions/while_loop")),
+          AstMethodReference.fnSelector);
+
   /** https://www.tensorflow.org/api_docs/python/tf/nn/leaky_relu. */
   public static final MethodReference LEAKY_RELU =
       MethodReference.findOrCreate(

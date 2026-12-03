@@ -1,0 +1,132 @@
+package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
+
+import static java.util.Arrays.asList;
+
+import com.ibm.wala.cast.python.ml.types.TensorType;
+import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
+import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
+import com.ibm.wala.ipa.cha.ClassHierarchyException;
+import com.ibm.wala.util.CancelException;
+import java.io.IOException;
+import java.util.Map;
+import java.util.Set;
+import org.junit.Test;
+
+/**
+ * Tests that a {@code tf.while_loop}'s {@code shape_invariants} gives its loop variables the shapes
+ * the condition and the body see, so an accumulator the body grows has {@code None} on the growing
+ * axis however its initial value reads (<a
+ * href="https://github.com/wala/ML/issues/1379">wala/ML#1379</a>).
+ */
+public class TestWhileLoopInvariants extends AbstractTensorTest {
+
+  private static final String FILE = "tf2_test_while_loop_invariants.py";
+
+  /** The accumulator's type where the invariant leaves its first axis {@code None}. */
+  private static final TensorType TENSOR_NONE_4_DYNAMIC_FLOAT32 =
+      new TensorType(FLOAT_32, asList(DynamicDim.INSTANCE, new NumericDim(4)));
+
+  /**
+   * The condition sees the accumulator with the invariant's {@code None} first axis, not the
+   * initial value's extent of 0.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testCondition() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_cond", 1, 1, Map.of(2, Set.of(TENSOR_NONE_4_DYNAMIC_FLOAT32)));
+  }
+
+  /**
+   * The body sees the accumulator as the condition does.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testBody() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_body", 1, 1, Map.of(2, Set.of(TENSOR_NONE_4_DYNAMIC_FLOAT32)));
+  }
+
+  /**
+   * A scalar invariant keeps the counter a scalar of its own dtype.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testScalarInvariant() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_counter", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
+  }
+
+  /**
+   * An invariant of unknown rank, {@code tf.TensorShape(None)}, passed positionally, leaves the
+   * accumulator's rank unknown.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testUnknownRankInvariant()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_unknown_rank", 1, 1, Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * An invariant this does not read, {@code i.get_shape()}, leaves the counter as it flows.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testGetShapeInvariant() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_get_shape", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
+  }
+
+  /**
+   * An invariant axis whose size the analysis cannot read leaves the incoming axis as it is, while
+   * its {@code None} axis is still relaxed.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testUnreadInvariantAxis()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_unread_axis", 1, 1, Map.of(2, Set.of(TENSOR_NONE_4_DYNAMIC_FLOAT32)));
+  }
+
+  /**
+   * Control: a loop with no invariants, whose body keeps the shape, is unchanged.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testNoInvariants() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_kept", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 4))));
+  }
+
+  /**
+   * The loop's result is still the loop variables as passed, so it reads the initial extent of 0
+   * where TensorFlow gives {@code (3, 4)}.
+   *
+   * <p>TODO: Type the loop's result as the invariant gives it (wala/ML#1379).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test(expected = AssertionError.class)
+  public void testResult() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_result", 1, 1, Map.of(2, Set.of(TENSOR_NONE_4_DYNAMIC_FLOAT32)));
+  }
+}
