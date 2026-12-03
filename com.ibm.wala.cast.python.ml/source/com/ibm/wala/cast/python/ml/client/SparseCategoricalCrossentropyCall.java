@@ -113,13 +113,19 @@ public class SparseCategoricalCrossentropyCall extends TensorGenerator {
   }
 
   /**
-   * The {@code y_pred} argument's shapes: its points-to union first, then the per-context caller
-   * walk, as {@link Reshape} reads its input.
+   * The {@code y_pred} argument's shapes: the per-context caller walk where it resolves every
+   * caller, then its points-to union. The union can hold allocations other tensors share, whose
+   * shapes the loss would read as predictions (wala/ML#1381), but a walk with an unresolved caller
+   * would drop that caller's members, so only a complete walk replaces it.
    *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
    * @return The prediction shapes, {@code null} when unknown.
    */
   private Set<List<Dimension<?>>> predictionShapes(PropagationCallGraphBuilder builder) {
+    ShapeResult viaCallers =
+        this.getArgumentShapeResultViaCallers(
+            builder, Parameters.Y_PRED.getIndex(), Parameters.Y_PRED.getName());
+    if (!viaCallers.members().isEmpty() && !viaCallers.hasUnknown()) return viaCallers.members();
     OrdinalSet<InstanceKey> pts =
         this.getArgumentPointsToSet(
             builder, Parameters.Y_PRED.getIndex(), Parameters.Y_PRED.getName());
@@ -127,11 +133,7 @@ public class SparseCategoricalCrossentropyCall extends TensorGenerator {
       Set<List<Dimension<?>>> fromValue = this.getShapesOfValue(builder, pts);
       if (fromValue != null && !fromValue.isEmpty()) return fromValue;
     }
-    ShapeResult viaCallers =
-        this.getArgumentShapeResultViaCallers(
-            builder, Parameters.Y_PRED.getIndex(), Parameters.Y_PRED.getName());
-    if (!viaCallers.members().isEmpty()) return viaCallers.members();
-    return null;
+    return viaCallers.members().isEmpty() ? null : viaCallers.members();
   }
 
   /**
