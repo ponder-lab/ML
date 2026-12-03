@@ -217,7 +217,7 @@ public class Concat extends TensorGenerator {
    *
    * <p>The elements also agree with the result on every axis but the concatenated one, so where the
    * list's elements are known one by one, the feed declares them as agreeing operands, whose states
-   * fill the seed's {@link UnresolvedDim} axes (wala/ML#1382).
+   * fill the seed's unsized axes (wala/ML#1382).
    *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
    * @return The dtype feed over the {@code values} argument and its container element keys, or

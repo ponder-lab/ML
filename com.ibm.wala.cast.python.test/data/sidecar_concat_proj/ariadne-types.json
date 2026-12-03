@@ -10,6 +10,14 @@
     },
     {
       "module": "concat_axis.py",
+      "function": "annotated_swapped",
+      "variable": "loaded",
+      "dtype": "float32",
+      "shape": "2 36 2",
+      "attribution": "The pickled batch is a (2, 36, 2) float32 array."
+    },
+    {
+      "module": "concat_axis.py",
       "function": "two_sizes",
       "variable": "first",
       "dtype": "float32",

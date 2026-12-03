@@ -9595,8 +9595,8 @@ public abstract class TensorGenerator implements Cloneable {
    *     for a call setting no flag, and {@code null} for every other kind (wala/ML#1164). A {@link
    *     TypeFeedKind#MATMUL} feed declared without readings composes the plain reading.
    * @param agreement The operands that agree with the result on every axis but one, whose dataflow
-   *     states may then fill the seed's {@link UnresolvedDim} axes (wala/ML#1382), or {@code null}
-   *     where the generator declares none.
+   *     states may then fill the seed's unsized axes (wala/ML#1382), or {@code null} where the
+   *     generator declares none.
    */
   public record TypeFeed(
       TypeFeedKind kind,

@@ -27,6 +27,10 @@ def consume_annotated(y):
     pass
 
 
+def consume_annotated_swapped(y):
+    pass
+
+
 def consume_two_sizes(y):
     pass
 
@@ -66,6 +70,13 @@ def annotated():
     y = tf.concat([loaded, make_q()], -1)
     assert y.shape == (2, 36, 5)
     consume_annotated(y)
+
+
+def annotated_swapped():
+    loaded = pickle.loads(BATCH_36)
+    y = tf.concat([make_q(), loaded], -1)
+    assert y.shape == (2, 36, 5)
+    consume_annotated_swapped(y)
 
 
 def two_sizes():
@@ -108,6 +119,7 @@ def direct():
 
 
 annotated()
+annotated_swapped()
 two_sizes()
 unannotated()
 unknown_dtype()

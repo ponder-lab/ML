@@ -62,6 +62,23 @@ public class TestSidecarConcatAxis extends AbstractTensorTest {
   }
 
   /**
+   * {@link #testAnnotated()} with the elements in the other order: the same {@code (2, 36, 5)}, as
+   * the elements' order changes neither what they allow nor their sum.
+   */
+  @Test
+  public void testAnnotatedSwapped()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        FILES,
+        "concat_axis.py",
+        "consume_annotated_swapped",
+        PROJECT,
+        1,
+        1,
+        Map.of(2, Set.of(float32(36, 5))));
+  }
+
+  /**
    * An element that is one of two values, annotated with 36 and 48 on axis 1, beside one that
    * allows any size there: the result is {@code (2, 36, 5)} or {@code (2, 48, 5)}.
    */

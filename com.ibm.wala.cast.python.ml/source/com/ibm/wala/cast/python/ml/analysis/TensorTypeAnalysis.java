@@ -831,10 +831,12 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
      * dtype once one of them has an unknown dtype, which leaves the dtype unknown.
      *
      * <p>An operand with no members yet allows nothing, so the refinements are empty until every
-     * agreeing operand has a member, and grow as their states grow: they are a monotone function of
-     * the operands' states, and what the solve ends with does not depend on the order the states
-     * arrive in. Empty refinements also mean that no execution reaches the operation with these
-     * operands, or that the refinements number more than {@link #MAX_AXIS_REFINEMENTS}.
+     * agreeing operand has a member, and grow as their states grow. So what the solve ends with
+     * does not depend on the order the states arrive in, up to members a later refinement covers: a
+     * numeric refinement made before an operand gained a member that allows any extent there, or
+     * before the cap was crossed, stays beside the member that covers it. Empty refinements also
+     * mean that no execution reaches the operation with these operands, or that the refinements
+     * number more than {@link #MAX_AXIS_REFINEMENTS}.
      *
      * @param member A seed member {@link #axisFills} holds of.
      * @param out The variables' current states.
@@ -878,8 +880,12 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
         boolean anyRank = false;
         for (TensorType t : variable.state)
           if (t.getDims() == null) anyRank = true;
+          // Where the operands need not have the result's dtype, as NumPy's promote theirs, a
+          // member
+          // of another dtype is one the result may still be made from.
           else if (t.getDims().size() == rank
-              && (t.getDType() == DType.UNKNOWN
+              && (!this.agreeingDType
+                  || t.getDType() == DType.UNKNOWN
                   || member.getDType() == DType.UNKNOWN
                   || t.getDType() == member.getDType())) members.add(t.getDims());
         if (anyRank) {
