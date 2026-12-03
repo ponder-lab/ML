@@ -4159,6 +4159,8 @@
         <method name="compile" descriptor="()LRoot;" numArgs="10" paramNames="func self optimizer loss metrics loss_weights weighted_metrics run_eagerly steps_per_execution jit_compile">
           <putfield class="LRoot" field="loss" fieldType="LRoot" ref="self" value="loss"/>
           <putfield class="LRoot" field="optimizer" fieldType="LRoot" ref="self" value="optimizer"/>
+          <!-- `run_eagerly=True` makes `fit`, `evaluate` and `predict` run the model's steps eagerly rather than traced (wala/ML#1379). -->
+          <putfield class="LRoot" field="run_eagerly" fieldType="LRoot" ref="self" value="run_eagerly"/>
           <new def="none" class="Lobject"/>
           <return value="none"/>
         </method>

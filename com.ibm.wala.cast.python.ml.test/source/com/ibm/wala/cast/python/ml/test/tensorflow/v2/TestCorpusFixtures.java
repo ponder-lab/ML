@@ -358,7 +358,10 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    * predict} with its loop variables, so {@code past} reads the rank-6 float32 cache the body
    * reshapes and {@code inputs} the int32 samples beside the context (wala/ML#942). The sampler's
    * first {@code body(None, context, context)} call forwards {@code None} as {@code past}, so
-   * {@code past} also has {@code None} among its types (wala/ML#1040).
+   * {@code past} also has {@code None} among its types (wala/ML#1040). The sampler's loop runs
+   * eagerly, as the script calls it, so its {@code shape_invariants} don't apply: the samples keep
+   * {@code (batch, 1)}, and {@code past} grows on its fifth axis by the body's concatenation, which
+   * reads {@code Unresolved} beside the reshape's {@code ?} (wala/ML#1379).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -405,6 +408,15 @@ public class TestCorpusFixtures extends AbstractTensorTest {
                         new NumericDim(2),
                         UnresolvedDim.INSTANCE,
                         new SymbolicDim("?"),
+                        UnresolvedDim.INSTANCE)),
+                new TensorType(
+                    FLOAT_32,
+                    asList(
+                        UnresolvedDim.INSTANCE,
+                        UnresolvedDim.INSTANCE,
+                        new NumericDim(2),
+                        UnresolvedDim.INSTANCE,
+                        UnresolvedDim.INSTANCE,
                         UnresolvedDim.INSTANCE)),
                 NoneType.INSTANCE)));
   }
@@ -953,6 +965,15 @@ public class TestCorpusFixtures extends AbstractTensorTest {
                         new NumericDim(2),
                         UnresolvedDim.INSTANCE,
                         new SymbolicDim("?"),
+                        UnresolvedDim.INSTANCE)),
+                new TensorType(
+                    FLOAT_32,
+                    asList(
+                        UnresolvedDim.INSTANCE,
+                        UnresolvedDim.INSTANCE,
+                        new NumericDim(2),
+                        UnresolvedDim.INSTANCE,
+                        UnresolvedDim.INSTANCE,
                         UnresolvedDim.INSTANCE)),
                 NoneType.INSTANCE)));
   }
