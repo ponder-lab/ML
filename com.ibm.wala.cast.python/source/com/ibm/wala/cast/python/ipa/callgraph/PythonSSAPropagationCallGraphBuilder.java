@@ -9849,13 +9849,20 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * The position a catalog key names, if it names one: an integer, or a string of digits.
    *
    * @param value The catalog key's value.
-   * @return The position, or {@code null} where the key names none.
+   * @return The position, or {@code null} where the key names none, as for a value past an {@code
+   *     int}'s range.
    */
   private static Integer loopPosition(Object value) {
-    if (value instanceof Integer || value instanceof Long || value instanceof Short)
-      return ((Number) value).intValue();
+    if (value instanceof Integer || value instanceof Long || value instanceof Short) {
+      long position = ((Number) value).longValue();
+      return position == (int) position ? (int) position : null;
+    }
     if (value instanceof String s && !s.isEmpty() && s.chars().allMatch(Character::isDigit))
-      return Integer.parseInt(s);
+      try {
+        return Integer.parseInt(s);
+      } catch (NumberFormatException e) {
+        return null;
+      }
     return null;
   }
 
