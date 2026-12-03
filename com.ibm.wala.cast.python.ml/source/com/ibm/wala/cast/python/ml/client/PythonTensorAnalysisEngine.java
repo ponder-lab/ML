@@ -3509,10 +3509,10 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     DefUse du = node.getDU();
     SSAInstruction def = du.getDef(vn);
     if (def == null) return true;
+    // An assignment is a unary operation.
     if (def instanceof SSAPhiInstruction
         || def instanceof SSABinaryOpInstruction
-        || def instanceof SSAUnaryOpInstruction
-        || def instanceof AssignInstruction) {
+        || def instanceof SSAUnaryOpInstruction) {
       for (int i = 0; i < def.getNumberOfUses(); i++)
         if (mayVary(cg, node, def.getUse(i), seen)) return true;
       return false;
