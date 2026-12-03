@@ -797,6 +797,52 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
     }
   }
 
+  /**
+   * A {@code tf.while_loop}'s read of one loop variable, which passes it to the condition and the
+   * body (wala/ML#1379). The variable is read two ways. Run eagerly, the loop calls the condition
+   * and the body once per iteration with the variable's current value, which is its initial value
+   * or what the body last returned, so the read takes both, and an axis on which the body's return
+   * differs from the value it grew from reads {@link UnresolvedDim}, as the iterations' extents are
+   * fixed run-time integers past the one step the body's seed shows. Run traced, TensorFlow gives
+   * the variable its {@code shape_invariants} shape, so where the loop may run traced, each member
+   * is also relaxed to the invariant.
+   *
+   * @param invariant The invariant the read is relaxed to where the loop may run traced, or {@code
+   *     null} where it runs eagerly only or has no invariant this reads.
+   * @param bodyReturns The body's returned values at this variable's position, which flow back into
+   *     the read.
+   */
+  public record LoopVariable(LoopInvariant invariant, Set<PointsToSetVariable> bodyReturns) {
+
+    /**
+     * The member joining two of the same rank, dtype and layout: an axis on which they differ reads
+     * {@link DynamicDim} if either is dynamic there, and {@link UnresolvedDim} otherwise.
+     *
+     * @param a One member.
+     * @param b The other.
+     * @return The joined member, or {@code null} where the two differ in rank, dtype or layout, or
+     *     either has an unknown rank.
+     */
+    static TensorType widen(TensorType a, TensorType b) {
+      List<Dimension<?>> x = a.getDims();
+      List<Dimension<?>> y = b.getDims();
+      if (x == null
+          || y == null
+          || x.size() != y.size()
+          || !a.getDType().equals(b.getDType())
+          || a.layout() != b.layout()) return null;
+      List<Dimension<?>> joined = new ArrayList<>(x.size());
+      for (int i = 0; i < x.size(); i++)
+        if (x.get(i).equals(y.get(i))) joined.add(x.get(i));
+        else
+          joined.add(
+              x.get(i) instanceof DynamicDim || y.get(i) instanceof DynamicDim
+                  ? DynamicDim.INSTANCE
+                  : UnresolvedDim.INSTANCE);
+      return TensorType.of(a.getDType(), joined, a.layout());
+    }
+  }
+
   private static IKilldallFramework<PointsToSetVariable, TensorVariable> createProblem(
       Graph<PointsToSetVariable> G,
       Map<PointsToSetVariable, Set<TensorType>> reshapeNodes,
@@ -813,9 +859,13 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       Set<PointsToSetVariable> iterationProducts,
       Map<PointsToSetVariable, Set<PointsToSetVariable>> markerEdges,
       Set<PointsToSetVariable> kerasCallInputs,
-      Map<PointsToSetVariable, LoopInvariant> relaxations,
+      Map<PointsToSetVariable, LoopVariable> loopVariables,
       AtomicReference<Function<PointsToSetVariable, TensorVariable>> outAccessor,
       Map<PointerKey, AnalysisError> errorLog) {
+    // The members each loop-variable read has received from its initial values and from the body's
+    // returns (wala/ML#1379), shared by the read's edge transfers.
+    Map<PointsToSetVariable, Map<Boolean, Set<TensorType>>> loopVariableMembers =
+        HashMapFactory.make();
     return new IKilldallFramework<PointsToSetVariable, TensorVariable>() {
 
       @Override
@@ -1002,19 +1052,25 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
           }
 
           /**
-           * A transfer function for a {@code tf.while_loop}'s read of a loop variable whose {@code
-           * shape_invariants} gives it a shape (wala/ML#1379): each incoming member is relaxed to
-           * the invariant, which is the shape TensorFlow gives the variable in the condition and
-           * the body. Like {@code RefineShapeOp}, it is monotone: predecessors keep contributing,
-           * and a member is rewritten, never discarded. Origins flow as {@code RefineShapeOp}'s do.
+           * A transfer function for a {@code tf.while_loop}'s read of a loop variable
+           * (wala/ML#1379), per {@link LoopVariable}. The read is recomputed from every member its
+           * initial values and the body's returns have delivered, whichever arrives first: the
+           * initial members as they are, and each returned member that no initial member equals
+           * joined with every initial member of its rank, which it may have grown from, so that two
+           * callers' initial values are not joined with each other. Where the loop may run traced,
+           * every member is also relaxed to the invariant. Monotone, like {@code RefineShapeOp}: a
+           * member is added, never discarded. Origins flow as {@code RefineShapeOp}'s do.
            */
-          final class RelaxShapeOp extends UnaryOperator<TensorVariable> {
-            private final LoopInvariant invariant;
+          final class LoopVariableOp extends UnaryOperator<TensorVariable> {
+            private final LoopVariable variable;
             private final PointsToSetVariable destination;
+            private final boolean fromBody;
 
-            public RelaxShapeOp(LoopInvariant invariant, PointsToSetVariable destination) {
-              this.invariant = invariant;
+            public LoopVariableOp(
+                LoopVariable variable, PointsToSetVariable destination, boolean fromBody) {
+              this.variable = variable;
               this.destination = destination;
+              this.fromBody = fromBody;
             }
 
             @Override
@@ -1023,7 +1079,34 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
               boolean changed = false;
               if (rhs.state != null) {
                 if (lhs.state == null) lhs.state = HashSetFactory.make();
-                for (TensorType t : rhs.state) changed |= lhs.state.add(this.invariant.relax(t));
+                // The members each kind of edge has delivered, kept per read so that the join is
+                // recomputed whichever kind arrives first.
+                Map<Boolean, Set<TensorType>> seen =
+                    loopVariableMembers.computeIfAbsent(
+                        this.destination, _ -> HashMapFactory.make());
+                seen.computeIfAbsent(this.fromBody, _ -> HashSetFactory.make()).addAll(rhs.state);
+                Set<TensorType> initial = seen.getOrDefault(false, Collections.emptySet());
+                Set<TensorType> returned = seen.getOrDefault(true, Collections.emptySet());
+                Set<TensorType> read = HashSetFactory.make();
+                read.addAll(initial);
+                for (TensorType b : returned) {
+                  if (initial.contains(b)) continue;
+                  boolean joined = false;
+                  for (TensorType m : initial) {
+                    TensorType w = LoopVariable.widen(m, b);
+                    if (w != null) {
+                      read.add(w);
+                      joined = true;
+                    }
+                  }
+                  if (!joined) read.add(b);
+                }
+                if (this.variable.invariant() != null) {
+                  Set<TensorType> relaxed = HashSetFactory.make();
+                  for (TensorType t : read) relaxed.add(this.variable.invariant().relax(t));
+                  read.addAll(relaxed);
+                }
+                changed |= lhs.state.addAll(read);
               }
               if (!parameters.contains(this.destination)) {
                 for (TensorOrigin origin : rhs.origins)
@@ -1036,19 +1119,21 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
 
             @Override
             public int hashCode() {
-              return this.invariant.hashCode() * 31 + this.destination.hashCode();
+              return (this.variable.hashCode() * 31 + this.destination.hashCode()) * 2
+                  + (this.fromBody ? 1 : 0);
             }
 
             @Override
             public boolean equals(Object o) {
-              return o instanceof RelaxShapeOp
-                  && this.invariant.equals(((RelaxShapeOp) o).invariant)
-                  && this.destination.equals(((RelaxShapeOp) o).destination);
+              return o instanceof LoopVariableOp op
+                  && this.variable.equals(op.variable)
+                  && this.destination.equals(op.destination)
+                  && this.fromBody == op.fromBody;
             }
 
             @Override
             public String toString() {
-              return "relax shape to loop invariant " + this.invariant;
+              return "loop variable read " + this.variable + (this.fromBody ? " (body)" : "");
             }
           }
 
@@ -1651,8 +1736,9 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
               return new SetShapeOp(set_shapes.get(dst));
             } else if (refinements.containsKey(dst)) {
               return new RefineShapeOp(refinements.get(dst), dst);
-            } else if (relaxations.containsKey(dst)) {
-              return new RelaxShapeOp(relaxations.get(dst), dst);
+            } else if (loopVariables.containsKey(dst)) {
+              LoopVariable variable = loopVariables.get(dst);
+              return new LoopVariableOp(variable, dst, variable.bodyReturns().contains(src));
             } else if (dtypeCoercions.containsKey(dst)) {
               return new CoerceDTypeOp(dtypeCoercions.get(dst), true);
             } else if (computeDTypeCasts.contains(dst)) {
@@ -1904,11 +1990,12 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
   }
 
   /**
-   * As the constructor without loop invariants, with the loop variables a {@code tf.while_loop}'s
-   * {@code shape_invariants} relaxes (wala/ML#1379).
+   * As the constructor without loop variables, with a {@code tf.while_loop}'s reads of its loop
+   * variables (wala/ML#1379).
    *
-   * @param relaxations The summary's reads of the loop variables, each mapped to the shape its
-   *     invariant gives it; incoming members are relaxed to it, never discarded.
+   * @param loopVariables The summary's reads of the loop variables, each mapped to how it is read:
+   *     joined with what the body returns, and relaxed to its invariant where the loop may run
+   *     traced; incoming members are added, never discarded.
    */
   public TensorTypeAnalysis(
       Graph<PointsToSetVariable> G,
@@ -1928,7 +2015,7 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       Set<PointsToSetVariable> iterationProducts,
       Map<PointsToSetVariable, Set<PointsToSetVariable>> markerEdges,
       Set<PointsToSetVariable> kerasCallInputs,
-      Map<PointsToSetVariable, LoopInvariant> relaxations,
+      Map<PointsToSetVariable, LoopVariable> loopVariables,
       Map<PointerKey, AnalysisError> errorLog) {
     this(
         G,
@@ -1948,7 +2035,7 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
         iterationProducts,
         markerEdges,
         kerasCallInputs,
-        relaxations,
+        loopVariables,
         errorLog,
         new AtomicReference<>());
   }
@@ -1981,7 +2068,7 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       Set<PointsToSetVariable> iterationProducts,
       Map<PointsToSetVariable, Set<PointsToSetVariable>> markerEdges,
       Set<PointsToSetVariable> kerasCallInputs,
-      Map<PointsToSetVariable, LoopInvariant> relaxations,
+      Map<PointsToSetVariable, LoopVariable> loopVariables,
       Map<PointerKey, AnalysisError> errorLog,
       AtomicReference<Function<PointsToSetVariable, TensorVariable>> outAccessor) {
     super(
@@ -2001,7 +2088,7 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
             iterationProducts,
             markerEdges,
             kerasCallInputs,
-            relaxations,
+            loopVariables,
             outAccessor,
             errorLog));
     outAccessor.set(this::getOut);
