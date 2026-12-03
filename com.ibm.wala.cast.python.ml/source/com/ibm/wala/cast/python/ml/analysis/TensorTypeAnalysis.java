@@ -828,7 +828,9 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
      *
      * <p>A member whose dtype is unknown, where the operands share the result's dtype, likewise
      * takes the dtypes every operand allows: those its members of the member's rank have, or any
-     * dtype once one of them has an unknown dtype, which leaves the dtype unknown.
+     * dtype once one of them has an unknown dtype. Where every operand allows any, the member takes
+     * every dtype the operands' members have, the unknown one among them, as a dtype fill would, so
+     * the refinement never knows less about the dtype than that fill.
      *
      * <p>An operand with no members yet allows nothing, so the refinements are empty until every
      * agreeing operand has a member, and grow as their states grow. So what the solve ends with
@@ -860,6 +862,9 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       // member whose dtype is unknown.
       boolean fillsDType = member.getDType() == DType.UNKNOWN && this.agreeingDType;
       Set<DType> dtypes = null;
+      // Every dtype the operands' members have, which the member takes where every operand allows
+      // any.
+      Set<DType> union = EnumSet.noneOf(DType.class);
       // The sums of one extent each operand so far allows on the agreement axis, or null once one
       // allows any.
       Set<Integer> sums = HashSetFactory.make();
@@ -869,6 +874,7 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
         // An unknown tensor allows any extent on every axis, the summed one included.
         if (variable != null && variable.state == null) {
           sums = null;
+          union.add(DType.UNKNOWN);
           continue;
         }
         if (variable == null || variable.state.isEmpty()) {
@@ -888,6 +894,7 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
                   || t.getDType() == DType.UNKNOWN
                   || member.getDType() == DType.UNKNOWN
                   || t.getDType() == member.getDType())) members.add(t.getDims());
+        if (fillsDType) for (TensorType t : variable.state) union.add(t.getDType());
         if (anyRank) {
           sums = null;
           continue;
@@ -952,7 +959,10 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
           }
         refinements = extended;
       }
-      Set<DType> refinedDTypes = dtypes == null ? EnumSet.of(member.getDType()) : dtypes;
+      Set<DType> refinedDTypes =
+          !fillsDType
+              ? EnumSet.of(member.getDType())
+              : dtypes != null ? dtypes : union.isEmpty() ? EnumSet.of(DType.UNKNOWN) : union;
       if (refinements.size() * refinedDTypes.size() > MAX_AXIS_REFINEMENTS)
         return Collections.emptySet();
       Set<TensorType> ret = HashSetFactory.make();

@@ -23,7 +23,11 @@ import org.junit.Test;
  */
 public class TestSidecarConcatAxis extends AbstractTensorTest {
 
-  private static final String[] FILES = {"sidecar_concat_proj/concat_axis.py"};
+  private static final String[] FILES = {
+    "sidecar_concat_proj/concat_axis.py",
+    "sidecar_concat_proj/params.py",
+    "sidecar_concat_proj/processor.py"
+  };
 
   private static final String PROJECT = "sidecar_concat_proj";
 
@@ -151,6 +155,32 @@ public class TestSidecarConcatAxis extends AbstractTensorTest {
         1,
         1,
         Map.of(2, Set.of(float32(36, 5))));
+  }
+
+  /**
+   * A start element of a dtype the analysis cannot read, scaled by a parameters module's constant,
+   * beside a slice that may be {@code int64} or of that dtype, as a sequence model prepends a start
+   * token: neither element narrows the result's dtype, so the result keeps every dtype the elements
+   * have, {@code int64} and unknown, as a dtype fill would, rather than only unknown.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1243; {@code (2, 4)}, where TensorFlow gives it,
+   * once the parameters module's constant has its value where it is read.
+   */
+  @Test
+  public void testDTypeUnion()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        FILES,
+        "concat_axis.py",
+        "consume_dtype_union",
+        PROJECT,
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(INT_64, asList(new NumericDim(2), DynamicDim.INSTANCE)),
+                new TensorType(UNKNOWN, asList(new NumericDim(2), DynamicDim.INSTANCE)))));
   }
 
   /**
