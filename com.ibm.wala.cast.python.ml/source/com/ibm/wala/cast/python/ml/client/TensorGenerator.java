@@ -1764,30 +1764,47 @@ public abstract class TensorGenerator implements Cloneable {
 
       if (objRef != listVn || index == null || index.intValue() != fieldIndex) continue;
 
-      // Shared with `TensorType.shapeArg` so the two shape-argument paths agree (wala/ML#581).
-      // Each arm pairs the single-member resolver with its multi-member counterpart
-      // (wala/ML#717), so an element over a multi-member source contributes one option per
-      // source possibility instead of degrading the position wholesale (wala/ML#748).
-      Dimension<?> folded = TensorType.foldArithmeticDim(builder, node, st, du, writtenVal);
-      if (folded != null) return Collections.singleton(folded);
-      folded = this.prodOfShapeVectorDim(builder, node, st, writtenVal);
-      if (folded != null) return Collections.singleton(folded);
-      Set<Dimension<?>> products = this.prodOfShapeVectorDims(builder, node, st, writtenVal);
-      if (products != null) return products;
-      folded = this.resolveShapeVectorElementDim(builder, node, st, writtenVal);
-      if (folded != null) return Collections.singleton(folded);
-      Set<Dimension<?>> elements =
-          this.resolveShapeVectorElementDims(builder, node, st, writtenVal);
-      if (elements != null) return elements;
-      folded = this.resolveArithmeticOverSubscriptDim(builder, node, st, writtenVal);
-      if (folded != null) return Collections.singleton(folded);
-      Set<Dimension<?>> arithmetic =
-          this.resolveArithmeticOverSubscriptDims(builder, node, st, writtenVal);
-      if (arithmetic != null) return arithmetic;
-      folded = this.resolveStoredAttributeDim(builder, node, writtenVal);
-      return folded == null ? null : Collections.singleton(folded);
+      return this.resolveValueDims(builder, node, writtenVal);
     }
     return null;
+  }
+
+  /**
+   * Resolves a value to the dimension options it denotes, through the dimension-fold arms: a binary
+   * op over constant-valued operands, a shape-vector product, subscript, or subscript arithmetic,
+   * or a stored attribute. Shared by the shape-list elements {@link #foldArithmeticShapeDims} reads
+   * and a layer's size argument (wala/ML#1112), so the two agree.
+   *
+   * @param builder The propagation call graph builder, used to resolve operand points-to sets.
+   * @param node The {@link CGNode} whose IR defines {@code vn}.
+   * @param vn The value.
+   * @return The dimension options, or {@code null} if no arm resolves the value.
+   */
+  protected Set<Dimension<?>> resolveValueDims(
+      PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    if (vn <= 0 || node.getIR() == null || node.getDU() == null) return null;
+    DefUse du = node.getDU();
+    SymbolTable st = node.getIR().getSymbolTable();
+    // Shared with `TensorType.shapeArg` so the two shape-argument paths agree (wala/ML#581).
+    // Each arm pairs the single-member resolver with its multi-member counterpart (wala/ML#717),
+    // so an element over a multi-member source contributes one option per source possibility
+    // instead of degrading the position wholesale (wala/ML#748).
+    Dimension<?> folded = TensorType.foldArithmeticDim(builder, node, st, du, vn);
+    if (folded != null) return Collections.singleton(folded);
+    folded = this.prodOfShapeVectorDim(builder, node, st, vn);
+    if (folded != null) return Collections.singleton(folded);
+    Set<Dimension<?>> products = this.prodOfShapeVectorDims(builder, node, st, vn);
+    if (products != null) return products;
+    folded = this.resolveShapeVectorElementDim(builder, node, st, vn);
+    if (folded != null) return Collections.singleton(folded);
+    Set<Dimension<?>> elements = this.resolveShapeVectorElementDims(builder, node, st, vn);
+    if (elements != null) return elements;
+    folded = this.resolveArithmeticOverSubscriptDim(builder, node, st, vn);
+    if (folded != null) return Collections.singleton(folded);
+    Set<Dimension<?>> arithmetic = this.resolveArithmeticOverSubscriptDims(builder, node, st, vn);
+    if (arithmetic != null) return arithmetic;
+    folded = this.resolveStoredAttributeDim(builder, node, vn);
+    return folded == null ? null : Collections.singleton(folded);
   }
 
   /**
