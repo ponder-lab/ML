@@ -24,6 +24,7 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ATAN;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ATAN2;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ATANH;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.BIDIRECTIONAL_LAYER_CALL;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.BINARY_CROSSENTROPY;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.BOOLEAN_MASK;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.BOSTON_HOUSING_X_TEST;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.BOSTON_HOUSING_X_TRAIN;
@@ -31,6 +32,7 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.BOSTON_HOUSING_Y
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.BOSTON_HOUSING_Y_TRAIN;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.BROADCAST_TO;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.CAST;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.CATEGORICAL_CROSSENTROPY;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.CEIL;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.CIFAR100_X_TEST;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.CIFAR100_X_TRAIN;
@@ -227,6 +229,7 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SOFTMAX_CROSS_EN
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SOFTPLUS;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SOFTSIGN;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_ADD;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_CATEGORICAL_CROSSENTROPY;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_CATEGORICAL_CROSSENTROPY_CALL;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_EYE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_FROM_DENSE;
@@ -741,6 +744,13 @@ public class TensorGeneratorFactory {
     if (isType(type, SOFTMAX_CROSS_ENTROPY_WITH_LOGITS.getDeclaringClass())
         || isType(type, SPARSE_SOFTMAX_CROSS_ENTROPY_WITH_LOGITS.getDeclaringClass()))
       return anchor.makeGenerator(SoftmaxCrossEntropy::new, SoftmaxCrossEntropy::new);
+
+    if (isType(type, CATEGORICAL_CROSSENTROPY.getDeclaringClass()))
+      return anchor.makeGenerator(KerasLossFunction::new, KerasLossFunction::new);
+    if (isType(type, BINARY_CROSSENTROPY.getDeclaringClass()))
+      return anchor.makeGenerator(BinaryKerasLossFunction::new, BinaryKerasLossFunction::new);
+    if (isType(type, SPARSE_CATEGORICAL_CROSSENTROPY.getDeclaringClass()))
+      return anchor.makeGenerator(SparseKerasLossFunction::new, SparseKerasLossFunction::new);
 
     if (isType(type, SPARSE_TENSOR.getDeclaringClass()))
       return anchor.makeGenerator(SparseTensor::new, SparseTensor::new);

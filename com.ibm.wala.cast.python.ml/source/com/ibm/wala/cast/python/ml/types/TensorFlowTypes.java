@@ -2865,6 +2865,48 @@ public class TensorFlowTypes extends PythonTypes {
   private static final String SPARSE_SOFTMAX_CROSS_ENTROPY_WITH_LOGITS_SIGNATURE =
       "tf.nn.sparse_softmax_cross_entropy_with_logits()";
 
+  /**
+   * https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/losses/categorical_crossentropy
+   * (wala/ML#1373).
+   */
+  public static final MethodReference CATEGORICAL_CROSSENTROPY =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader,
+              TypeName.string2TypeName("Ltensorflow/functions/categorical_crossentropy")),
+          AstMethodReference.fnSelector);
+
+  private static final String CATEGORICAL_CROSSENTROPY_SIGNATURE =
+      "tf.keras.losses.categorical_crossentropy()";
+
+  /**
+   * https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/losses/sparse_categorical_crossentropy
+   * (wala/ML#1373).
+   */
+  public static final MethodReference SPARSE_CATEGORICAL_CROSSENTROPY =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader,
+              TypeName.string2TypeName("Ltensorflow/functions/sparse_categorical_crossentropy")),
+          AstMethodReference.fnSelector);
+
+  private static final String SPARSE_CATEGORICAL_CROSSENTROPY_SIGNATURE =
+      "tf.keras.losses.sparse_categorical_crossentropy()";
+
+  /**
+   * https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/losses/binary_crossentropy
+   * (wala/ML#1373).
+   */
+  public static final MethodReference BINARY_CROSSENTROPY =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader,
+              TypeName.string2TypeName("Ltensorflow/functions/binary_crossentropy")),
+          AstMethodReference.fnSelector);
+
+  private static final String BINARY_CROSSENTROPY_SIGNATURE =
+      "tf.keras.losses.binary_crossentropy()";
+
   /** https://www.tensorflow.org/api_docs/python/tf/math/log. */
   public static final MethodReference LOG =
       MethodReference.findOrCreate(
@@ -3772,6 +3814,12 @@ public class TensorFlowTypes extends PythonTypes {
           Map.entry(
               SPARSE_SOFTMAX_CROSS_ENTROPY_WITH_LOGITS.getDeclaringClass(),
               SPARSE_SOFTMAX_CROSS_ENTROPY_WITH_LOGITS_SIGNATURE),
+          Map.entry(
+              CATEGORICAL_CROSSENTROPY.getDeclaringClass(), CATEGORICAL_CROSSENTROPY_SIGNATURE),
+          Map.entry(
+              SPARSE_CATEGORICAL_CROSSENTROPY.getDeclaringClass(),
+              SPARSE_CATEGORICAL_CROSSENTROPY_SIGNATURE),
+          Map.entry(BINARY_CROSSENTROPY.getDeclaringClass(), BINARY_CROSSENTROPY_SIGNATURE),
           Map.entry(LOG.getDeclaringClass(), LOG_SIGNATURE),
           Map.entry(REDUCE_SUM.getDeclaringClass(), REDUCE_SUM_SIGNATURE),
           Map.entry(MATMUL.getDeclaringClass(), MATMUL_SIGNATURE),
