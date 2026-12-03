@@ -381,4 +381,71 @@ public class TestDenseLayers extends AbstractTensorTest {
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
     test("tf2_test_dense_chain3.py", "consume", 1, 1, Map.of(2, Set.of(TENSOR_NONE_4_FLOAT32)));
   }
+
+  /**
+   * A {@code Dense} layer whose size is read from the environment: the size is a fixed runtime
+   * integer the analysis cannot compute, so the output's last axis is {@code Unresolved}, not the
+   * input's last axis (wala/ML#1112).
+   */
+  @Test
+  public void testDenseUnresolvedUnits()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_dense_unresolved_units.py",
+        "consume_env",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(new TensorType(FLOAT_32, asList(new NumericDim(2), UnresolvedDim.INSTANCE)))));
+  }
+
+  /**
+   * As {@link #testDenseUnresolvedUnits()}, with the size spread from a parsed configuration
+   * (wala/ML#1112).
+   */
+  @Test
+  public void testDenseConfigUnits()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_dense_unresolved_units.py",
+        "consume_config",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(
+                    FLOAT_32,
+                    asList(new NumericDim(2), new NumericDim(105), UnresolvedDim.INSTANCE)))));
+  }
+
+  /** Control: a literal size gives the output's last axis (wala/ML#1112). */
+  @Test
+  public void testDenseLiteralUnits()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_dense_unresolved_units.py",
+        "consume_literal",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(FLOAT_32, asList(new NumericDim(2), new NumericDim(4))))));
+  }
+
+  /**
+   * A program subclass of {@code Dense} that passes its size through {@code super().__init__(n)}.
+   * The analysis does not follow that call, so the size reads {@code Unresolved} rather than 4.
+   *
+   * <p>TODO: Resolve the size through {@code super().__init__(n)} (wala/ML#1112).
+   */
+  @Test(expected = AssertionError.class)
+  public void testDenseSubclassUnits()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_dense_unresolved_units.py",
+        "consume_sized",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(FLOAT_32, asList(new NumericDim(2), new NumericDim(4))))));
+  }
 }

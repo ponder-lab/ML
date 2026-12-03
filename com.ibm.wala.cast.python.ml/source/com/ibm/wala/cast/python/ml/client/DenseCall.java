@@ -13,6 +13,7 @@ import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
 import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
+import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import com.ibm.wala.cast.python.ssa.PythonInvokeInstruction;
 import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.classLoader.IField;
@@ -330,23 +331,23 @@ public class DenseCall extends TensorGenerator {
     if (inputShapes.isEmpty())
       return WorklistTypeResolver.active(builder) == null ? null : Collections.emptySet();
 
+    // A size the analysis cannot read is a fixed runtime integer, so its axis is `Unresolved`, as
+    // for a convolution's `filters` (wala/ML#1112).
     Set<Long> unitValues = this.getPossibleUnits(builder);
-    if (unitValues.isEmpty()) return inputShapes; // Preserve input shapes if units unknown.
+    Set<Dimension<?>> lastDims = HashSetFactory.make();
+    for (Long units : unitValues) if (units != null) lastDims.add(new NumericDim(units.intValue()));
+    if (lastDims.isEmpty()) lastDims.add(UnresolvedDim.INSTANCE);
 
     Set<List<Dimension<?>>> outputShapes = new HashSet<>();
     for (List<Dimension<?>> inputShape : inputShapes) {
       if (inputShape.isEmpty()) continue;
 
-      // For each possible value of 'units', set the last dimension of the output
-      // shape to that value.
-      for (Long units : unitValues)
-        if (units != null) {
-          // Create a new output shape based on the input shape, but with the last
-          // dimension set to 'units'.
-          List<Dimension<?>> outShape = new ArrayList<>(inputShape);
-          outShape.set(outShape.size() - 1, new NumericDim(units.intValue()));
-          outputShapes.add(outShape);
-        }
+      // For each possible size, set the last dimension of the output shape to it.
+      for (Dimension<?> lastDim : lastDims) {
+        List<Dimension<?>> outShape = new ArrayList<>(inputShape);
+        outShape.set(outShape.size() - 1, lastDim);
+        outputShapes.add(outShape);
+      }
     }
 
     return outputShapes;
