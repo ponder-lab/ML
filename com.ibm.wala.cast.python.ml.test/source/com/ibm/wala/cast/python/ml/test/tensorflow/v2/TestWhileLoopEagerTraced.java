@@ -439,4 +439,158 @@ public class TestWhileLoopEagerTraced extends AbstractTensorTest {
                     FLOAT_32,
                     asList(UnresolvedDim.INSTANCE, new NumericDim(5), new NumericDim(8))))));
   }
+
+  /**
+   * A namedtuple as the loop variables, read by a field's name after the loop: the loop returns a
+   * namedtuple of the same type, so the name reads the loop variable at its position
+   * (wala/ML#1379).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testNamedTupleField() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_named_field", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 3))));
+  }
+
+  /**
+   * A namedtuple as the loop variables, read by position after the loop.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testNamedTupleIndex() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_named_index", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 3))));
+  }
+
+  /**
+   * A namedtuple as the loop variables, unpacked after the loop.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testNamedTupleUnpacked()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_named_unpacked", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 3))));
+  }
+
+  /**
+   * A namedtuple loop variable the body grows, read by name after the loop: the name reads the
+   * joined loop variable, its initial {@code (0, 4)} and an {@code Unresolved} extent for its
+   * steps, where TensorFlow gives {@code (3, 4)}.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testNamedTupleGrowth() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_named_growth", 1, 1, Map.of(2, EAGER_GROWTH));
+  }
+
+  /**
+   * Two loop variables in a namedtuple, stacked after the loop: two elements, as TensorFlow's
+   * {@code (2, 2, 3)} has.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testNamedTupleStacked() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_named_stack", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 2, 3))));
+  }
+
+  /**
+   * A namedtuple as the one loop variable in a list, read by name after the loop.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testListedNamedTuple() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_listed_named", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 3))));
+  }
+
+  /**
+   * A namedtuple as the one loop variable in a list, whose field the body reads by name.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testBodyFieldRead() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_body_value", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 3))));
+  }
+
+  /**
+   * A dict as the one loop variable in a list, read by key after the loop.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testListedDict() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_keyed", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 3))));
+  }
+
+  /**
+   * A tensor as the loop variables, which TensorFlow rejects, so the call that follows never runs:
+   * the loop's result is the loop variables as they are, as a summary returning them would make it.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testTensorLoopVariables()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_bare", 1, 1, Map.of(2, Set.of(TensorType.of(INT_32))));
+  }
+
+  /**
+   * Loop variables in either of two namedtuple types whose fields are in swapped orders, read by
+   * name after the loop. The name reads both types' positions, each of which joins both types'
+   * fields, and the body's arithmetic over them adds more, beside TensorFlow's {@code (2, 3)} of
+   * {@code float32}.
+   *
+   * <p>TODO: Read the field at each type's position only, {@code (2, 3)} of {@code float32}
+   * (https://github.com/wala/ML/issues/1387).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testSwappedNamedTuples()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_swapped",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(UNKNOWN, 2, 3),
+                TensorType.of(UNKNOWN),
+                new TensorType(UNKNOWN, null),
+                TensorType.of(FLOAT_32, 2, 3),
+                TensorType.of(FLOAT_32),
+                new TensorType(FLOAT_32, null),
+                TensorType.of(FLOAT_64, 2, 3),
+                TensorType.of(FLOAT_64),
+                new TensorType(FLOAT_64, null),
+                TensorType.of(INT_32, 2, 3),
+                TensorType.of(INT_32),
+                new TensorType(INT_32, null))));
+  }
 }

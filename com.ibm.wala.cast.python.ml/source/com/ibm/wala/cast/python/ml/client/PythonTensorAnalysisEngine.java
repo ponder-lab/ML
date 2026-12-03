@@ -3460,7 +3460,11 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     CGNode node = allocation.getNode();
     IR ir = node.getIR();
     if (ir == null) return true;
-    SSANewInstruction allocated = ir.getNew(allocation.getSite());
+    // `IR.getNew` fails on a site its IR does not hold, as for an allocation a summary makes.
+    SSANewInstruction allocated = null;
+    for (SSAInstruction inst : ir.getInstructions())
+      if (inst instanceof SSANewInstruction n && n.getNewSite().equals(allocation.getSite()))
+        allocated = n;
     if (allocated == null) return true;
     SymbolTable symtab = ir.getSymbolTable();
     boolean written = false;

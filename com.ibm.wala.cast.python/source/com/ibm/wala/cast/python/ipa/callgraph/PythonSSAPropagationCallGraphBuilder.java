@@ -392,7 +392,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * list's value there, which past the positions the summary reads is the variable's initial value
    * alone, and a list the program appended to passes its appended contents on. Where the loop
    * variables may be lists of different lengths, the result is also each of those lists, as a
-   * summary returning them does, so no length is reported that a run does not have.
+   * summary returning them does, so no length is reported that a run does not have. A namedtuple's
+   * names read the result's positions, and loop variables that are neither a list, a tuple nor a
+   * namedtuple, which TensorFlow rejects, are the result as they are.
    *
    * @param type The loop's summary class.
    * @param loopVariablesParameter The position of the loop variables among its parameters, the
@@ -9649,7 +9651,10 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * (wala/ML#1379); see {@link #setLoopResult}. The loop variables' points-to set is this
    * operator's input; each list or tuple arriving there passes its appended contents on, and its
    * catalog's positions arrive through a {@link LoopPositionsOperator}, and its appended or
-   * operation contents pass on as they are. Equal for the same result.
+   * operation contents pass on as they are. A namedtuple's positions pass on as a tuple's do, and
+   * its names too, as TensorFlow returns one of its type, so a field read by name reads the loop
+   * variable at its position. Loop variables of any other kind, which TensorFlow rejects, are the
+   * result as they are, as a summary returning them would make it. Equal for the same result.
    */
   final class LoopResultOperator extends UnaryOperator<PointsToSetVariable> {
     private final CGNode node;
@@ -9661,6 +9666,12 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
 
     /** Whether the result is also the loop variables, as their lengths differ. */
     private boolean passedThrough;
+
+    /**
+     * Whether the result is also the loop variables, as they may be neither a list, a tuple nor a
+     * namedtuple.
+     */
+    private boolean passedOthers;
 
     private LoopResultOperator(CGNode node, InstanceKey result, PointerKey loopVariables) {
       this.node = node;
@@ -9683,8 +9694,32 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
                 InstanceKey source = getSystem().getInstanceKey(i);
                 if (source.concreteType() == null) return;
                 TypeReference type = source.concreteType().getReference();
-                if (!type.equals(PythonTypes.list) && !type.equals(PythonTypes.tuple)) return;
+                if (!type.equals(PythonTypes.list)
+                    && !type.equals(PythonTypes.tuple)
+                    && !type.equals(NAMED_TUPLE_INSTANCE)) {
+                  if (!passedOthers) {
+                    passedOthers = true;
+                    logger.fine(
+                        () ->
+                            "wala/ML#1379 the loop variables of "
+                                + node
+                                + " may be "
+                                + source
+                                + ", neither a list, a tuple nor a namedtuple, so its result is"
+                                + " also the loop variables.");
+                    // An assignment, not the key alone, so what flows to the loop variables, such
+                    // as a tensor's type, flows on to the result.
+                    getSystem()
+                        .newConstraint(
+                            factory.getPointerKeyForReturnValue(node),
+                            assignOperator,
+                            loopVariables);
+                  }
+                  return;
+                }
                 if (positions.putIfAbsent(source, HashSetFactory.make()) != null) return;
+                // A namedtuple's names, as they arrive, read the result's positions.
+                if (type.equals(NAMED_TUPLE_INSTANCE)) copyNamedTupleNames(source, result);
                 logger.fine(
                     () -> "Giving the loop result " + result + " the positions of " + source + ".");
                 // A list the program appended to, or built by an operation such as a repetition,
