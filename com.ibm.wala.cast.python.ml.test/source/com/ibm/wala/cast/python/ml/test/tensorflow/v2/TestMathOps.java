@@ -1224,14 +1224,9 @@ public class TestMathOps extends AbstractTensorTest {
   }
 
   /**
-   * Sibling of {@link #testWhere()} that exercises the union-over-{@code x}-and-{@code y} path with
-   * broadcast-compatible different shapes: {@code x} is {@code (3,)} float32 and {@code y} is
-   * {@code (2, 3)} float32. The runtime broadcast result is {@code (2, 3)}; the static analysis
-   * unions the two operand shapes to {@code {(3,), (2, 3)}}, which is sound but imprecise.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/482; once broadcast-shape composition lands, tighten
-   * this assertion from the union {@code {TENSOR_3_FLOAT32, TENSOR_2_3_FLOAT32}} to the precise
-   * {@code TENSOR_2_3_FLOAT32}.
+   * Sibling of {@link #testWhere()} with broadcast-compatible different shapes: {@code x} is {@code
+   * (3,)} float32 and {@code y} is {@code (2, 3)} float32, so the result is their broadcast, {@code
+   * (2, 3)} (wala/ML#482).
    *
    * @throws ClassHierarchyException if the class hierarchy cannot be built.
    * @throws IllegalArgumentException if the input fixture is malformed.
@@ -1241,12 +1236,7 @@ public class TestMathOps extends AbstractTensorTest {
   @Test
   public void testWhereBroadcast()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    test(
-        "tf2_test_where_broadcast.py",
-        "f",
-        1,
-        1,
-        Map.of(2, Set.of(TENSOR_3_FLOAT32, TENSOR_2_3_FLOAT32)));
+    test("tf2_test_where_broadcast.py", "f", 1, 1, Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
   }
 
   /**

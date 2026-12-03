@@ -244,6 +244,7 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SQUARE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SQUEEZE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.STACK;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.STOP_GRADIENT;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.STRATEGY_REDUCE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.STRINGS_SPLIT;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.STRINGS_TO_HASH_BUCKET;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.STRINGS_TO_HASH_BUCKET_FAST;
@@ -717,6 +718,8 @@ public class TensorGeneratorFactory {
       return anchor.makeGenerator(ReduceAny::new, ReduceAny::new);
     if (isType(type, IS_NAN.getDeclaringClass()))
       return anchor.makeGenerator(IsNan::new, IsNan::new);
+    if (isType(type, STRATEGY_REDUCE.getDeclaringClass()))
+      return anchor.makeGenerator(StrategyReduce::new, StrategyReduce::new);
     if (isType(type, LOGICAL_NOT.getDeclaringClass()))
       return anchor.makeGenerator(LogicalNot::new, LogicalNot::new);
     if (isType(type, REDUCE_SUM.getDeclaringClass()))
