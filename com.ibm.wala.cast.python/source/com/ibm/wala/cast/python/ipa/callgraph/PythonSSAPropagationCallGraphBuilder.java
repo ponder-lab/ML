@@ -375,6 +375,35 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   }
 
   /**
+   * The summary class of a loop whose result is a new list holding each loop variable's last value
+   * (wala/ML#1379), or {@code null} when no client names one; see {@link #setLoopResult}.
+   */
+  private TypeReference loopResultType;
+
+  /** The position of the loop variables among the parameters of {@link #loopResultType}. */
+  private int loopVariablesParameter;
+
+  /**
+   * Names the summary class of a loop whose result is a new list of its loop variables' last values
+   * (wala/ML#1379). The summary allocates the list and writes each variable it reads into the
+   * position it read it from, up to the number of positions it reads; this gives the list the
+   * positions the call's loop variables have instead, so an operation over the whole result counts
+   * the call's variables, not the summary's writes. A position past those the summary reads holds
+   * the variable's initial value, and a list the program appended to passes its appended contents
+   * on. Where the loop variables may be lists of different lengths, the result is also each of
+   * those lists, as a summary returning them does, so no length is reported that a run does not
+   * have.
+   *
+   * @param type The loop's summary class.
+   * @param loopVariablesParameter The position of the loop variables among its parameters, the
+   *     summary's receiver counted.
+   */
+  public void setLoopResult(TypeReference type, int loopVariablesParameter) {
+    this.loopResultType = type;
+    this.loopVariablesParameter = loopVariablesParameter;
+  }
+
+  /**
    * The type names of the modules of the libraries whose objects multiply elementwise, such as an
    * array library's, whose objects' type names begin with it: a list times one of them is that
    * object's multiplication rather than the list's repetition ({@link ListOperationOperator}).
@@ -1480,6 +1509,19 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
      */
     @Override
     public void visitNew(SSANewInstruction instruction) {
+      if (isLoopResult(instruction)) {
+        super.visitNew(instruction);
+        InstanceKey result = getInstanceKeyForAllocation(instruction.getNewSite());
+        IR summary = node.getIR();
+        if (result == null
+            || summary == null
+            || summary.getNumberOfParameters() <= getBuilder().loopVariablesParameter) return;
+        int loopVariables = summary.getParameter(getBuilder().loopVariablesParameter);
+        system.newSideEffect(
+            getBuilder().new LoopResultOperator(node, result, getPointerKeyForLocal(loopVariables)),
+            getPointerKeyForLocal(loopVariables));
+        return;
+      }
       if (isCountAllocation(instruction)) {
         getBuilder()
             .addCountConstraints(
@@ -1563,7 +1605,49 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         return;
       }
       if (putExcluding(instruction)) return;
+      if (putLoopResult(instruction)) return;
       super.visitPut(instruction);
+    }
+
+    /**
+     * Whether an allocation is the list a loop's summary returns as the loop's result
+     * (wala/ML#1379); see {@link PythonSSAPropagationCallGraphBuilder#setLoopResult}.
+     *
+     * @param instruction The allocation.
+     * @return {@code true} iff it is such a list.
+     */
+    private boolean isLoopResult(SSANewInstruction instruction) {
+      TypeReference loop = getBuilder().loopResultType;
+      return loop != null
+          && node.getMethod().getDeclaringClass().getReference().equals(loop)
+          && instruction.getNewSite().getDeclaredType().equals(PythonTypes.list);
+    }
+
+    /**
+     * Constrains a loop summary's write of a loop variable into its result (wala/ML#1379) as any
+     * field write is, but names no position in the result's catalog: the result's positions are
+     * those of the call's loop variables, which {@link LoopResultOperator} names, not every
+     * position the summary writes.
+     *
+     * @param instruction The field write.
+     * @return {@code true} iff the write was constrained here; otherwise the caller constrains it
+     *     as any other.
+     */
+    private boolean putLoopResult(SSAPutInstruction instruction) {
+      if (instruction.isStatic()
+          || !(du.getDef(instruction.getRef()) instanceof SSANewInstruction allocation)
+          || !isLoopResult(allocation)) return false;
+      IField f = getClassHierarchy().resolveField(instruction.getDeclaredField());
+      InstanceKey result = getInstanceKeyForAllocation(allocation.getNewSite());
+      if (f == null || result == null) return false;
+      system.findOrCreateIndexForInstanceKey(result);
+      PointerKey field = getPointerKeyForInstanceField(result, f);
+      int value = instruction.getVal();
+      if (contentsAreInvariant(symbolTable, du, value)) {
+        system.recordImplicitPointsToSet(getPointerKeyForLocal(value));
+        for (InstanceKey key : getInvariantContents(value)) system.newConstraint(field, key);
+      } else system.newConstraint(field, assignOperator, getPointerKeyForLocal(value));
+      return true;
     }
 
     /**
@@ -9558,6 +9642,186 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         for (InstanceKey constant : constants) getSystem().newConstraint(slot, constant);
       else getSystem().newConstraint(slot, assignOperator, getPointerKeyForLocal(this.caller, src));
     }
+  }
+
+  /**
+   * Gives a loop's result list the positions of each list or tuple its loop variables may be
+   * (wala/ML#1379); see {@link #setLoopResult}. The loop variables' points-to set is this
+   * operator's input; each list or tuple arriving there passes its appended contents on, and its
+   * catalog's positions arrive through a {@link LoopPositionsOperator}, and its appended or
+   * operation contents pass on as they are. Equal for the same result.
+   */
+  final class LoopResultOperator extends UnaryOperator<PointsToSetVariable> {
+    private final CGNode node;
+    private final InstanceKey result;
+    private final PointerKey loopVariables;
+
+    /** The positions each list or tuple the loop variables may be has named so far. */
+    private final Map<InstanceKey, Set<Integer>> positions = HashMapFactory.make();
+
+    /** Whether the result is also the loop variables, as their lengths differ. */
+    private boolean passedThrough;
+
+    private LoopResultOperator(CGNode node, InstanceKey result, PointerKey loopVariables) {
+      this.node = node;
+      this.result = result;
+      this.loopVariables = loopVariables;
+    }
+
+    @Override
+    public byte evaluate(PointsToSetVariable lhs, PointsToSetVariable rhs) {
+      if (rhs.getValue() == null) return NOT_CHANGED;
+      AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
+      List<IField> contents = new ArrayList<>();
+      for (String name : List.of(LIST_APPEND_CONTENTS_FIELD, LIST_OPERATION_CONTENTS_FIELD)) {
+        IField field = resolveRootField(getClassHierarchy(), name);
+        if (field != null) contents.add(field);
+      }
+      rhs.getValue()
+          .foreach(
+              i -> {
+                InstanceKey source = getSystem().getInstanceKey(i);
+                if (source.concreteType() == null) return;
+                TypeReference type = source.concreteType().getReference();
+                if (!type.equals(PythonTypes.list) && !type.equals(PythonTypes.tuple)) return;
+                if (positions.putIfAbsent(source, HashSetFactory.make()) != null) return;
+                logger.fine(
+                    () -> "Giving the loop result " + result + " the positions of " + source + ".");
+                // A list the program appended to, or built by an operation such as a repetition,
+                // has its elements in contents, not at positions.
+                for (IField field : contents)
+                  getSystem()
+                      .newConstraint(
+                          factory.getPointerKeyForInstanceField(result, field),
+                          assignOperator,
+                          factory.getPointerKeyForInstanceField(source, field));
+                getSystem()
+                    .newSideEffect(
+                        new LoopPositionsOperator(this, source),
+                        factory.getPointerKeyForObjectCatalog(source));
+              });
+      return NOT_CHANGED;
+    }
+
+    /**
+     * Names a position of one list or tuple the loop variables may be in the result's catalog, and
+     * gives the result's field there that list's initial value, which is what the loop passes on
+     * past the positions its summary reads. Where the loop variables' lists differ in length, the
+     * result is also those lists, as a summary returning them would make it. The lengths are
+     * compared as the positions arrive, so a list whose catalog is still filling can set this off
+     * although its final length equals the others': sound, but imprecise in a way that depends on
+     * the order the solver delivers them, so the log names the lists and positions that set it off.
+     *
+     * @param source The list or tuple.
+     * @param name The catalog's key naming the position.
+     * @param position The position.
+     */
+    private void named(InstanceKey source, ConstantKey<?> name, int position) {
+      positions.get(source).add(position);
+      AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
+      getSystem().newConstraint(factory.getPointerKeyForObjectCatalog(result), name);
+      IField field = resolveRootField(getClassHierarchy(), String.valueOf(position));
+      if (field != null)
+        getSystem()
+            .newConstraint(
+                factory.getPointerKeyForInstanceField(result, field),
+                assignOperator,
+                factory.getPointerKeyForInstanceField(source, field));
+      if (!passedThrough && positions.values().stream().distinct().count() > 1) {
+        passedThrough = true;
+        Map<InstanceKey, Set<Integer>> lengths = Map.copyOf(positions);
+        logger.fine(
+            () ->
+                "wala/ML#1379 the loop variables of "
+                    + node
+                    + " may be lists of different lengths, "
+                    + lengths
+                    + ", so its result is also those lists.");
+        getSystem()
+            .newConstraint(
+                factory.getPointerKeyForReturnValue(node), assignOperator, loopVariables);
+      }
+    }
+
+    @Override
+    public int hashCode() {
+      return node.hashCode() * 31 + result.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof LoopResultOperator other
+          && node.equals(other.node)
+          && result.equals(other.result);
+    }
+
+    @Override
+    public String toString() {
+      return "loop result positions of " + result;
+    }
+  }
+
+  /**
+   * Passes the positions one list or tuple's catalog names on to a loop's result (wala/ML#1379);
+   * see {@link LoopResultOperator}. Equal for the same result and list.
+   */
+  private final class LoopPositionsOperator extends UnaryOperator<PointsToSetVariable> {
+    private final LoopResultOperator owner;
+    private final InstanceKey source;
+
+    /** The positions passed on so far. */
+    private final Set<Integer> named = HashSetFactory.make();
+
+    private LoopPositionsOperator(LoopResultOperator owner, InstanceKey source) {
+      this.owner = owner;
+      this.source = source;
+    }
+
+    @Override
+    public byte evaluate(PointsToSetVariable lhs, PointsToSetVariable catalog) {
+      if (catalog.getValue() == null) return NOT_CHANGED;
+      catalog
+          .getValue()
+          .foreach(
+              c -> {
+                // A catalog also names attributes; only an integer names a position.
+                if (!(getSystem().getInstanceKey(c) instanceof ConstantKey<?> name)) return;
+                Integer position = loopPosition(name.getValue());
+                if (position != null && named.add(position)) owner.named(source, name, position);
+              });
+      return NOT_CHANGED;
+    }
+
+    @Override
+    public int hashCode() {
+      return owner.hashCode() * 31 + source.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof LoopPositionsOperator other
+          && owner.equals(other.owner)
+          && source.equals(other.source);
+    }
+
+    @Override
+    public String toString() {
+      return "loop result positions of " + owner.result + " from " + source;
+    }
+  }
+
+  /**
+   * The position a catalog key names, if it names one: an integer, or a string of digits.
+   *
+   * @param value The catalog key's value.
+   * @return The position, or {@code null} where the key names none.
+   */
+  private static Integer loopPosition(Object value) {
+    if (value instanceof Integer || value instanceof Long || value instanceof Short)
+      return ((Number) value).intValue();
+    if (value instanceof String s && !s.isEmpty() && s.chars().allMatch(Character::isDigit))
+      return Integer.parseInt(s);
+    return null;
   }
 
   private static IField resolveRootField(IClassHierarchy cha, String name) {

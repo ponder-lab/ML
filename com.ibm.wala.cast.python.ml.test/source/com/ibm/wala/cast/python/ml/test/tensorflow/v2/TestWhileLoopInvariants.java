@@ -30,18 +30,16 @@ public class TestWhileLoopInvariants extends AbstractTensorTest {
   /** The accumulator's initial value. */
   private static final TensorType TENSOR_0_4_FLOAT32 = TensorType.of(FLOAT_32, 0, 4);
 
-  /** The accumulator after one iteration. */
-  private static final TensorType TENSOR_1_4_FLOAT32 = TensorType.of(FLOAT_32, 1, 4);
-
   /**
-   * The accumulator's eager iterations past the first, whose extents the body's seed doesn't show.
+   * The accumulator's eager iterations, whose extents the body's seed shows only one step of. The
+   * first step is a value of this, so it is not a member of its own (wala/ML#1379).
    */
   private static final TensorType TENSOR_UNRESOLVED_4_FLOAT32 =
       new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(4)));
 
   /** The eager readings of a growing accumulator. */
   private static final Set<TensorType> EAGER_GROWTH =
-      Set.of(TENSOR_0_4_FLOAT32, TENSOR_1_4_FLOAT32, TENSOR_UNRESOLVED_4_FLOAT32);
+      Set.of(TENSOR_0_4_FLOAT32, TENSOR_UNRESOLVED_4_FLOAT32);
 
   /** The accumulator's type where the invariant leaves its first axis {@code None}. */
   private static final TensorType TENSOR_NONE_4_DYNAMIC_FLOAT32 =
@@ -190,18 +188,22 @@ public class TestWhileLoopInvariants extends AbstractTensorTest {
   }
 
   /**
-   * The loop's result is still the loop variables as passed, so it reads the initial extent of 0
-   * where TensorFlow gives {@code (3, 4)}.
-   *
-   * <p>TODO: Type the loop's result as the invariant gives it (wala/ML#1379).
+   * The loop's result, each loop variable's last value (wala/ML#1379): the initial extent of 0 for
+   * a loop that does not run, an {@code Unresolved} extent for one run eagerly, as TensorFlow's
+   * {@code (3, 4)} is, and the invariant's {@code None} where it may run traced.
    *
    * @throws ClassHierarchyException if the class hierarchy cannot be built.
    * @throws CancelException if the analysis is cancelled.
    * @throws IOException if the input fixture cannot be read.
    */
-  @Test(expected = AssertionError.class)
+  @Test
   public void testResult() throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "consume_result", 1, 1, Map.of(2, Set.of(TENSOR_NONE_4_DYNAMIC_FLOAT32)));
+    test(
+        FILE,
+        "consume_result",
+        1,
+        1,
+        Map.of(2, union(EAGER_GROWTH, TENSOR_NONE_4_DYNAMIC_FLOAT32)));
   }
 
   /**

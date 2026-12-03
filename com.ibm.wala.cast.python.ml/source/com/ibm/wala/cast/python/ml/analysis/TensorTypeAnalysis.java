@@ -1278,9 +1278,13 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
            * initial values and the body's returns have delivered, whichever arrives first: the
            * initial members as they are, and each returned member that no initial member equals
            * joined with every initial member of its rank, which it may have grown from, so that two
-           * callers' initial values are not joined with each other. Where the loop may run traced,
-           * every member is also relaxed to the invariant. Monotone, like {@code RefineShapeOp}: a
-           * member is added, never discarded. Origins flow as {@code RefineShapeOp}'s do.
+           * callers' initial values are not joined with each other. A returned member no initial
+           * member of its rank has arrived for is held back, not added as it is: added before its
+           * initial value, it would stay beside the joined member that covers it, as states only
+           * grow. One that never pairs is restored after the solve ({@link
+           * TensorTypeAnalysis#restoreUnpairedLoopReturns}). Where the loop may run traced, every
+           * member is also relaxed to the invariant. Monotone, like {@code RefineShapeOp}: a member
+           * is added, never discarded. Origins flow as {@code RefineShapeOp}'s do.
            */
           final class LoopVariableOp extends UnaryOperator<TensorVariable> {
             private final LoopVariable variable;
@@ -1312,15 +1316,10 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
                 read.addAll(initial);
                 for (TensorType b : returned) {
                   if (initial.contains(b)) continue;
-                  boolean joined = false;
                   for (TensorType m : initial) {
                     TensorType w = LoopVariable.widen(m, b);
-                    if (w != null) {
-                      read.add(w);
-                      joined = true;
-                    }
+                    if (w != null) read.add(w);
                   }
-                  if (!joined) read.add(b);
                 }
                 if (this.variable.invariant() != null) {
                   Set<TensorType> relaxed = HashSetFactory.make();
@@ -2508,6 +2507,53 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       Set<TensorOrigin> seedOrigins = origins.get(entry.getKey());
       if (seedOrigins != null) restored |= out.origins.addAll(seedOrigins);
       if (restored) {
+        changedVariable(out);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /**
+   * Restores, on each loop variable's read, each member the body returns that no initial member of
+   * its rank, dtype and layout reached by the end of the solve (wala/ML#1379): {@code
+   * LoopVariableOp} holds such a member back so that it is not added before the initial value it
+   * joins with, and one that never pairs is what the loop passes on as it is. Relaxed to the
+   * variable's invariant where it has one. Callers re-run {@link #solve} afterward so the restored
+   * members propagate.
+   *
+   * @param loopVariables The loop variables' reads, each mapped to how it is read.
+   * @return Whether any member was restored.
+   */
+  public boolean restoreUnpairedLoopReturns(Map<PointsToSetVariable, LoopVariable> loopVariables) {
+    boolean changed = false;
+    Graph<PointsToSetVariable> graph = getProblem().getFlowGraph();
+    for (Map.Entry<PointsToSetVariable, LoopVariable> entry : loopVariables.entrySet()) {
+      PointsToSetVariable read = entry.getKey();
+      LoopVariable variable = entry.getValue();
+      TensorVariable out = getOut(read);
+      if (out == null || !graph.containsNode(read)) continue;
+      Set<TensorType> initial = HashSetFactory.make();
+      for (Iterator<PointsToSetVariable> it = graph.getPredNodes(read); it.hasNext(); ) {
+        PointsToSetVariable predecessor = it.next();
+        if (variable.bodyReturns().contains(predecessor)) continue;
+        TensorVariable state = getOut(predecessor);
+        if (state != null && state.state != null) initial.addAll(state.state);
+      }
+      Set<TensorType> restored = HashSetFactory.make();
+      for (PointsToSetVariable returned : variable.bodyReturns()) {
+        TensorVariable state = getOut(returned);
+        if (state == null || state.state == null) continue;
+        for (TensorType b : state.state) {
+          if (initial.contains(b)) continue;
+          if (initial.stream().anyMatch(m -> LoopVariable.widen(m, b) != null)) continue;
+          restored.add(b);
+          if (variable.invariant() != null) restored.add(variable.invariant().relax(b));
+        }
+      }
+      if (restored.isEmpty()) continue;
+      if (out.state == null) out.state = HashSetFactory.make();
+      if (out.state.addAll(restored)) {
         changedVariable(out);
         changed = true;
       }

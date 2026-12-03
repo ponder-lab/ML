@@ -23,18 +23,19 @@ public class TestWhileLoopEagerTraced extends AbstractTensorTest {
 
   private static final String FILE = "tf2_test_while_loop_eager_traced.py";
 
-  /** The eager readings of an accumulator that grows from {@code (0, 4)} by a row per iteration. */
+  /**
+   * The eager readings of an accumulator that grows from {@code (0, 4)} by a row per iteration: its
+   * initial value, and an {@code Unresolved} extent for the steps, the first among them.
+   */
   private static final Set<TensorType> EAGER_GROWTH =
       Set.of(
           TensorType.of(FLOAT_32, 0, 4),
-          TensorType.of(FLOAT_32, 1, 4),
           new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(4))));
 
   /** The readings of the same accumulator where the loop may run traced, with the invariant's. */
   private static final Set<TensorType> TRACED_GROWTH =
       Set.of(
           TensorType.of(FLOAT_32, 0, 4),
-          TensorType.of(FLOAT_32, 1, 4),
           new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(4))),
           new TensorType(FLOAT_32, asList(DynamicDim.INSTANCE, new NumericDim(4))));
 
@@ -52,8 +53,8 @@ public class TestWhileLoopEagerTraced extends AbstractTensorTest {
   }
 
   /**
-   * An accumulator a loop run eagerly grows: its initial value, its first step, and an {@code
-   * Unresolved} extent for the steps past it, with no {@code Dynamic} member from the invariant.
+   * An accumulator a loop run eagerly grows: its initial value and an {@code Unresolved} extent for
+   * its steps, with no {@code Dynamic} member from the invariant.
    *
    * @throws ClassHierarchyException if the class hierarchy cannot be built.
    * @throws CancelException if the analysis is cancelled.
@@ -179,5 +180,212 @@ public class TestWhileLoopEagerTraced extends AbstractTensorTest {
   @Test
   public void testRunEagerlyGrowth() throws ClassHierarchyException, CancelException, IOException {
     test(FILE, "consume_run_eagerly_growth", 1, 1, Map.of(2, EAGER_GROWTH));
+  }
+
+  /**
+   * A loop's result unpacked into names, as a sampler's is (wala/ML#1379): the count is a scalar.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testUnpackedCount() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_unpacked_count", 1, 1, Map.of(2, Set.of(TensorType.of(INT_32))));
+  }
+
+  /**
+   * The unpacked result's samples, which keep their shape: exactly {@code (2, 1)}.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testUnpackedSamples() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_unpacked_prev", 1, 1, Map.of(2, Set.of(TensorType.of(INT_32, 2, 1))));
+  }
+
+  /**
+   * The unpacked result's output, which grows by a sample per iteration: its initial {@code (2, 1)}
+   * and an {@code Unresolved} extent for its steps, where TensorFlow gives {@code (2, 4)}.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testUnpackedOutput() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_unpacked_output",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(INT_32, 2, 1),
+                new TensorType(INT_32, asList(new NumericDim(2), UnresolvedDim.INSTANCE)))));
+  }
+
+  /**
+   * A loop's result iterated: each element is one loop variable's last value.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testIteratedResult() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_iterated",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_32), TensorType.of(INT_32, 2, 1))));
+  }
+
+  /**
+   * A two-variable loop's result stacked: two elements, as TensorFlow's {@code (2, 2, 3)} has, not
+   * one per position the loop's summary writes.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testStackedResult() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_stacked", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 2, 3))));
+  }
+
+  /**
+   * A two-variable loop's result concatenated: {@code (4, 3)}, from its two elements.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testConcatenatedResult()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_concatenated", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 4, 3))));
+  }
+
+  /**
+   * Loop variables that are a list of two or of three, in one call: a result of two or three,
+   * stacked.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testEitherLength() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_either",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 2, 3), TensorType.of(FLOAT_32, 3, 2, 3))));
+  }
+
+  /**
+   * Two calls, one of two loop variables and one of three: each result stacks its own count.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testTwoCallLengths() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_two_sites",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 2, 3), TensorType.of(FLOAT_32, 3, 2, 3))));
+  }
+
+  /**
+   * Nine loop variables, one more than the loop's summary passes the condition and the body: the
+   * result still has nine, stacked.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testNineStacked() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_nine", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 9, 2, 3))));
+  }
+
+  /**
+   * Nine loop variables: the ninth element of the result.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testNinthElement() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_ninth", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 3))));
+  }
+
+  /**
+   * Loop variables made by repeating a list, whose elements are its contents rather than positions:
+   * an element of the unpacked result is {@code (2, 3)}.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testRepeatedElement() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_repeated", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 3))));
+  }
+
+  /**
+   * A body that returns a value of another rank than the loop variable's initial one, which an
+   * unknown-rank invariant allows: the initial {@code (3,)} and the body's {@code (2, 2)}, which no
+   * initial value pairs with and which is kept after the solve, as TensorFlow gives it.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testRankChange() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_rank_change",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3), TensorType.of(FLOAT_32, 2, 2))));
+  }
+
+  /**
+   * Eight loop variables, unpacked, with the growing accumulator passed on to another function, as
+   * a streaming decoder's feature loop does: its initial {@code (0, 5, 8)} and an {@code
+   * Unresolved} extent for its steps, where TensorFlow gives {@code (3, 5, 8)}.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testCalleeOfUnpackedResult()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_decoded",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(FLOAT_32, 0, 5, 8),
+                new TensorType(
+                    FLOAT_32,
+                    asList(UnresolvedDim.INSTANCE, new NumericDim(5), new NumericDim(8))))));
   }
 }
