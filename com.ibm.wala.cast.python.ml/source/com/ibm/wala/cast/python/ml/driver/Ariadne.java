@@ -305,7 +305,7 @@ public class Ariadne {
                 if (uriTextPairs.containsKey(uri)) {
                   System.err.println("WARNING: ignoring repeated filename: " + fileName);
                 } else {
-                  uriTextPairs.put(fileName, text);
+                  uriTextPairs.put(uri, text);
                 }
               } catch (IOException e) {
                 System.err.println("Failed to read file: " + fileName);

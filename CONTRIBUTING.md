@@ -60,6 +60,40 @@ You must install the `jython-dev.jar` to your local maven repository.
 
 Build and install to your local Maven repo: `mvn install`
 
+## Running the Ariadne Standalone CLI
+
+After completing the build steps above, run `mvn package` from the repository root.
+The resulting executable JAR is
+`com.ibm.wala.cast.python.ml/target/com.ibm.wala.cast.python.ml-<version>-fat.jar`,
+where `<version>` is the current Maven project version. Its main class is
+`com.ibm.wala.cast.python.ml.driver.Ariadne`.
+
+Run `java -jar` with that JAR and pass Python input files after `--`. File
+paths are relative to the directory where you run the command. For example,
+save this as `my_shape_mistake.py` in the repository root:
+
+```python
+import tensorflow as tf
+
+tensor = tf.ones([2, 3])
+result = tf.reshape(tensor, [4, 2])
+```
+
+Then, from the repository root, run:
+
+```bash
+java -jar com.ibm.wala.cast.python.ml/target/com.ibm.wala.cast.python.ml-0.52.123-SNAPSHOT-fat.jar --mode linter --format pretty --related 0 -- my_shape_mistake.py
+```
+
+Ariadne reports `Cannot reshape float32[2][3] to float32[4][2]`.
+Replace `0.52.123-SNAPSHOT` with the version produced by your build if it differs.
+
+Use `--help` to see all options. The options are `--mode` (default `linter`;
+also `server`, `daemon`, `client`, and `stdio`), `--port` (for network modes),
+`--format` (`pretty` or `json`), `--severity`, `--related` (maximum number of
+related items), and `--help`. The formatting, severity, and related-item
+options apply to linter mode.
+
 ## Cutting a Release
 
 Releases are cut by a maintainer via a dispatched workflow. See [`RELEASING.md`](RELEASING.md).
