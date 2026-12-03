@@ -60,4 +60,16 @@ public class KerasConcatenate extends Concat {
   protected int getDefaultAxis() {
     return KERAS_DEFAULT_AXIS;
   }
+
+  /**
+   * Never: a Keras layer casts floating-point inputs to its compute dtype, so two {@code float64}
+   * inputs concatenate to {@code float32} where {@code tf.concat} keeps {@code float64}
+   * (wala/ML#1382).
+   *
+   * @return {@code false}.
+   */
+  @Override
+  protected boolean joinsElementsOfItsDType() {
+    return false;
+  }
 }

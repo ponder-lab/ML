@@ -1,0 +1,68 @@
+{
+  "types": [
+    {
+      "module": "concat_axis.py",
+      "function": "annotated",
+      "variable": "loaded",
+      "dtype": "float32",
+      "shape": "2 36 2",
+      "attribution": "The pickled batch is a (2, 36, 2) float32 array."
+    },
+    {
+      "module": "concat_axis.py",
+      "function": "annotated_swapped",
+      "variable": "loaded",
+      "dtype": "float32",
+      "shape": "2 36 2",
+      "attribution": "The pickled batch is a (2, 36, 2) float32 array."
+    },
+    {
+      "module": "concat_axis.py",
+      "function": "two_sizes",
+      "variable": "first",
+      "dtype": "float32",
+      "shape": "2 36 2",
+      "attribution": "The pickled batch is a (2, 36, 2) float32 array."
+    },
+    {
+      "module": "concat_axis.py",
+      "function": "two_sizes",
+      "variable": "second",
+      "dtype": "float32",
+      "shape": "2 48 2",
+      "attribution": "The pickled batch is a (2, 48, 2) float32 array."
+    },
+    {
+      "module": "concat_axis.py",
+      "function": "disagreeing",
+      "variable": "loaded",
+      "dtype": "float32",
+      "shape": "2 36 2",
+      "attribution": "The pickled batch is a (2, 36, 2) float32 array."
+    },
+    {
+      "module": "concat_axis.py",
+      "function": "disagreeing",
+      "variable": "wide",
+      "dtype": "float32",
+      "shape": "2 48 3",
+      "attribution": "The pickled batch is a (2, 48, 3) float32 array."
+    },
+    {
+      "module": "concat_axis.py",
+      "function": "unknown_dtype",
+      "variable": "loaded",
+      "dtype": "float32",
+      "shape": "2 36 2",
+      "attribution": "The pickled batch is a (2, 36, 2) float32 array."
+    },
+    {
+      "module": "concat_axis.py",
+      "function": "direct",
+      "variable": "p",
+      "dtype": "float32",
+      "shape": "2 36 2",
+      "attribution": "The configuration gives n as 36."
+    }
+  ]
+}
