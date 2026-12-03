@@ -1355,9 +1355,10 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    * {@code ? of unknown} in every context. With {@code tf.math.logical_not} modeled (wala/ML#1374),
    * the mask keeps its rank, and so does everything it reaches: {@code _train_step}'s full {@code
    * tf.reduce_mean} is a scalar, and {@code _test_step} passes {@code get_loss}'s per-sequence
-   * result, rank 1. That result also reads two rank-2 members, which TensorFlow does not give,
-   * carried from the loss call's own extra members. The distributed steps' {@code strategy.reduce}
-   * has no summary (wala/ML#111), so their {@code mean_loss} contributes nothing.
+   * result, rank 1. The loss call reads its predictions per calling context, so no member of
+   * another tensor sharing their allocation reaches it (wala/ML#1381). The distributed steps'
+   * {@code strategy.reduce} has no summary (wala/ML#111), so their {@code mean_loss} contributes
+   * nothing.
    */
   @Test
   public void testGpt2GetPerplexityVendored()
@@ -1381,10 +1382,7 @@ public class TestCorpusFixtures extends AbstractTensorTest {
             Set.of(
                 new TensorType(FLOAT_32, asList()),
                 new TensorType(FLOAT_32, asList(new NumericDim(32))),
-                new TensorType(FLOAT_32, asList(new SymbolicDim("?"))),
-                new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE)),
-                new TensorType(FLOAT_32, asList(new NumericDim(32), DynamicDim.INSTANCE)),
-                new TensorType(FLOAT_32, asList(new SymbolicDim("?"), DynamicDim.INSTANCE)))));
+                new TensorType(FLOAT_32, asList(new SymbolicDim("?"))))));
   }
 
   /**
