@@ -69,6 +69,16 @@ def consume_repeated(v):
     return v
 
 
+def consume_rank_growth(x):
+    assert x.shape == (1, 1, 3) and x.dtype == tf.float32
+    return x
+
+
+def consume_stacked_growth(x):
+    assert x.shape == (2, 2, 3) and x.dtype == tf.float32
+    return x
+
+
 def consume_decoded(enc_out):
     assert enc_out.shape == (3, 5, 8) and enc_out.dtype == tf.float32
     return enc_out
@@ -295,6 +305,42 @@ def repeated():
     consume_repeated(first)
 
 
+def rank_growth(n):
+    # A body that adds an axis to the loop variable on every iteration (wala/ML#1385).
+    def cond(i, x):
+        return i < n
+
+    def body(i, x):
+        return i + 1, tf.expand_dims(x, 0)
+
+    count, x = tf.while_loop(
+        cond,
+        body,
+        [tf.constant(0), tf.zeros([3])],
+        shape_invariants=[tf.TensorShape([]), tf.TensorShape(None)],
+    )
+    assert int(count) == n
+    consume_rank_growth(x)
+
+
+def stacked_growth(n):
+    # A body that stacks the loop variable with itself on every iteration (wala/ML#1385).
+    def cond(i, x):
+        return i < n
+
+    def body(i, x):
+        return i + 1, tf.stack([x, x])
+
+    count, x = tf.while_loop(
+        cond,
+        body,
+        [tf.constant(0), tf.zeros([3])],
+        shape_invariants=[tf.TensorShape([]), tf.TensorShape(None)],
+    )
+    assert int(count) == n
+    consume_stacked_growth(x)
+
+
 def decode(enc_out):
     consume_decoded(enc_out)
     return enc_out
@@ -412,6 +458,8 @@ stack_two_sites()
 stack_nine()
 rank_change(1)
 repeated()
+rank_growth(2)
+stacked_growth(2)
 eight(3)
 grow_eagerly(3)
 keep(tf.zeros([2, 4]), 2)

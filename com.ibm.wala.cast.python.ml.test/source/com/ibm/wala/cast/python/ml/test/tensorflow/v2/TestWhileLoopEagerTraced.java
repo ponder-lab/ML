@@ -347,7 +347,9 @@ public class TestWhileLoopEagerTraced extends AbstractTensorTest {
   /**
    * A body that returns a value of another rank than the loop variable's initial one, which an
    * unknown-rank invariant allows: the initial {@code (3,)} and the body's {@code (2, 2)}, which no
-   * initial value pairs with and which is kept after the solve, as TensorFlow gives it.
+   * initial value pairs with and which is kept after the solve, as TensorFlow gives it. The body
+   * builds it from constants alone, so every iteration gives it, and no unknown rank is added
+   * (wala/ML#1385).
    *
    * @throws ClassHierarchyException if the class hierarchy cannot be built.
    * @throws CancelException if the analysis is cancelled.
@@ -361,6 +363,55 @@ public class TestWhileLoopEagerTraced extends AbstractTensorTest {
         1,
         1,
         Map.of(2, Set.of(TensorType.of(FLOAT_32, 3), TensorType.of(FLOAT_32, 2, 2))));
+  }
+
+  /**
+   * A body that adds an axis to the loop variable on every iteration (wala/ML#1385): the initial
+   * {@code (3,)}, the first step {@code (1, 3)}, and the unknown rank, since the body's {@code
+   * expand_dims} reads only the initial value and does not show the steps past the first, where
+   * TensorFlow gives {@code (1, 1, 3)} after two.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testRankGrowth() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_rank_growth",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(FLOAT_32, 3),
+                TensorType.of(FLOAT_32, 1, 3),
+                TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * A body that stacks the loop variable with itself on every iteration (wala/ML#1385): the initial
+   * {@code (3,)}, the first step {@code (2, 3)}, and the unknown rank, where TensorFlow gives
+   * {@code (2, 2, 3)} after two.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testStackedGrowth() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_stacked_growth",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(FLOAT_32, 3),
+                TensorType.of(FLOAT_32, 2, 3),
+                TENSOR_UNKNOWN_SHAPE_FLOAT32)));
   }
 
   /**

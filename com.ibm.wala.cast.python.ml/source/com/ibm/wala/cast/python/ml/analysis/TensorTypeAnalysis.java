@@ -49,10 +49,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.logging.Logger;
 import org.eclipse.lsp4j.DiagnosticSeverity;
 
 public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, TensorVariable>
     implements Iterable<Pair<PointerKey, TensorVariable>> {
+
+  private static final Logger LOGGER = Logger.getLogger(TensorTypeAnalysis.class.getName());
 
   static class ReshapeError implements AnalysisError {
     ReshapeError(TensorType from, TensorType to, Position pos, Position definer) {
@@ -1032,8 +1035,14 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
    *     null} where it runs eagerly only or has no invariant this reads.
    * @param bodyReturns The body's returned values at this variable's position, which flow back into
    *     the read.
+   * @param fixedReturns Those of {@code bodyReturns} that are the same on every call of the body,
+   *     built only from constants and TensorFlow calls on them rather than from the loop variables
+   *     (wala/ML#1385).
    */
-  public record LoopVariable(LoopInvariant invariant, Set<PointsToSetVariable> bodyReturns) {
+  public record LoopVariable(
+      LoopInvariant invariant,
+      Set<PointsToSetVariable> bodyReturns,
+      Set<PointsToSetVariable> fixedReturns) {
 
     /**
      * The member joining two of the same rank, dtype and layout: an axis on which they differ reads
@@ -2054,13 +2063,6 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
   private boolean solved;
 
   /**
-   * Per loop-variable read, the members {@link #restoreUnpairedLoopReturns} restored as they are
-   * because nothing in the read paired with them (wala/ML#1379).
-   */
-  private final Map<PointsToSetVariable, Set<TensorType>> unpairedLoopReturns =
-      HashMapFactory.make();
-
-  /**
    * The memoized post-solve coercion report; inputs are frozen once {@link #solved} is set.
    * Volatile, since a client may read the report from several threads at once: each computes the
    * same report from the frozen inputs, and none sees another's before it is complete.
@@ -2529,14 +2531,16 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
    * body, whose return may differ from it, so each such member is first joined with every member of
    * the read it shares a rank, dtype and layout with, restored ones included, as {@code
    * LoopVariableOp} joins one with the initial members. Only a member that joins with nothing is
-   * restored as it is. Where the body has already changed a dtype's rank once, a member of that
-   * dtype that joins with nothing is restored as an unknown rank instead, so a body that changes
-   * the rank every iteration ends. Each member is relaxed to the variable's invariant where it has
-   * one. Callers re-run {@link #solve} afterward so the restored members propagate, and call this
-   * again until it restores nothing. That ends: a join keeps each axis or reads it {@code
-   * Unresolved} or {@code Dynamic}, so there are finitely many per member restored as it is, and
-   * those are restored for a dtype in one call at most, past which its unknown rank covers the
-   * rest.
+   * restored as it is. Where the body's return may differ between iterations, such a member is a
+   * rank the body changed the variable to, and the body's generators read only the initial value,
+   * never that member, so they do not show what the next iteration gives (wala/ML#1385): the read
+   * then also takes the dtype's unknown rank. A return built only from constants is the same on
+   * every iteration, so its member stays exact. Each member is relaxed to the variable's invariant
+   * where it has one. Callers re-run {@link #solve} afterward so the restored members propagate,
+   * and call this again until it restores nothing. That ends: a join keeps each axis or reads it
+   * {@code Unresolved} or {@code Dynamic}, so there are finitely many per member restored as it is;
+   * a return that is the same on every iteration restores the same members each time; and the
+   * unknown rank of a return that may differ covers every later member of its dtype and layout.
    *
    * @param loopVariables The loop variables' reads, each mapped to how it is read.
    * @return Whether any member was restored.
@@ -2557,11 +2561,9 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
         if (state != null && state.state != null) initial.addAll(state.state);
       }
       if (out.state == null) out.state = HashSetFactory.make();
-      Set<TensorType> unpaired =
-          this.unpairedLoopReturns.computeIfAbsent(read, _ -> HashSetFactory.make());
       Set<TensorType> restored = HashSetFactory.make();
-      Set<TensorType> restoredAsIs = HashSetFactory.make();
       for (PointsToSetVariable returned : variable.bodyReturns()) {
+        boolean fixed = variable.fixedReturns().contains(returned);
         TensorVariable state = getOut(returned);
         if (state == null || state.state == null) continue;
         for (TensorType b : state.state) {
@@ -2585,17 +2587,22 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
             }
           }
           if (joined) continue;
-          // The body has changed this dtype's rank before, so it may change it every iteration.
-          if (unpaired.stream()
-              .anyMatch(u -> u.getDType().equals(b.getDType()) && u.layout() == b.layout()))
+          restored.add(b);
+          if (!fixed) {
+            LOGGER.fine(
+                () ->
+                    "wala/ML#1385 the body's return "
+                        + returned
+                        + " gives the loop variable read "
+                        + read
+                        + " "
+                        + b
+                        + ", a rank no initial value has, and may differ between iterations, so"
+                        + " the read also takes its dtype's unknown rank.");
             restored.add(TensorType.of(b.getDType(), null, b.layout()));
-          else {
-            restored.add(b);
-            restoredAsIs.add(b);
           }
         }
       }
-      unpaired.addAll(restoredAsIs);
       if (variable.invariant() != null)
         for (TensorType t : List.copyOf(restored)) restored.add(variable.invariant().relax(t));
       if (out.state.addAll(restored)) {
