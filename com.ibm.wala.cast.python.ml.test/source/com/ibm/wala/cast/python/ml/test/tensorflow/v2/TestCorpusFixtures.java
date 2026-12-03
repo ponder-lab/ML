@@ -358,7 +358,9 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    * predict} with its loop variables, so {@code past} reads the rank-6 float32 cache the body
    * reshapes and {@code inputs} the int32 samples beside the context (wala/ML#942). The sampler's
    * first {@code body(None, context, context)} call forwards {@code None} as {@code past}, so
-   * {@code past} also has {@code None} among its types (wala/ML#1040).
+   * {@code past} also has {@code None} among its types (wala/ML#1040). The loop's {@code
+   * shape_invariants} leave {@code past}'s fifth axis and the samples' second axis {@code None}, so
+   * the loop variables read {@code Dynamic} there in the body (wala/ML#1379).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -394,7 +396,7 @@ public class TestCorpusFixtures extends AbstractTensorTest {
             3,
             Set.of(
                 new TensorType(UNKNOWN, asList(UnresolvedDim.INSTANCE, new NumericDim(1))),
-                new TensorType(INT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(1)))),
+                new TensorType(INT_32, asList(UnresolvedDim.INSTANCE, DynamicDim.INSTANCE))),
             4,
             Set.of(
                 new TensorType(
@@ -404,7 +406,7 @@ public class TestCorpusFixtures extends AbstractTensorTest {
                         UnresolvedDim.INSTANCE,
                         new NumericDim(2),
                         UnresolvedDim.INSTANCE,
-                        new SymbolicDim("?"),
+                        DynamicDim.INSTANCE,
                         UnresolvedDim.INSTANCE)),
                 NoneType.INSTANCE)));
   }
@@ -942,7 +944,7 @@ public class TestCorpusFixtures extends AbstractTensorTest {
             3,
             Set.of(
                 new TensorType(UNKNOWN, asList(UnresolvedDim.INSTANCE, new NumericDim(1))),
-                new TensorType(INT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(1)))),
+                new TensorType(INT_32, asList(UnresolvedDim.INSTANCE, DynamicDim.INSTANCE))),
             4,
             Set.of(
                 new TensorType(
@@ -952,7 +954,7 @@ public class TestCorpusFixtures extends AbstractTensorTest {
                         UnresolvedDim.INSTANCE,
                         new NumericDim(2),
                         UnresolvedDim.INSTANCE,
-                        new SymbolicDim("?"),
+                        DynamicDim.INSTANCE,
                         UnresolvedDim.INSTANCE)),
                 NoneType.INSTANCE)));
   }
