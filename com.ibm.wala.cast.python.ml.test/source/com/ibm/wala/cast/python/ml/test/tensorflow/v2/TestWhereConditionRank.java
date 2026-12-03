@@ -43,6 +43,18 @@ public class TestWhereConditionRank extends AbstractTensorTest {
     test(FILE, "consume_values", 1, 1, Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
   }
 
+  /** Two list literals, which TensorFlow converts to tensors, take their own shape. */
+  @Test
+  public void testListValues() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_list_values", 1, 1, Map.of(2, Set.of(TensorType.of(INT_32, 3))));
+  }
+
+  /** A rank-2 condition with a list literal row and a scalar takes the condition's shape. */
+  @Test
+  public void testListRow() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_list_row", 1, 1, Map.of(2, Set.of(TensorType.of(INT_32, 2, 3))));
+  }
+
   /** A condition of unknown shape may widen the result to any rank. */
   @Test
   public void testUnknownCondition() throws ClassHierarchyException, CancelException, IOException {
