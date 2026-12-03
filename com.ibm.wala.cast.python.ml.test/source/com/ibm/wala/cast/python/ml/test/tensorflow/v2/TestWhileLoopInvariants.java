@@ -125,6 +125,20 @@ public class TestWhileLoopInvariants extends AbstractTensorTest {
   }
 
   /**
+   * An initial value whose rank the analysis cannot read takes the invariant's shape: the loop
+   * variable has the invariant's rank in the condition and the body.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testUnknownRankInitialValue()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_unknown_initial", 1, 1, Map.of(2, Set.of(TENSOR_NONE_4_DYNAMIC_FLOAT32)));
+  }
+
+  /**
    * Control: a loop with no invariants, whose body keeps the shape, is unchanged.
    *
    * @throws ClassHierarchyException if the class hierarchy cannot be built.

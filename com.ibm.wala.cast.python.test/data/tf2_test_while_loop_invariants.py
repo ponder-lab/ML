@@ -1,6 +1,7 @@
 # Test that a `tf.while_loop`'s `shape_invariants` gives its loop variables the shapes the condition
 # and the body see (wala/ML#1379): an accumulator the body grows has `None` on the growing axis,
 # however its initial value reads.
+import json
 import os
 
 import tensorflow as tf
@@ -40,6 +41,12 @@ def consume_unread_axis(acc):
 def consume_maybe_none(acc):
     assert acc.shape[0] is None or acc.shape[0] >= 0
     assert acc.shape[1] in (None, 4)
+    return acc
+
+
+def consume_unknown_initial(acc):
+    assert acc.shape[0] is None or acc.shape[0] >= 0
+    assert acc.shape[1] == 4
     return acc
 
 
@@ -122,6 +129,24 @@ def grow_maybe_none(n, flag):
     )[1]
 
 
+def grow_unknown_initial(n):
+    acc = tf.zeros(json.loads("[0, 4]"))
+
+    def cond(i, acc):
+        return i < n
+
+    def body(i, acc):
+        consume_unknown_initial(acc)
+        return i + 1, tf.concat([acc, tf.ones([1, 4])], axis=0)
+
+    return tf.while_loop(
+        cond,
+        body,
+        [tf.constant(0), acc],
+        shape_invariants=[tf.TensorShape([]), tf.TensorShape([None, 4])],
+    )[1]
+
+
 def keep(n):
     def cond(i, acc):
         return i < n
@@ -140,6 +165,8 @@ keep(3)
 tf.function(grow)(3)
 tf.function(grow_unknown)(3)
 tf.function(grow_unread)(3)
+grow_unknown_initial(3)
+tf.function(grow_unknown_initial)(3)
 grow_maybe_none(3, True)
 grow_maybe_none(3, False)
 tf.function(grow_maybe_none)(3, True)
