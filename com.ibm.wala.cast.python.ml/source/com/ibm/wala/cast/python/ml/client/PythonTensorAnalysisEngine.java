@@ -21,6 +21,7 @@ import com.ibm.wala.cast.ir.ssa.AssignInstruction;
 import com.ibm.wala.cast.ir.ssa.AstAssertInstruction;
 import com.ibm.wala.cast.ir.ssa.AstLexicalRead;
 import com.ibm.wala.cast.ir.ssa.AstPropertyRead;
+import com.ibm.wala.cast.ir.ssa.AstPropertyWrite;
 import com.ibm.wala.cast.ir.ssa.CAstBinaryOp;
 import com.ibm.wala.cast.ir.ssa.EachElementGetInstruction;
 import com.ibm.wala.cast.loader.AstMethod;
@@ -1138,6 +1139,11 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       sliceResults.put(component, TensorFlowTypes.TENSOR_TYPE);
     sliceResults.put(TensorFlowTypes.DATASET_ELEMENT_LEAF, TensorFlowTypes.TENSOR_TYPE);
     builder.setFreshSliceResultTypes(sliceResults);
+
+    // A `tf.while_loop`'s result is a new list of its loop variables' last values, with the
+    // positions the call's loop variables have rather than every position the summary writes
+    // (wala/ML#1379).
+    builder.setLoopResult(WHILE_LOOP.getDeclaringClass(), WHILE_LOOP_VARS_PARAMETER);
 
     // A dataset's element mirrors the structure it was built from: tuples, dicts and namedtuples
     // are copied as structure, and anything else, a list or an array `tf.data` stacks, is a leaf
@@ -3325,6 +3331,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     Map<PointsToSetVariable, Set<Optional<TensorTypeAnalysis.LoopInvariant>>> given =
         HashMapFactory.make();
     Map<PointsToSetVariable, Set<PointsToSetVariable>> bodyReturns = HashMapFactory.make();
+    Set<PointsToSetVariable> fixedReturns = HashSetFactory.make();
     for (CGNode loop : cg) {
       if (!loop.getMethod()
           .getDeclaringClass()
@@ -3340,12 +3347,13 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
         Set<PointsToSetVariable> returns =
             bodyReturns.computeIfAbsent(variable, _ -> HashSetFactory.make());
         if (bodyResult > 0)
-          for (PointsToSetVariable returned :
-              returnedAt(builder, loop, bodyResult, read.getKey())) {
+          for (Map.Entry<PointsToSetVariable, Boolean> returned :
+              returnedAt(builder, loop, bodyResult, read.getKey()).entrySet()) {
             if (!dataflow.containsNode(variable)) dataflow.addNode(variable);
-            if (!dataflow.containsNode(returned)) dataflow.addNode(returned);
-            dataflow.addEdge(returned, variable);
-            returns.add(returned);
+            if (!dataflow.containsNode(returned.getKey())) dataflow.addNode(returned.getKey());
+            dataflow.addEdge(returned.getKey(), variable);
+            returns.add(returned.getKey());
+            if (!returned.getValue()) fixedReturns.add(returned.getKey());
           }
       }
       LOGGER.fine(
@@ -3377,7 +3385,10 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
           given.getOrDefault(e.getKey(), Collections.emptySet());
       TensorTypeAnalysis.LoopInvariant invariant =
           invariants.size() == 1 ? invariants.iterator().next().orElse(null) : null;
-      ret.put(e.getKey(), new TensorTypeAnalysis.LoopVariable(invariant, e.getValue()));
+      Set<PointsToSetVariable> fixed = HashSetFactory.make();
+      for (PointsToSetVariable returned : e.getValue())
+        if (fixedReturns.contains(returned)) fixed.add(returned);
+      ret.put(e.getKey(), new TensorTypeAnalysis.LoopVariable(invariant, e.getValue(), fixed));
     }
     return ret;
   }
@@ -3400,17 +3411,19 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
 
   /**
    * The variables holding a value's elements at a position: the instance field of that position on
-   * each object the value may be, as a body's returned tuple or list holds its loop variables.
+   * each object the value may be, as a body's returned tuple or list holds its loop variables. Each
+   * is mapped to whether what is written there may differ between the body's calls (wala/ML#1385;
+   * see {@link #mayVary}).
    *
    * @param builder The propagation call graph builder.
    * @param node The node whose IR defines the value.
    * @param vn The value.
    * @param position The position.
-   * @return The variables, not implicit.
+   * @return The variables, not implicit, each mapped to whether its value may vary.
    */
-  private static Set<PointsToSetVariable> returnedAt(
+  private static Map<PointsToSetVariable, Boolean> returnedAt(
       PropagationCallGraphBuilder builder, CGNode node, int vn, int position) {
-    Set<PointsToSetVariable> ret = HashSetFactory.make();
+    Map<PointsToSetVariable, Boolean> ret = HashMapFactory.make();
     IField field =
         builder
             .getClassHierarchy()
@@ -3426,9 +3439,126 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     for (InstanceKey ik : builder.getPointerAnalysis().getPointsToSet(key)) {
       PointerKey element = heapModel.getPointerKeyForInstanceField(ik, field);
       if (element == null || system.isImplicit(element)) continue;
-      ret.add(system.findOrCreatePointsToSet(element));
+      ret.put(
+          system.findOrCreatePointsToSet(element), mayVaryAt(builder.getCallGraph(), ik, position));
     }
     return ret;
+  }
+
+  /**
+   * Whether what an allocation in a loop's body holds at a position may differ between the body's
+   * calls (wala/ML#1385): whether some write of that position stores a value that {@link #mayVary}.
+   *
+   * @param cg The call graph.
+   * @param ik The allocation, the body's returned tuple or list.
+   * @param position The position.
+   * @return {@code false} only where the allocation is in a node and each write of the position
+   *     there stores a value that does not vary, with at least one such write.
+   */
+  private static boolean mayVaryAt(CallGraph cg, InstanceKey ik, int position) {
+    if (!(ik instanceof AllocationSiteInNode allocation)) return true;
+    CGNode node = allocation.getNode();
+    IR ir = node.getIR();
+    if (ir == null) return true;
+    // `IR.getNew` fails on a site its IR does not hold, as for an allocation a summary makes.
+    SSANewInstruction allocated = null;
+    for (SSAInstruction inst : ir.getInstructions())
+      if (inst instanceof SSANewInstruction n && n.getNewSite().equals(allocation.getSite()))
+        allocated = n;
+    if (allocated == null) return true;
+    SymbolTable symtab = ir.getSymbolTable();
+    boolean written = false;
+    for (Iterator<SSAInstruction> uses = node.getDU().getUses(allocated.getDef());
+        uses.hasNext(); ) {
+      SSAInstruction use = uses.next();
+      int value;
+      if (use instanceof SSAPutInstruction put
+          && put.getRef() == allocated.getDef()
+          && put.getDeclaredField().getName().toString().equals(String.valueOf(position)))
+        value = put.getVal();
+      else if (use instanceof AstPropertyWrite write
+          && write.getObjectRef() == allocated.getDef()
+          && symtab.isConstant(write.getMemberRef())
+          && String.valueOf(symtab.getConstantValue(write.getMemberRef()))
+              .equals(String.valueOf(position))) value = write.getValue();
+      else continue;
+      written = true;
+      if (mayVary(cg, node, value, HashSetFactory.make())) return true;
+    }
+    return !written;
+  }
+
+  /**
+   * Whether a value in a loop's body may differ between the body's calls (wala/ML#1385): whether it
+   * may depend on the body's parameters, the loop variables, or on anything else this does not
+   * follow. It does not where it is built only from constants, operators over such values, literal
+   * lists and tuples holding them, and calls of TensorFlow summaries on them, whose results' shapes
+   * depend on their arguments alone; a call's callee is the function it names, not a value the call
+   * computes on. A parameter, a lexical, global or field read, a call of anything else, and a list
+   * or tuple used other than by writes into it and as such a call's argument may.
+   *
+   * @param cg The call graph.
+   * @param node The body's node, or the node of the allocation it returns.
+   * @param vn The value.
+   * @param seen The values already visited, so a cycle through a phi ends.
+   * @return {@code false} only where the value is the same on every call.
+   */
+  private static boolean mayVary(CallGraph cg, CGNode node, int vn, Set<Integer> seen) {
+    IR ir = node.getIR();
+    if (ir.getSymbolTable().isConstant(vn) || !seen.add(vn)) return false;
+    DefUse du = node.getDU();
+    SSAInstruction def = du.getDef(vn);
+    if (def == null) return true;
+    // An assignment is a unary operation.
+    if (def instanceof SSAPhiInstruction
+        || def instanceof SSABinaryOpInstruction
+        || def instanceof SSAUnaryOpInstruction) {
+      for (int i = 0; i < def.getNumberOfUses(); i++)
+        if (mayVary(cg, node, def.getUse(i), seen)) return true;
+      return false;
+    }
+    if (def instanceof SSANewInstruction allocated) {
+      TypeReference type = allocated.getNewSite().getDeclaredType();
+      if (!type.equals(PythonTypes.list) && !type.equals(PythonTypes.tuple)) return true;
+      for (Iterator<SSAInstruction> uses = du.getUses(vn); uses.hasNext(); ) {
+        SSAInstruction use = uses.next();
+        if (use instanceof SSAPutInstruction put && put.getRef() == vn) {
+          if (mayVary(cg, node, put.getVal(), seen)) return true;
+        } else if (use instanceof AstPropertyWrite write && write.getObjectRef() == vn) {
+          if (mayVary(cg, node, write.getMemberRef(), seen)
+              || mayVary(cg, node, write.getValue(), seen)) return true;
+        } else if (use instanceof SSAAbstractInvokeInstruction call) {
+          if (call.getUse(0) == vn || !callsTensorFlowOnly(cg, node, call)) return true;
+        } else if (!(use instanceof SSAPutInstruction
+            || use instanceof AstPropertyWrite
+            || use instanceof SSAReturnInstruction
+            || use instanceof SSAPhiInstruction)) return true;
+      }
+      return false;
+    }
+    if (def instanceof SSAAbstractInvokeInstruction call) {
+      if (call.getDef() != vn || !callsTensorFlowOnly(cg, node, call)) return true;
+      // Use 0 is the callee itself.
+      for (int i = 1; i < call.getNumberOfUses(); i++)
+        if (mayVary(cg, node, call.getUse(i), seen)) return true;
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Whether every target of a call is a TensorFlow summary, with at least one.
+   *
+   * @param cg The call graph.
+   * @param node The calling node.
+   * @param call The call.
+   * @return Whether the call reaches TensorFlow summaries only.
+   */
+  private static boolean callsTensorFlowOnly(
+      CallGraph cg, CGNode node, SSAAbstractInvokeInstruction call) {
+    Set<CGNode> targets = cg.getPossibleTargets(node, call.getCallSite());
+    return !targets.isEmpty()
+        && targets.stream().allMatch(PythonTensorAnalysisEngine::isTensorFlowSummary);
   }
 
   /**
@@ -6027,6 +6157,16 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
               errorLog);
 
       tt.solve(new NullProgressMonitor());
+
+      // A member a loop's body returns that no initial value of its rank pairs with is passed on,
+      // once the solve shows none does (wala/ML#1379). A restored member reaches the body, whose
+      // return may differ from it, so this repeats until none is restored; the restore joins what
+      // the body returns with the read, so it ends. It runs first, so the restores below see the
+      // loops' complete states.
+      while (tt.restoreUnpairedLoopReturns(loopVariables)) {
+        LOGGER.fine("wala/ML#1379 restored unpaired loop-body returns.");
+        tt.solve(new NullProgressMonitor());
+      }
 
       // A seed member an axis fill refined into nothing takes what the operands that did receive
       // members allow, or stands as the generator read it (wala/ML#1382). This runs first, so a
