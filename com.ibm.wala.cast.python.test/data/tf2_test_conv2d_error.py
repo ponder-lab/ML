@@ -5,8 +5,6 @@ import tensorflow as tf
 
 @tf.function
 def conv2d_rank3():
-    # TODO: wala/ML#1396; the convolution check reports nothing, so no error is expected here yet,
-    # where a convolution error is once the check reads the input again.
     return tf.nn.conv2d(tf.ones([5, 5, 1]), tf.ones([2, 2, 1, 1]), 1, "VALID")
 
 

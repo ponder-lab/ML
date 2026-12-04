@@ -5,7 +5,6 @@ import tensorflow as tf
 def reshape_mismatch():
     x = tf.ones([2, 3])
     try:
-        # expect Warning: Cannot reshape float32[2][3] to float32[4][2]
         y = tf.reshape(x, [4, 2])
     except tf.errors.InvalidArgumentError:
         return

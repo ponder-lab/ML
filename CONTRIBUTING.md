@@ -223,34 +223,18 @@ When the PA assignment graph propagates a tensor type into a destination that se
 
 ### Testing Diagnostics
 
-The errors the analysis reports, the ones `PythonTensorAnalysisEngine.getErrors()` gives to the linter and the language server, are tested in `TestDiagnostics` (wala/ML#1392). Each test checks one case:
+The errors the analysis reports, the ones `PythonTensorAnalysisEngine.getErrors()` gives to the linter and the language server, are tested with `testErrors`, which every test class extending `TestPythonMLCallGraphShape` has (wala/ML#1392). TensorFlow 2 cases go in `tensorflow/v2/TestDiagnostics`, and TensorFlow 1 programs beside the other TensorFlow 1 tests, as `buggy_convolutional_network.py` is in `TestTensorflowModel`. A test calls `testErrors` with its fixture, the function under test and the errors expected in that function, each as its line, severity and message:
 
-1. Add a fixture for the case under `com.ibm.wala.cast.python.test/data/`, for example `tf2_test_add_error.py` for an operation that must be reported or `tf2_test_add_no_error.py` for one that must not. Put the case in a top-level function and call it at the end of the file. The fixture must run to completion like any other: assert a valid operation's shape and dtype, and wrap an operation that must fail in a `try` that asserts the exception TensorFlow raises.
-2. On the line before an operation that should be reported, write a comment stating the error, as `# expect <severity>: <message>`, where the severity is `Error`, `Warning`, `Information` or `Hint`:
+```java
+@Test
+public void testReshapeMismatch() throws ClassHierarchyException, CancelException, IOException {
+	testErrors(
+			"tf2_test_reshape_error.py",
+			"reshape_mismatch",
+			Set.of(new ExpectedError(8, Warning, "Cannot reshape float32[2][3] to float32[4][2]")));
+}
+```
 
-	```python
-	def reshape_mismatch():
-		x = tf.ones([2, 3])
-		try:
-			# expect Warning: Cannot reshape float32[2][3] to float32[4][2]
-			y = tf.reshape(x, [4, 2])
-		except tf.errors.InvalidArgumentError:
-			return
-		raise AssertionError("Reshaping 6 values to 8 must fail.")
-	```
-
-	A line without such a comment expects no error, so a case that must not be reported has none.
-3. Add a test method to `TestDiagnostics` that names the fixture and the function:
-
-	```java
-	@Test
-	public void testAddMismatch() throws ClassHierarchyException, CancelException, IOException {
-		testErrors("tf2_test_add_error.py", "add_mismatch");
-	}
-	```
-
-	`testErrors` checks that the analysis reached the function, then that the errors reported in it, as line, severity and message, are exactly the ones its comments state.
-
-For a check that does not exist yet, write the case with the comment the check should satisfy: the test fails until the check reports it, which is the test-first order. A known gap in an existing check is pinned the usual way (see above): the comment states what the analysis reports now, and a `TODO` comment on the line above names the issue and what is expected once it's fixed.
+`testErrors` checks that the analysis reached the function, then that the errors reported in it are exactly the expected ones. A case that must report nothing expects `Set.of()`. As with any fixture, the function must run under TensorFlow: assert a valid operation's shape and dtype, and wrap an operation that must fail in a `try` that asserts the exception TensorFlow raises.
 
 [SO post]: https://stackoverflow.com/questions/4955635/how-to-add-local-jar-files-to-a-maven-project#answer-4955635

@@ -1,5 +1,7 @@
 package com.ibm.wala.cast.python.ml.test;
 
+import static org.eclipse.lsp4j.DiagnosticSeverity.Warning;
+
 import com.ibm.wala.cast.python.client.PythonAnalysisEngine;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.ml.analysis.TensorTypeAnalysis;
@@ -10,9 +12,29 @@ import com.ibm.wala.util.CancelException;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.Iterator;
+import java.util.Set;
 import org.junit.Test;
 
 public class TestTensorflowModel extends TestPythonMLCallGraphShape {
+
+  /**
+   * The reshape of the flat MNIST images to {@code [-1, 11, 28, 1]} at line 41 of {@code
+   * buggy_convolutional_network.py} is reported, as a warning (<a
+   * href="https://github.com/wala/ML/issues/1392">wala/ML#1392</a>).
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1396; once the convolution check reads the input
+   * again, the {@code tf.layers.conv2d} of the same flat images at line 58 is reported too.
+   */
+  @Test
+  public void testBuggyConvolutionalNetworkErrors()
+      throws ClassHierarchyException, CancelException, IOException {
+    testErrors(
+        "buggy_convolutional_network.py",
+        "conv_net",
+        Set.of(
+            new ExpectedError(
+                41, Warning, "Cannot reshape float32[n][28 * 28] to float32[?][11][28][1]")));
+  }
 
   @Test
   public void testTf1()
