@@ -11,7 +11,8 @@ import java.nio.file.Path;
 import org.junit.Test;
 
 /**
- * Tests the CLI file-mode regression in <a href="https://github.com/wala/ML/issues/975">wala/ML#975</a>.
+ * Tests the CLI file-mode regression in <a
+ * href="https://github.com/wala/ML/issues/975">wala/ML#975</a>.
  */
 public class TestAriadneCli {
 
@@ -21,7 +22,7 @@ public class TestAriadneCli {
 
     // Create a temporary file to test with.
     Path input = Files.createTempFile("ariadne-cli-", ".py");
-    
+
     try {
       Files.writeString(
           input,
@@ -34,11 +35,11 @@ public class TestAriadneCli {
 
       // Save the original output stream.
       PrintStream originalOut = System.out;
-      
+
       try (PrintStream capturedOut = new PrintStream(output, true, StandardCharsets.UTF_8)) {
         // Change the output to capture.
         System.setOut(capturedOut);
-        
+
         try {
           Ariadne.main(
               new String[] {"--format", "pretty", "--related", "0", "--", input.toString()});
@@ -46,7 +47,6 @@ public class TestAriadneCli {
           // Set it back.
           System.setOut(originalOut);
         }
-        
       }
 
       assertTrue(
