@@ -1,5 +1,6 @@
 package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
 
+import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
 import com.ibm.wala.util.CancelException;
 import java.io.IOException;
@@ -101,5 +102,76 @@ public class TestNamespacePackages extends AbstractTensorTest {
         1,
         1,
         Map.of(2, Set.of(TENSOR_1_2_FLOAT32)));
+  }
+
+  /**
+   * The project's scripts, among which {@code layers/utils.py} and {@code layers/regular.py} have
+   * the file names of the namespace package {@code utils} and the regular package {@code regular}
+   * (<a href="https://github.com/wala/ML/issues/1386">wala/ML#1386</a>).
+   */
+  private static final String[] SUFFIX_FILES = {
+    "namespace_suffix_proj/utils/featurizers.py",
+    "namespace_suffix_proj/regular/__init__.py",
+    "namespace_suffix_proj/regular/ops.py",
+    "namespace_suffix_proj/layers/utils.py",
+    "namespace_suffix_proj/layers/regular.py",
+    "namespace_suffix_proj/main.py"
+  };
+
+  private static final String SUFFIX_PROJECT = "namespace_suffix_proj";
+
+  /**
+   * A function-local {@code from utils.featurizers import make} reads the namespace package {@code
+   * utils}, not the global of a script named {@code utils.py}, which {@code layers/utils.py} only
+   * resembles (<a href="https://github.com/wala/ML/issues/1386">wala/ML#1386</a>).
+   */
+  @Test
+  public void testLocalImportBesideSameNamedScript()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(SUFFIX_FILES, "main.py", "f", SUFFIX_PROJECT, 1, 1, Map.of(2, Set.of(TENSOR_1_2_FLOAT32)));
+  }
+
+  /**
+   * The same for a function-local {@code import utils.featurizers} (<a
+   * href="https://github.com/wala/ML/issues/1386">wala/ML#1386</a>). The import now reads the
+   * namespace package, but it binds the module {@code utils.featurizers} to the local name, while
+   * {@code utils.featurizers.make()} reads the global {@code utils}, so the call reaches nothing.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1140; the call reads {@code (1, 2)} once {@code
+   * import a.b} binds {@code a}.
+   */
+  @Test(expected = AssertionError.class)
+  public void testLocalPlainImportBesideSameNamedScript()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(SUFFIX_FILES, "main.py", "g", SUFFIX_PROJECT, 1, 1, Map.of(2, Set.of(TENSOR_1_2_FLOAT32)));
+  }
+
+  /**
+   * A comparison against a number an object imported that way holds is a tensor of the other
+   * operand's shape: the number reaches the comparison, which can then read it as a scalar (<a
+   * href="https://github.com/wala/ML/issues/1386">wala/ML#1386</a>).
+   */
+  @Test
+  public void testComparisonWithImportedNumber()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        SUFFIX_FILES,
+        "main.py",
+        "h",
+        SUFFIX_PROJECT,
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(BOOL, 1, 105))));
+  }
+
+  /**
+   * A regular package, {@code regular/__init__.py}, is still what {@code from regular.ops import
+   * make} reads beside a script named {@code layers/regular.py}, as Python takes a regular package
+   * before a namespace one (<a href="https://github.com/wala/ML/issues/1386">wala/ML#1386</a>).
+   */
+  @Test
+  public void testRegularPackageBesideSameNamedScript()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(SUFFIX_FILES, "main.py", "k", SUFFIX_PROJECT, 1, 1, Map.of(2, Set.of(TENSOR_1_2_FLOAT32)));
   }
 }
