@@ -560,17 +560,18 @@ public class BuiltinFunctions {
    *
    * @param cls The builtin function class whose summary this is.
    * @param positional The call's positional parameter count, the function itself included.
-   * @param parameters The call's parameter count, keyword arguments included.
    * @return The populated summary.
    */
-  private static IMethod minMaxArgumentsSummary(IClass cls, int positional, int parameters) {
+  private static IMethod minMaxArgumentsSummary(IClass cls, int positional) {
     MethodReference ref =
         MethodReference.findOrCreate(
             cls.getReference(),
             new Selector(
                 Atom.findOrCreateUnicodeAtom("__" + positional),
                 AstMethodReference.fnSelector.descriptor()));
-    int declared = Math.max(10, parameters);
+    // Room for the `key` and `default` keyword arguments besides the positional ones, so every call
+    // of this arity fits the one summary.
+    int declared = Math.max(10, positional + 2);
     PythonSummary x = new PythonSummary(ref, declared);
 
     AstInstructionFactory factory = PythonLanguage.Python.instructionFactory();
@@ -600,6 +601,10 @@ public class BuiltinFunctions {
    * result read through the iterable's elements would have a tensor's shape rather than its
    * element's.
    *
+   * <p>TODO: https://github.com/wala/ML/issues/1129; a call with a starred argument keeps the
+   * builtin's own summary too. Its slots do not line up with its candidates: joined by slot, {@code
+   * max(1, *[8, 2])} read {@code 1} and {@code 8}, without {@code 2}.
+   *
    * @param current The selector for every other call.
    * @return The selector.
    */
@@ -615,10 +620,11 @@ public class BuiltinFunctions {
           if (calls.length > 0 && calls[0] instanceof PythonInvokeInstruction) {
             PythonInvokeInstruction call = (PythonInvokeInstruction) calls[0];
             int positional = call.getNumberOfPositionalParameters();
-            if (positional > 2)
+            int[] starred = call.getStarredPositions();
+            if (positional > 2 && (starred == null || starred.length == 0))
               return summaries.computeIfAbsent(
                   Pair.make(receiver, positional),
-                  k -> minMaxArgumentsSummary(receiver, positional, call.getNumberOfUses()));
+                  k -> minMaxArgumentsSummary(receiver, positional));
           }
         }
         return current.getCalleeTarget(caller, site, receiver);

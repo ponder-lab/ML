@@ -34,6 +34,10 @@ def sink_max_key(v):
     return v
 
 
+def sink_max_starred(v):
+    return v
+
+
 def pick(a, b):
     return max(a, b)
 
@@ -49,3 +53,5 @@ assert sink_max_list(max([1, 6])) == 6
 assert sink_min_tuple(min((10, 12))) == 10
 assert sink_max_default(max([], default=9)) == 9
 assert sink_max_key(max([1, -11], key=abs)) == -11
+rest = [8, 2]
+assert sink_max_starred(max(1, *rest)) == 8

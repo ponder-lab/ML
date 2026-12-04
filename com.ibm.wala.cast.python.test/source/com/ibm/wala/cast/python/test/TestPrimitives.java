@@ -176,7 +176,8 @@ public class TestPrimitives extends TestJythonCallGraphShape {
             "max_list",
             "min_tuple",
             "max_default",
-            "max_key")) {
+            "max_key",
+            "max_starred")) {
       Set<String> values = new TreeSet<>();
       Collection<CGNode> nodes = getNodes(CG, "script min_max1.py/sink_" + sink);
       // An unreached sink would read as an empty set, so its presence is asserted.
@@ -202,6 +203,9 @@ public class TestPrimitives extends TestJythonCallGraphShape {
     expected.put("min_tuple", Set.of());
     expected.put("max_default", Set.of());
     expected.put("max_key", Set.of());
+    // TODO: https://github.com/wala/ML/issues/1129; a call with a starred argument still returns
+    // nothing, where it returns `1`, `8` or `2`. Joined by slot, it read `1` and `8` alone.
+    expected.put("max_starred", Set.of());
     assertEquals(expected, pointees);
   }
 
