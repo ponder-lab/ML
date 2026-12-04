@@ -18,7 +18,6 @@ import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
 import com.ibm.wala.ipa.callgraph.propagation.ConstantKey;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
-import com.ibm.wala.ipa.callgraph.propagation.PointerAnalysis;
 import com.ibm.wala.ipa.callgraph.propagation.PointsToSetVariable;
 import com.ibm.wala.ipa.callgraph.propagation.PropagationCallGraphBuilder;
 import com.ibm.wala.types.FieldReference;
@@ -73,70 +72,139 @@ public class PadSequences extends TensorGenerator {
         this.getArgumentPointsToSet(builder, SEQUENCES, "sequences");
     if (sequences == null || sequences.isEmpty()) return null;
 
-    // The `maxlen` argument's values, or `null` where it is omitted or `None` and the longest
-    // sequence's length stands in.
+    // The `maxlen` argument's values, or `null` where it is omitted or `None` and the sequences'
+    // lengths stand in.
     Set<Dimension<?>> maxlens = this.readMaxlen(builder);
 
-    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
-    Set<List<Dimension<?>>> ret = HashSetFactory.make();
+    boolean containers = false;
+    boolean others = false;
     for (InstanceKey ik : sequences) {
       AllocationSiteInNode asin = getAllocationSiteInNode(ik);
-      if (asin == null) return null;
-      TypeReference ref = asin.concreteType().getReference();
-      if (!(ref.equals(list) || ref.equals(tuple))) return null;
+      TypeReference ref = asin == null ? null : asin.concreteType().getReference();
+      if (ref != null && (ref.equals(list) || ref.equals(tuple))) containers = true;
+      else others = true;
+    }
+    if (containers && others) return null;
+    if (others) return this.arrayShapes(builder, sequences, maxlens);
 
-      OrdinalSet<InstanceKey> catalog =
-          withoutClientOnlyKeys(
-              pa.getPointsToSet(
-                  ((AstPointerKeyFactory) builder.getPointerKeyFactory())
-                      .getPointerKeyForObjectCatalog(asin)));
-      int count = catalog.size();
-      if (count == 0) return null;
-
-      // Each sequence's length, and the trailing axes every sequence shares. A sequence with
-      // several
-      // possible lengths makes the longest one a choice per combination, so the maximum over all of
-      // them could exceed the length the result has; it reads as unresolved instead.
-      Set<Dimension<?>> lengths = HashSetFactory.make();
-      boolean severalLengths = false;
-      Set<List<Dimension<?>>> trailing = HashSetFactory.make();
-      for (InstanceKey key : catalog) {
-        if (!(key instanceof ConstantKey)) return null;
-        Integer index = getFieldIndex((ConstantKey<?>) key);
-        if (index == null) return null;
-        OrdinalSet<InstanceKey> element = this.elementPointsToSet(builder, asin, index);
-        if (element == null || element.isEmpty()) return null;
-        Set<List<Dimension<?>>> shapes = this.getShapesOfValue(builder, element);
-        if (shapes == null || shapes.isEmpty()) return null;
-        Set<Dimension<?>> elementLengths = HashSetFactory.make();
-        for (List<Dimension<?>> shape : shapes) {
-          // A sequence is at least rank 1; a scalar cannot be padded.
-          if (shape == null || shape.isEmpty()) return null;
-          elementLengths.add(shape.get(0));
-          trailing.add(new ArrayList<>(shape.subList(1, shape.size())));
-        }
-        if (elementLengths.size() > 1) severalLengths = true;
-        lengths.addAll(elementLengths);
-      }
-
-      // Every sequence must share its trailing axes at run time, so where they disagree, or several
-      // are possible, the analysis cannot say which the result has, and its rank is unknown.
-      if (trailing.size() != 1) return null;
-
-      Set<Dimension<?>> padded =
-          maxlens != null
-              ? maxlens
-              : Set.of(severalLengths ? UnresolvedDim.INSTANCE : longest(lengths));
-      for (Dimension<?> maxlen : padded)
-        for (List<Dimension<?>> rest : trailing) {
-          List<Dimension<?>> shape = new ArrayList<>(rest.size() + 2);
-          shape.add(new NumericDim(count));
-          shape.add(maxlen);
-          shape.addAll(rest);
-          ret.add(shape);
-        }
+    Set<List<Dimension<?>>> ret = HashSetFactory.make();
+    for (InstanceKey ik : sequences) {
+      Set<List<Dimension<?>>> shapes =
+          this.containerShapes(builder, getAllocationSiteInNode(ik), maxlens);
+      if (shapes == null) return null;
+      ret.addAll(shapes);
     }
     return ret.isEmpty() ? null : ret;
+  }
+
+  /**
+   * The shapes of padding a NumPy array or tensor of sequences, whose first axis counts them, whose
+   * second is their length, and whose remaining axes are each sequence's trailing axes.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param sequences The {@code sequences} argument's points-to set.
+   * @param maxlens The {@code maxlen} argument's values, or {@code null} where it is omitted.
+   * @return The shapes, or {@code null} where the value's shape does not read or its rank is below
+   *     two, so its sequences' trailing axes are not known.
+   */
+  private Set<List<Dimension<?>>> arrayShapes(
+      PropagationCallGraphBuilder builder,
+      OrdinalSet<InstanceKey> sequences,
+      Set<Dimension<?>> maxlens) {
+    Set<List<Dimension<?>>> shapes = this.getShapesOfValue(builder, sequences);
+    if (shapes == null || shapes.isEmpty()) return null;
+    Set<List<Dimension<?>>> ret = HashSetFactory.make();
+    for (List<Dimension<?>> shape : shapes) {
+      if (shape == null || shape.size() < 2) return null;
+      for (Dimension<?> maxlen : maxlens != null ? maxlens : Set.of(shape.get(1))) {
+        List<Dimension<?>> padded = new ArrayList<>(shape);
+        padded.set(1, maxlen);
+        ret.add(padded);
+      }
+    }
+    return ret;
+  }
+
+  /**
+   * The shapes of padding one list or tuple of sequences.
+   *
+   * <p>Where the container's elements are indexed by constant fields only, the count is their
+   * number, and, with {@code maxlen} omitted, the length is the longest sequence's: given each
+   * sequence's possible lengths, exactly those of them at least every sequence's shortest. Where it
+   * also holds appended or otherwise unindexed elements, the count is unresolved, and so is the
+   * omitted {@code maxlen}'s length, as the elements present in a run are not known. The trailing
+   * axes are every sequence's possible ones; sequences whose trailing axes differ in one run raise
+   * instead, so the union is the join.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param container The list or tuple allocation.
+   * @param maxlens The {@code maxlen} argument's values, or {@code null} where it is omitted.
+   * @return The shapes, or {@code null} where the container holds no sequence the analysis reads,
+   *     or a sequence whose shape does not read, so the result's rank is unknown.
+   */
+  private Set<List<Dimension<?>>> containerShapes(
+      PropagationCallGraphBuilder builder,
+      AllocationSiteInNode container,
+      Set<Dimension<?>> maxlens) {
+    OrdinalSet<InstanceKey> catalog =
+        withoutClientOnlyKeys(
+            builder
+                .getPointerAnalysis()
+                .getPointsToSet(
+                    ((AstPointerKeyFactory) builder.getPointerKeyFactory())
+                        .getPointerKeyForObjectCatalog(container)));
+    OrdinalSet<InstanceKey> appended = getAppendedContentsPts(builder, container);
+
+    // Each indexed sequence's possible shapes, and whether the count is every index.
+    List<Set<List<Dimension<?>>>> indexed = new ArrayList<>();
+    boolean counted = appended == null;
+    for (InstanceKey key : catalog) {
+      Integer index = key instanceof ConstantKey ? getFieldIndex((ConstantKey<?>) key) : null;
+      if (index == null) {
+        counted = false;
+        continue;
+      }
+      OrdinalSet<InstanceKey> element = this.elementPointsToSet(builder, container, index);
+      if (element == null || element.isEmpty()) return null;
+      Set<List<Dimension<?>>> shapes = this.getShapesOfValue(builder, element);
+      if (shapes == null || shapes.isEmpty()) return null;
+      indexed.add(shapes);
+    }
+    List<Set<List<Dimension<?>>>> sequences = new ArrayList<>(indexed);
+    if (appended != null) {
+      Set<List<Dimension<?>>> shapes = this.getShapesOfValue(builder, appended);
+      if (shapes == null || shapes.isEmpty()) return null;
+      sequences.add(shapes);
+    }
+    if (sequences.isEmpty()) return null;
+
+    // Each sequence's possible lengths, and every possible trailing axes.
+    List<Set<Dimension<?>>> lengths = new ArrayList<>();
+    Set<List<Dimension<?>>> trailing = HashSetFactory.make();
+    for (Set<List<Dimension<?>>> shapes : sequences) {
+      Set<Dimension<?>> sequenceLengths = HashSetFactory.make();
+      for (List<Dimension<?>> shape : shapes) {
+        // A sequence is at least rank 1; a scalar cannot be padded.
+        if (shape == null || shape.isEmpty()) return null;
+        sequenceLengths.add(shape.get(0));
+        trailing.add(new ArrayList<>(shape.subList(1, shape.size())));
+      }
+      lengths.add(sequenceLengths);
+    }
+
+    Dimension<?> count = counted ? new NumericDim(indexed.size()) : UnresolvedDim.INSTANCE;
+    Set<Dimension<?>> padded =
+        maxlens != null ? maxlens : counted ? longest(lengths) : Set.of(UnresolvedDim.INSTANCE);
+    Set<List<Dimension<?>>> ret = HashSetFactory.make();
+    for (Dimension<?> maxlen : padded)
+      for (List<Dimension<?>> rest : trailing) {
+        List<Dimension<?>> shape = new ArrayList<>(rest.size() + 2);
+        shape.add(count);
+        shape.add(maxlen);
+        shape.addAll(rest);
+        ret.add(shape);
+      }
+    return ret;
   }
 
   /**
@@ -145,7 +213,7 @@ public class PadSequences extends TensorGenerator {
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
    * @return The argument's possible values, with an {@link UnresolvedDim} for a value the analysis
    *     cannot read; {@code null} where the argument is omitted or every value is {@code None}, so
-   *     the longest sequence's length stands in.
+   *     the sequences' lengths stand in.
    */
   private Set<Dimension<?>> readMaxlen(PropagationCallGraphBuilder builder) {
     boolean present =
@@ -158,11 +226,12 @@ public class PadSequences extends TensorGenerator {
     if (allNullConstants(pts)) return null;
     Set<Dimension<?>> ret = HashSetFactory.make();
     for (InstanceKey ik : pts) {
-      // A `None` beside other values stands for a length this read does not have, the longest
-      // sequence's, so it reads as unresolved rather than being dropped.
+      // A `None` beside other values stands for a length this read does not have, the sequences'
+      // own, so it reads as unresolved rather than being dropped, as does a value no `int` holds.
       Object value = ik instanceof ConstantKey ? ((ConstantKey<?>) ik).getValue() : null;
       ret.add(
-          value instanceof Integer || value instanceof Long
+          (value instanceof Integer || value instanceof Long)
+                  && ((Number) value).longValue() == ((Number) value).intValue()
               ? new NumericDim(((Number) value).intValue())
               : UnresolvedDim.INSTANCE);
     }
@@ -170,18 +239,30 @@ public class PadSequences extends TensorGenerator {
   }
 
   /**
-   * The longest of the sequences' lengths.
+   * The longest sequence's possible lengths. Given each sequence's possible lengths, a longest
+   * length is one of them that is at least every sequence's shortest: it is some sequence's length,
+   * which no sequence can then be shorter than at its shortest, and each such length is the longest
+   * where its sequence has it and every other sequence its shortest.
    *
-   * @param lengths The lengths.
-   * @return Their maximum, or an {@link UnresolvedDim} where any is not a number.
+   * @param lengths Each sequence's possible lengths.
+   * @return The longest sequence's possible lengths, or {@link UnresolvedDim} alone where any
+   *     length is not a number.
    */
-  private static Dimension<?> longest(Set<Dimension<?>> lengths) {
-    int max = 0;
-    for (Dimension<?> length : lengths) {
-      if (!(length instanceof NumericDim)) return UnresolvedDim.INSTANCE;
-      max = Math.max(max, ((NumericDim) length).value());
+  private static Set<Dimension<?>> longest(List<Set<Dimension<?>>> lengths) {
+    int floor = Integer.MIN_VALUE;
+    for (Set<Dimension<?>> sequence : lengths) {
+      int shortest = Integer.MAX_VALUE;
+      for (Dimension<?> length : sequence) {
+        if (!(length instanceof NumericDim)) return Set.of(UnresolvedDim.INSTANCE);
+        shortest = Math.min(shortest, ((NumericDim) length).value());
+      }
+      floor = Math.max(floor, shortest);
     }
-    return new NumericDim(max);
+    Set<Dimension<?>> ret = HashSetFactory.make();
+    for (Set<Dimension<?>> sequence : lengths)
+      for (Dimension<?> length : sequence)
+        if (((NumericDim) length).value() >= floor) ret.add(length);
+    return ret;
   }
 
   /**

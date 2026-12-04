@@ -58,6 +58,16 @@ def consume_ambiguous(x):
     return x
 
 
+def consume_array(x):
+    assert isinstance(x, np.ndarray) and x.shape == (4, 8) and x.dtype == np.int32
+    return x * 2
+
+
+def consume_array_default(x):
+    assert isinstance(x, np.ndarray) and x.shape == (4, 6) and x.dtype == np.int32
+    return x * 2
+
+
 def pad_n(seqs, n):
     return consume_maxlen_param(pad_sequences(seqs, maxlen=n))
 
@@ -99,3 +109,6 @@ consume_mixed(tf.keras.preprocessing.sequence.pad_sequences([y, y]))
 # longest of every possible length.
 z = np.ones([3]) if len(feats) > 1 else np.ones([5])
 consume_ambiguous(tf.keras.preprocessing.sequence.pad_sequences([z, np.ones([4])]))
+# A NumPy array of sequences: its first axis counts them and its second is their length.
+consume_array(tf.keras.preprocessing.sequence.pad_sequences(np.ones((4, 6)), maxlen=8))
+consume_array_default(tf.keras.preprocessing.sequence.pad_sequences(np.ones((4, 6))))
