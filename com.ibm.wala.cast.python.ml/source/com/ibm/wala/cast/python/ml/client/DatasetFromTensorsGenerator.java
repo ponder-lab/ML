@@ -1,6 +1,7 @@
 package com.ibm.wala.cast.python.ml.client;
 
 import static com.ibm.wala.cast.python.ml.client.Loggables.describe;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyCatalogKeys;
 import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
 
@@ -197,7 +198,7 @@ public class DatasetFromTensorsGenerator extends DatasetGenerator implements Tup
         AllocationSiteInNode asin = getAllocationSiteInNode(ik);
         if (asin != null && isPositional(asin.concreteType().getReference())) {
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   builder
                       .getPointerAnalysis()
                       .getPointsToSet(
@@ -250,7 +251,7 @@ public class DatasetFromTensorsGenerator extends DatasetGenerator implements Tup
         AllocationSiteInNode asin = getAllocationSiteInNode(ik);
         if (asin != null && isPositional(asin.concreteType().getReference())) {
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   builder
                       .getPointerAnalysis()
                       .getPointsToSet(
@@ -305,7 +306,7 @@ public class DatasetFromTensorsGenerator extends DatasetGenerator implements Tup
         AllocationSiteInNode asin = getAllocationSiteInNode(ik);
         if (asin != null && isPositional(asin.concreteType().getReference())) {
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   builder
                       .getPointerAnalysis()
                       .getPointsToSet(
@@ -387,7 +388,7 @@ public class DatasetFromTensorsGenerator extends DatasetGenerator implements Tup
         if (asin != null && isPositional(asin.concreteType().getReference())) {
           // It's a structured element. We return the union of all possible shapes of its members.
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   builder
                       .getPointerAnalysis()
                       .getPointsToSet(
@@ -455,7 +456,7 @@ public class DatasetFromTensorsGenerator extends DatasetGenerator implements Tup
         if (asin != null && isPositional(asin.concreteType().getReference())) {
           // It's a structured element. We return the union of all possible dtypes of its members.
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   builder
                       .getPointerAnalysis()
                       .getPointsToSet(
