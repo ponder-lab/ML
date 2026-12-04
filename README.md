@@ -4,9 +4,57 @@
 
 This is the top level repository for Ariadne code. More information on using the Ariadne tools can be found [here](https://wala.github.io/ariadne/). This repository is code to analyze machine learning code with [WALA]. Currently, the code consists of the analysis of Python (`com.ibm.wala.cast.python`), analysis focused on machine learning in Python (`com.ibm.wala.cast.python.ml`), support for using the analysis via J2EE WebSockets (`com.ibm.wala.cast.python.ml.j2ee`) and their associated test projects.
 
-Since it is built using [WALA], you need to have WALA on your system to use it. Instructions on building this project can be found in [CONTRIBUTING.md].
+To build Ariadne from source, follow the instructions in [CONTRIBUTING.md].
 
 To test, for example, run `TestCalls` in the `com.ibm.wala.cast.python.test` project.
+
+## Running the Ariadne Standalone CLI
+
+Download the self-contained `com.ibm.wala.cast.python.ml-<version>-fat.jar`
+from [Ariadne's GitHub releases](https://github.com/ponder-lab/ML/releases).
+You can run it with `java -jar` without building from source. File mode works
+with the first release that includes [the file-mode fix](https://github.com/ponder-lab/ML/pull/1325).
+
+If you are building from source, follow the [build instructions](CONTRIBUTING.md#building).
+The existing `mvn install` step also produces
+`com.ibm.wala.cast.python.ml/target/com.ibm.wala.cast.python.ml-<version>-fat.jar`.
+The JAR's main class is `com.ibm.wala.cast.python.ml.driver.Ariadne`.
+
+Run `java -jar` with that JAR and pass Python input files after `--`. File
+paths are relative to the directory where you run the command. For example,
+save this as `my_shape_mistake.py` beside the downloaded JAR (or in the repository root if you built from source):
+
+```python
+import tensorflow as tf
+
+tensor = tf.ones([2, 3])
+result = tf.reshape(tensor, [4, 2])
+```
+
+If you downloaded the JAR, place it beside the Python file and run this from that directory:
+
+```bash
+java -jar com.ibm.wala.cast.python.ml-*-fat.jar --mode linter --format pretty --related 0 -- my_shape_mistake.py
+```
+
+If you built from source, run from the repository root:
+
+```bash
+java -jar com.ibm.wala.cast.python.ml/target/com.ibm.wala.cast.python.ml-*-fat.jar --mode linter --format pretty --related 0 -- my_shape_mistake.py
+```
+
+Ariadne reports `Cannot reshape float32[2][3] to float32[4][2]`.
+
+Use `--help` to see the available options:
+
+- `--mode`: `linter` (default), `server`, `daemon`, `client`, or `stdio`.
+- `--port`: a TCP port for `server`, `daemon`, or `client` mode.
+- `--format`: `pretty` (default) or `json`.
+- `--severity`: a case-sensitive, comma-separated list of `Error`, `Warning`, `Information`, or `Hint`; defaults to `Error,Warning`.
+- `--related`: a number or `unlimited` (default).
+- `--help`: print usage information.
+
+`--format`, `--severity`, and `--related` apply to linter mode.
 
 ## Type Annotation Sidecars
 
