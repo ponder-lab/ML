@@ -1254,6 +1254,31 @@ public abstract class AbstractTensorTest extends TestPythonMLCallGraphShape {
         union.stream().anyMatch(t -> "unknown".equals(t.getCellType())));
   }
 
+  /**
+   * Analyzes a file and returns the errors the analysis reports for it, as {@link
+   * PythonTensorAnalysisEngine#getErrors()} gives them to the linter and the language server (<a
+   * href="https://github.com/wala/ML/issues/1392">wala/ML#1392</a>).
+   *
+   * @param filename The file to analyze.
+   * @return The reported errors, keyed by the value each is reported at.
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the file.
+   */
+  protected Map<PointerKey, AnalysisError> getErrors(String filename)
+      throws ClassHierarchyException, CancelException, IOException {
+    PythonTensorAnalysisEngine engine =
+        makeEngine(
+            PythonTensorAnalysisEngine.DEFAULT_TARGETED_CFA_DEPTH,
+            this.getPathFiles(""),
+            new String[] {filename});
+    PythonSSAPropagationCallGraphBuilder builder = engine.defaultCallGraphBuilder();
+    addPytestEntrypoints(builder);
+    builder.makeCallGraph(builder.getOptions());
+    engine.performAnalysis(builder);
+    return engine.getErrors();
+  }
+
   /** Matches the script-relative method identifiers a Python {@link Context} chain mentions. */
   private static final Pattern CONTEXT_METHOD_PATTERN =
       Pattern.compile("(?:tests|nlpgnn|src|proj[0-9]*)/[A-Za-z0-9_/.-]+\\.py/[A-Za-z0-9_]+");
