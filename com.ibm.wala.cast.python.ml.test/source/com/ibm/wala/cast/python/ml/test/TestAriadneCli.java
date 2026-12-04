@@ -10,10 +10,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.Test;
 
+/**
+ * Tests the CLI file-mode regression in <a
+ * href="https://github.com/wala/ML/issues/975">wala/ML#975</a>.
+ */
 public class TestAriadneCli {
 
+  /** Checks that analyzing a Python file reports the expected reshape diagnostic. */
   @Test
-  public void reportsDiagnosticForInputFile() throws Exception {
+  public void testFileMode() throws Exception {
     Path input = Files.createTempFile("ariadne-cli-", ".py");
     try {
       Files.writeString(
@@ -36,7 +41,9 @@ public class TestAriadneCli {
 
       assertTrue(
           "Expected a reshape diagnostic, got: " + output,
-          output.toString(StandardCharsets.UTF_8).contains("Cannot reshape"));
+          output
+              .toString(StandardCharsets.UTF_8)
+              .contains("Cannot reshape float32[2][3] to float32[4][2]"));
     } finally {
       Files.deleteIfExists(input);
     }
