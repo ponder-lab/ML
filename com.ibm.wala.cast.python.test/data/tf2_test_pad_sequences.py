@@ -68,6 +68,17 @@ def consume_array_default(x):
     return x * 2
 
 
+def consume_stored(x):
+    assert isinstance(x, np.ndarray) and x.shape == (1, 4, 5) and x.dtype == np.int32
+    return x * 2
+
+
+def pad_stored(i):
+    seqs = [np.ones((3, 7))]
+    seqs[i] = np.ones((2, 5))
+    return consume_stored(pad_sequences(seqs, maxlen=4))
+
+
 def pad_n(seqs, n):
     return consume_maxlen_param(pad_sequences(seqs, maxlen=n))
 
@@ -112,3 +123,5 @@ consume_ambiguous(tf.keras.preprocessing.sequence.pad_sequences([z, np.ones([4])
 # A NumPy array of sequences: its first axis counts them and its second is their length.
 consume_array(tf.keras.preprocessing.sequence.pad_sequences(np.ones((4, 6)), maxlen=8))
 consume_array_default(tf.keras.preprocessing.sequence.pad_sequences(np.ones((4, 6))))
+# A sequence stored at an index the analysis cannot name replaces the indexed one.
+pad_stored(int("0"))

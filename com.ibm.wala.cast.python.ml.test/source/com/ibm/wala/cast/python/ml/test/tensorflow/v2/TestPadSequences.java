@@ -106,6 +106,28 @@ public class TestPadSequences extends AbstractTensorTest {
         Map.of(2, Set.of(TensorType.of(INT_32, 2, 3, 7), TensorType.of(INT_32, 2, 3, 5))));
   }
 
+  /**
+   * A sequence stored at an index the analysis cannot name, which at run time replaces the indexed
+   * one: the result's trailing axes are either sequence's, and its count is unresolved.
+   */
+  @Test
+  public void testStoredAtUnreadIndex()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_stored",
+        1,
+        2,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(
+                    INT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(4), new NumericDim(7))),
+                new TensorType(
+                    INT_32,
+                    asList(UnresolvedDim.INSTANCE, new NumericDim(4), new NumericDim(5))))));
+  }
+
   /** A NumPy array of sequences: its first axis counts them and its second is their length. */
   @Test
   public void testArray() throws ClassHierarchyException, CancelException, IOException {

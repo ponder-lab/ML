@@ -8,6 +8,7 @@ import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
 
 import com.ibm.wala.cast.ipa.callgraph.AstPointerKeyFactory;
+import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorOrigin;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
@@ -18,6 +19,7 @@ import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
 import com.ibm.wala.ipa.callgraph.propagation.ConstantKey;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
+import com.ibm.wala.ipa.callgraph.propagation.PointerKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointsToSetVariable;
 import com.ibm.wala.ipa.callgraph.propagation.PropagationCallGraphBuilder;
 import com.ibm.wala.types.FieldReference;
@@ -26,6 +28,7 @@ import com.ibm.wala.util.collections.HashSetFactory;
 import com.ibm.wala.util.intset.OrdinalSet;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 
@@ -131,8 +134,9 @@ public class PadSequences extends TensorGenerator {
    * <p>Where the container's elements are indexed by constant fields only, the count is their
    * number, and, with {@code maxlen} omitted, the length is the longest sequence's: given each
    * sequence's possible lengths, exactly those of them at least every sequence's shortest. Where it
-   * also holds appended or otherwise unindexed elements, the count is unresolved, and so is the
-   * omitted {@code maxlen}'s length, as the elements present in a run are not known. The trailing
+   * also holds appended elements, or elements stored at an index the analysis cannot name, the
+   * count is unresolved, and so is the omitted {@code maxlen}'s length, as the elements present in
+   * a run are not known; those elements are read through the fields their keys name. The trailing
    * axes are every sequence's possible ones; sequences whose trailing axes differ in one run raise
    * instead, so the union is the join.
    *
@@ -146,31 +150,49 @@ public class PadSequences extends TensorGenerator {
       PropagationCallGraphBuilder builder,
       AllocationSiteInNode container,
       Set<Dimension<?>> maxlens) {
+    AstPointerKeyFactory keys = (AstPointerKeyFactory) builder.getPointerKeyFactory();
+    // The catalog's keys unfiltered: they are field names, not values, and the client-only filter
+    // would drop every integer index beside the scalar-type key of a store at an unread index.
     OrdinalSet<InstanceKey> catalog =
-        withoutClientOnlyKeys(
-            builder
-                .getPointerAnalysis()
-                .getPointsToSet(
-                    ((AstPointerKeyFactory) builder.getPointerKeyFactory())
-                        .getPointerKeyForObjectCatalog(container)));
+        builder.getPointerAnalysis().getPointsToSet(keys.getPointerKeyForObjectCatalog(container));
     OrdinalSet<InstanceKey> appended = getAppendedContentsPts(builder, container);
 
     // Each indexed sequence's possible shapes, and whether the count is every index.
     List<Set<List<Dimension<?>>>> indexed = new ArrayList<>();
+    List<Set<List<Dimension<?>>>> stored = new ArrayList<>();
     boolean counted = appended == null;
     for (InstanceKey key : catalog) {
       Integer index = key instanceof ConstantKey ? getFieldIndex((ConstantKey<?>) key) : null;
-      if (index == null) {
-        counted = false;
+      if (index != null) {
+        OrdinalSet<InstanceKey> element = this.elementPointsToSet(builder, container, index);
+        if (element == null || element.isEmpty()) return null;
+        Set<List<Dimension<?>>> shapes = this.getShapesOfValue(builder, element);
+        if (shapes == null || shapes.isEmpty()) return null;
+        indexed.add(shapes);
         continue;
       }
-      OrdinalSet<InstanceKey> element = this.elementPointsToSet(builder, container, index);
-      if (element == null || element.isEmpty()) return null;
-      Set<List<Dimension<?>>> shapes = this.getShapesOfValue(builder, element);
+      counted = false;
+      // The appended sequences, read below.
+      if (key instanceof ConstantKey
+          && PythonSSAPropagationCallGraphBuilder.LIST_APPEND_CONTENTS_FIELD.equals(
+              ((ConstantKey<?>) key).getValue())) continue;
+      // A store at an index this read cannot name, such as the scalar-type key of an unread `int`
+      // index: its sequence may give the run's trailing axes, so it is read through the fields
+      // the key names, and the rank is unknown where none holds a sequence.
+      OrdinalSet<InstanceKey> contents = OrdinalSet.empty();
+      for (Iterator<PointerKey> it = keys.getPointerKeysForReflectedFieldRead(container, key);
+          it.hasNext(); ) {
+        OrdinalSet<InstanceKey> values =
+            withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(it.next()));
+        if (values != null) contents = OrdinalSet.unify(contents, values);
+      }
+      if (contents.isEmpty()) return null;
+      Set<List<Dimension<?>>> shapes = this.getShapesOfValue(builder, contents);
       if (shapes == null || shapes.isEmpty()) return null;
-      indexed.add(shapes);
+      stored.add(shapes);
     }
     List<Set<List<Dimension<?>>>> sequences = new ArrayList<>(indexed);
+    sequences.addAll(stored);
     if (appended != null) {
       Set<List<Dimension<?>>> shapes = this.getShapesOfValue(builder, appended);
       if (shapes == null || shapes.isEmpty()) return null;
