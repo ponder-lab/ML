@@ -3,8 +3,8 @@ package com.ibm.wala.cast.python.ml.client;
 import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
-import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
 import static java.util.logging.Logger.getLogger;
 
@@ -171,7 +171,7 @@ public class Concat extends TensorGenerator {
       if (!(ref.equals(list) || ref.equals(tuple))) continue;
 
       OrdinalSet<InstanceKey> catalog =
-          withoutClientOnlyKeys(
+          excludeClientOnlyKeys(
               pa.getPointsToSet(
                   ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                       .getPointerKeyForObjectCatalog(asin)));
@@ -277,7 +277,7 @@ public class Concat extends TensorGenerator {
     Integer axis = this.resolveConstantAxis(builder);
     if (axis == null) return null;
     PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
-    OrdinalSet<InstanceKey> containers = withoutClientOnlyKeys(pa.getPointsToSet(argument));
+    OrdinalSet<InstanceKey> containers = excludeClientOnlyKeys(pa.getPointsToSet(argument));
     if (containers.size() != 1) return null;
     AllocationSiteInNode asin = getAllocationSiteInNode(containers.iterator().next());
     if (asin == null) return null;
@@ -297,7 +297,7 @@ public class Concat extends TensorGenerator {
       return null;
     List<PointerKey> elements = new ArrayList<>();
     for (InstanceKey key :
-        withoutClientOnlyKeys(
+        excludeClientOnlyKeys(
             pa.getPointsToSet(
                 ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                     .getPointerKeyForObjectCatalog(asin)))) {
@@ -334,7 +334,7 @@ public class Concat extends TensorGenerator {
       if (!(ref.equals(list) || ref.equals(tuple))) continue;
 
       OrdinalSet<InstanceKey> catalog =
-          withoutClientOnlyKeys(
+          excludeClientOnlyKeys(
               pa.getPointsToSet(
                   ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                       .getPointerKeyForObjectCatalog(asin)));
@@ -710,7 +710,7 @@ public class Concat extends TensorGenerator {
     PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
     // A literal list's key is implicitly represented; the pointer analysis computes its contents.
     OrdinalSet<InstanceKey> pts =
-        withoutClientOnlyKeys(pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, vn)));
+        excludeClientOnlyKeys(pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, vn)));
     if (pts == null || pts.isEmpty()) return false;
     for (InstanceKey valIk : pts) {
       AllocationSiteInNode asin = getAllocationSiteInNode(valIk);
@@ -718,7 +718,7 @@ public class Concat extends TensorGenerator {
       TypeReference ref = asin.concreteType().getReference();
       if (!(ref.equals(list) || ref.equals(tuple))) return false;
       OrdinalSet<InstanceKey> catalog =
-          withoutClientOnlyKeys(
+          excludeClientOnlyKeys(
               pa.getPointsToSet(
                   ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                       .getPointerKeyForObjectCatalog(asin)));
@@ -771,7 +771,7 @@ public class Concat extends TensorGenerator {
       if (f == null) continue;
       PointerKey pk = builder.getPointerKeyForInstanceField(listAsin, f);
       if (pk == null) continue; // No key for the None constant's fields (wala/ML#964).
-      return withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
+      return excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
     }
     return null;
   }
@@ -875,7 +875,7 @@ public class Concat extends TensorGenerator {
       TypeReference ref = asin.concreteType().getReference();
       if (!(ref.equals(list) || ref.equals(tuple))) continue;
       OrdinalSet<InstanceKey> catalog =
-          withoutClientOnlyKeys(
+          excludeClientOnlyKeys(
               pa.getPointsToSet(
                   ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                       .getPointerKeyForObjectCatalog(asin)));

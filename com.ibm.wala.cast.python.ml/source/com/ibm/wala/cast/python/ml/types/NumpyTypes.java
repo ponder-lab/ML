@@ -65,7 +65,7 @@ public class NumpyTypes extends PythonTypes {
 
   static {
     // The array shape is for points-to clients only, as a tensor's static shape is (wala/ML#1104):
-    // the generators read an array's shape structurally, through `Util.withoutClientOnlyKeys`.
+    // the generators read an array's shape structurally, through `Util.excludeClientOnlyKeys`.
     Util.registerClientOnlyType(STATIC_ARRAY_SHAPE);
   }
 

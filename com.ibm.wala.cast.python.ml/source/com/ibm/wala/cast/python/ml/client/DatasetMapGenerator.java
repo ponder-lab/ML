@@ -3,8 +3,8 @@ package com.ibm.wala.cast.python.ml.client;
 import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
-import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
 
 import com.ibm.wala.cast.ipa.callgraph.AstPointerKeyFactory;
@@ -120,7 +120,7 @@ public class DatasetMapGenerator extends DatasetGenerator {
    */
   private OrdinalSet<InstanceKey> selfInstances(PropagationCallGraphBuilder builder) {
     if (this.getSource() != null) {
-      return withoutClientOnlyKeys(
+      return excludeClientOnlyKeys(
           builder.getPointerAnalysis().getPointsToSet(this.getSource().getPointerKey()));
     }
     if (this.mapResultInstance != null) {
@@ -171,7 +171,7 @@ public class DatasetMapGenerator extends DatasetGenerator {
       AllocationSiteInNode asin = getAllocationSiteInNode(ik);
       if (asin == null) continue;
       OrdinalSet<InstanceKey> fieldPTS =
-          withoutClientOnlyKeys(
+          excludeClientOnlyKeys(
               pa.getPointsToSet(builder.getPointerKeyForInstanceField(asin, field)));
       if (fieldPTS != null) ret = OrdinalSet.unify(ret, fieldPTS);
     }
@@ -287,7 +287,7 @@ public class DatasetMapGenerator extends DatasetGenerator {
       TypeReference reference = asin.concreteType().getReference();
       if (!reference.equals(tuple) && !reference.equals(list)) continue;
       OrdinalSet<InstanceKey> catalogPTS =
-          withoutClientOnlyKeys(
+          excludeClientOnlyKeys(
               builder
                   .getPointerAnalysis()
                   .getPointsToSet(
@@ -457,7 +457,7 @@ public class DatasetMapGenerator extends DatasetGenerator {
       AllocationSiteInNode asin = getAllocationSiteInNode(ik);
       if (asin == null) continue;
       OrdinalSet<InstanceKey> componentPTS =
-          withoutClientOnlyKeys(
+          excludeClientOnlyKeys(
               pa.getPointsToSet(builder.getPointerKeyForInstanceField(asin, field)));
       if (componentPTS != null) ret = OrdinalSet.unify(ret, componentPTS);
     }
@@ -484,7 +484,7 @@ public class DatasetMapGenerator extends DatasetGenerator {
               .getPointerAnalysis()
               .getHeapModel()
               .getPointerKeyForLocal(returnValue.fst, returnValue.snd);
-      if (withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(returned)).isEmpty())
+      if (excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(returned)).isEmpty())
         return false;
     }
     for (InstanceKey ik : elementPTS) {
@@ -758,7 +758,7 @@ public class DatasetMapGenerator extends DatasetGenerator {
     if (path.size() == 1)
       for (Pair<CGNode, Integer> value :
           getMappedElementComponentValueNumbers(builder, path.get(0)))
-        if (withoutClientOnlyKeys(
+        if (excludeClientOnlyKeys(
                 builder
                     .getPointerAnalysis()
                     .getPointsToSet(

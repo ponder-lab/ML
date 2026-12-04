@@ -3,8 +3,8 @@ package com.ibm.wala.cast.python.ml.client;
 import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
-import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
 
 import com.ibm.wala.cast.ipa.callgraph.AstPointerKeyFactory;
@@ -183,7 +183,7 @@ public class PadSequences extends TensorGenerator {
       for (Iterator<PointerKey> it = keys.getPointerKeysForReflectedFieldRead(container, key);
           it.hasNext(); ) {
         OrdinalSet<InstanceKey> values =
-            withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(it.next()));
+            excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(it.next()));
         if (values != null) contents = OrdinalSet.unify(contents, values);
       }
       if (contents.isEmpty()) return null;
@@ -301,7 +301,7 @@ public class PadSequences extends TensorGenerator {
         FieldReference.findOrCreate(Root, findOrCreateAsciiAtom(String.valueOf(index)), Root);
     IField f = builder.getClassHierarchy().resolveField(subscript);
     if (f == null) return null;
-    return withoutClientOnlyKeys(
+    return excludeClientOnlyKeys(
         builder
             .getPointerAnalysis()
             .getPointsToSet(builder.getPointerKeyForInstanceField(container, f)));

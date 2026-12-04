@@ -27,14 +27,14 @@ public class TestClientOnlyKeyReads extends TestPythonMLCallGraphShape {
   private static final String FILE = "tf2_test_shape_list_elements.py";
 
   /**
-   * The single key {@link Util#withoutClientOnlyKeys(OrdinalSet)} keeps, as the readers asked it
+   * The single key {@link Util#excludeClientOnlyKeys(OrdinalSet)} keeps, as the readers asked it
    * before {@link Util#onlyKeyWithoutClientOnlyKeys(OrdinalSet)} existed.
    *
    * @param pts The points-to set.
    * @return The filtered set's only key, or {@code null} when it keeps none or several.
    */
   private static InstanceKey filteredOnlyKey(OrdinalSet<InstanceKey> pts) {
-    OrdinalSet<InstanceKey> kept = Util.withoutClientOnlyKeys(pts);
+    OrdinalSet<InstanceKey> kept = Util.excludeClientOnlyKeys(pts);
     return kept == null || kept.size() != 1 ? null : kept.iterator().next();
   }
 
@@ -59,7 +59,7 @@ public class TestClientOnlyKeyReads extends TestPythonMLCallGraphShape {
           "The only key of " + pk + ".",
           filteredOnlyKey(pts),
           Util.onlyKeyWithoutClientOnlyKeys(pts));
-      if (Util.withoutClientOnlyKeys(pts).size() != pts.size()) withClientOnlyKeys++;
+      if (Util.excludeClientOnlyKeys(pts).size() != pts.size()) withClientOnlyKeys++;
     }
     assertTrue("Expecting sets with client-only keys.", withClientOnlyKeys > 0);
     assertNull(Util.onlyKeyWithoutClientOnlyKeys(null));

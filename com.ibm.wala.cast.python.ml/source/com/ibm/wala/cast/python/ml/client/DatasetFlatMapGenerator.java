@@ -1,8 +1,8 @@
 package com.ibm.wala.cast.python.ml.client;
 
 import static com.ibm.wala.cast.python.types.PythonTypes.Root;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
-import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
 
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
@@ -59,7 +59,7 @@ public class DatasetFlatMapGenerator extends DatasetJoinGenerator {
    */
   private OrdinalSet<InstanceKey> selfInstances(PropagationCallGraphBuilder builder) {
     if (this.getSource() != null)
-      return withoutClientOnlyKeys(
+      return excludeClientOnlyKeys(
           builder.getPointerAnalysis().getPointsToSet(this.getSource().getPointerKey()));
     CGNode node = this.getNode();
     IR ir = node == null ? null : node.getIR();
@@ -123,7 +123,7 @@ public class DatasetFlatMapGenerator extends DatasetJoinGenerator {
       AllocationSiteInNode asin = getAllocationSiteInNode(ik);
       if (asin == null) return null;
       for (InstanceKey returned :
-          withoutClientOnlyKeys(
+          excludeClientOnlyKeys(
               builder
                   .getPointerAnalysis()
                   .getPointsToSet(builder.getPointerKeyForInstanceField(asin, field)))) {

@@ -3,8 +3,8 @@ package com.ibm.wala.cast.python.ml.client;
 import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
-import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
 
 import com.ibm.wala.cast.ipa.callgraph.AstPointerKeyFactory;
@@ -155,7 +155,7 @@ public class DatasetChooseFromDatasetsGenerator extends DatasetJoinGenerator {
             && (asin.concreteType().getReference().equals(list)
                 || asin.concreteType().getReference().equals(tuple))) {
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              withoutClientOnlyKeys(
+              excludeClientOnlyKeys(
                   builder
                       .getPointerAnalysis()
                       .getPointsToSet(
@@ -197,7 +197,7 @@ public class DatasetChooseFromDatasetsGenerator extends DatasetJoinGenerator {
 
                 if (!preciseTypesFound) {
                   OrdinalSet<InstanceKey> fieldPTS =
-                      withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(fieldPK));
+                      excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(fieldPK));
                   ret.addAll(this.getDTypesOfValue(builder, fieldPTS));
                 }
               }
@@ -283,7 +283,7 @@ public class DatasetChooseFromDatasetsGenerator extends DatasetJoinGenerator {
             && (asin.concreteType().getReference().equals(list)
                 || asin.concreteType().getReference().equals(tuple))) {
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              withoutClientOnlyKeys(
+              excludeClientOnlyKeys(
                   builder
                       .getPointerAnalysis()
                       .getPointsToSet(
@@ -326,7 +326,7 @@ public class DatasetChooseFromDatasetsGenerator extends DatasetJoinGenerator {
 
                 if (!preciseTypesFound) {
                   OrdinalSet<InstanceKey> fieldPTS =
-                      withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(fieldPK));
+                      excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(fieldPK));
                   if (!addShapesOrTop(ret, this.getShapesOfValue(builder, fieldPTS))) return null;
                 }
               }

@@ -280,11 +280,11 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ZEROS;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ZEROS_LIKE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ZERO_PADDING_2D_CALL;
 import static com.ibm.wala.cast.python.types.PythonTypes.SLICE_BUILTIN;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.findAllocationSiteInNode;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
 import static com.ibm.wala.cast.python.util.Util.parseIntOrNull;
 import static com.ibm.wala.cast.python.util.Util.sanitize;
-import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
 import static java.util.Map.entry;
 import static java.util.logging.Logger.getLogger;
@@ -503,7 +503,7 @@ public class TensorGeneratorFactory {
           PointerKey funcKey =
               builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, funcVn);
           for (InstanceKey ik :
-              withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(funcKey))) {
+              excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(funcKey))) {
             TypeReference allocated = allocatedType(ik);
             if (allocated != null) return allocated;
           }
@@ -1429,7 +1429,7 @@ public class TensorGeneratorFactory {
       PointsToSetVariable source, PropagationCallGraphBuilder builder) {
     List<TensorGenerator> datasets =
         DatasetIteratorElementGenerator.datasetsIn(
-            withoutClientOnlyKeys(
+            excludeClientOnlyKeys(
                 builder.getPointerAnalysis().getPointsToSet(source.getPointerKey())),
             builder);
     LOGGER.fine(() -> "Applied dataset read " + describe(source) + " holds: " + datasets + ".");
@@ -1485,7 +1485,7 @@ public class TensorGeneratorFactory {
         builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, get.getRef());
     AllocationSiteInNode data = null;
     for (InstanceKey ik :
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(objectKey))) {
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(objectKey))) {
       // The element a summary iterates the pack's dataset for is the same data, which the pack
       // reads through its dataset slot (wala/ML#1213).
       if (ik instanceof ElementMirrorKey mirror && !mirror.isLeaf()) continue;
@@ -1517,7 +1517,7 @@ public class TensorGeneratorFactory {
     SSAInstruction def = lpk.getNode().getDU().getDef(lpk.getValueNumber());
     if (def != null && !(def instanceof SSANewInstruction)) return null;
     AllocationSiteInNode data = null;
-    for (InstanceKey ik : withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(lpk))) {
+    for (InstanceKey ik : excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(lpk))) {
       if (ik instanceof ElementMirrorKey mirror && !mirror.isLeaf()) continue;
       AllocationSiteInNode asin = getAllocationSiteInNode(ik);
       if (asin == null || !FitDataGenerator.describes(asin.concreteType().getReference()))
@@ -1566,7 +1566,7 @@ public class TensorGeneratorFactory {
     if (iterated != null && datasets.size() == 1) {
       Set<AllocationSiteInNode> iteratedAllocations = HashSetFactory.make();
       for (InstanceKey ik :
-          withoutClientOnlyKeys(
+          excludeClientOnlyKeys(
               builder.getPointerAnalysis().getPointsToSet(iterated.getPointerKey()))) {
         AllocationSiteInNode asin;
         try {
@@ -1622,7 +1622,7 @@ public class TensorGeneratorFactory {
     Map<List<Object>, List<TensorGenerator>> byPath = new LinkedHashMap<>();
     List<TensorGenerator> tensorDatasets = new ArrayList<>();
     for (InstanceKey ik :
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(objectKey))) {
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(objectKey))) {
       AllocationSiteInNode asin;
       try {
         asin = getAllocationSiteInNode(ik);
@@ -1758,7 +1758,7 @@ public class TensorGeneratorFactory {
     boolean inputs = readsStepInputs(lpk, builder);
     List<TensorGenerator> parts = new ArrayList<>();
     List<TensorGenerator> tupleDatasets = new ArrayList<>();
-    for (InstanceKey ik : withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(lpk))) {
+    for (InstanceKey ik : excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(lpk))) {
       AllocationSiteInNode asin;
       try {
         asin = getAllocationSiteInNode(ik);
@@ -2350,7 +2350,7 @@ public class TensorGeneratorFactory {
     List<TensorGenerator> ret = producedDatasets(key.getNode(), builder);
     if (!ret.isEmpty()) return ret;
     return DatasetIteratorElementGenerator.datasetsIn(
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(key.getDataset())),
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(key.getDataset())),
         builder);
   }
 
@@ -2574,7 +2574,7 @@ public class TensorGeneratorFactory {
       PropagationCallGraphBuilder builder, PointsToSetVariable value) {
     List<TensorGenerator> datasets = new ArrayList<>();
     for (InstanceKey ik :
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(value.getPointerKey()))) {
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(value.getPointerKey()))) {
       AllocationSiteInNode asin = findAllocationSiteInNode(ik);
       if (asin == null) return null;
       TensorGenerator allocator = TensorGenerator.createManualGenerator(asin.getNode(), builder);
@@ -2596,7 +2596,7 @@ public class TensorGeneratorFactory {
       PropagationCallGraphBuilder builder, PointsToSetVariable value) {
     if (value == null) return false;
     OrdinalSet<InstanceKey> pts =
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(value.getPointerKey()));
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(value.getPointerKey()));
     if (pts == null || pts.isEmpty()) return false;
     IClassHierarchy cha = builder.getClassHierarchy();
     for (InstanceKey ik : pts) {
@@ -2634,7 +2634,7 @@ public class TensorGeneratorFactory {
         viaIter = true;
     if (!viaIter) return false;
     OrdinalSet<InstanceKey> pts =
-        withoutClientOnlyKeys(
+        excludeClientOnlyKeys(
             builder
                 .getPointerAnalysis()
                 .getPointsToSet(
@@ -2720,7 +2720,7 @@ public class TensorGeneratorFactory {
 
     // Path 2: the container was populated in another node; read its field instance directly.
     PointerKey containerKey = pa.getHeapModel().getPointerKeyForLocal(node, containerVn);
-    for (InstanceKey ik : withoutClientOnlyKeys(pa.getPointsToSet(containerKey))) {
+    for (InstanceKey ik : excludeClientOnlyKeys(pa.getPointsToSet(containerKey))) {
       AllocationSiteInNode asin;
       try {
         asin = getAllocationSiteInNode(ik);
@@ -2821,7 +2821,7 @@ public class TensorGeneratorFactory {
     PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
     List<TensorGenerator> parts = new ArrayList<>();
     for (InstanceKey ik :
-        withoutClientOnlyKeys(
+        excludeClientOnlyKeys(
             pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, objRef)))) {
       AllocationSiteInNode asin;
       try {
@@ -3025,7 +3025,7 @@ public class TensorGeneratorFactory {
     PointerKey memberKey =
         builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, memberRef);
     for (InstanceKey ik :
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(memberKey))) {
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(memberKey))) {
       if (ik instanceof ConstantKey) {
         Object value = ((ConstantKey<?>) ik).getValue();
         if (value instanceof Integer) return (Integer) value;
@@ -3051,7 +3051,7 @@ public class TensorGeneratorFactory {
     PointerKey memberKey =
         builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, memberRef);
     for (InstanceKey ik :
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(memberKey))) {
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(memberKey))) {
       if (ik instanceof ConstantKey) {
         Object value = ((ConstantKey<?>) ik).getValue();
         if (value instanceof Integer && (Integer) value == index) return true;
@@ -3113,7 +3113,7 @@ public class TensorGeneratorFactory {
             .getHeapModel()
             .getPointerKeyForLocal(node, funcRead.getMemberRef());
     for (InstanceKey ik :
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(memberKey))) {
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(memberKey))) {
       if (!(ik instanceof ConstantKey)) continue;
       Object value = ((ConstantKey<?>) ik).getValue();
       if (!(value instanceof String)) continue;
@@ -3215,7 +3215,7 @@ public class TensorGeneratorFactory {
     HeapModel heapModel = builder.getPointerAnalysis().getHeapModel();
     Set<InstanceKey> receivers = HashSetFactory.make();
     for (InstanceKey ik :
-        withoutClientOnlyKeys(
+        excludeClientOnlyKeys(
             builder
                 .getPointerAnalysis()
                 .getPointsToSet(heapModel.getPointerKeyForLocal(node, object)))) receivers.add(ik);
@@ -3295,7 +3295,7 @@ public class TensorGeneratorFactory {
       } else return false;
       if (!name.equals(read)) return false;
       OrdinalSet<InstanceKey> objects =
-          withoutClientOnlyKeys(
+          excludeClientOnlyKeys(
               builder
                   .getPointerAnalysis()
                   .getPointsToSet(
@@ -3561,7 +3561,7 @@ public class TensorGeneratorFactory {
       CGNode node, int vn, PropagationCallGraphBuilder builder, int hops) {
     if (hops == 0) return false;
     PointerKey key = builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, vn);
-    for (InstanceKey ik : withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(key))) {
+    for (InstanceKey ik : excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(key))) {
       TypeReference type = allocatedType(ik);
       if (type == null) continue; // A constant or an abstract key names no library object.
       if (isTensorLibraryType(type)) return true;
@@ -3613,13 +3613,13 @@ public class TensorGeneratorFactory {
     int member = read.getMemberRef();
     if (!symtab.isConstant(member) || !method.equals(symtab.getConstantValue(member))) return false;
     HeapModel heap = builder.getPointerAnalysis().getHeapModel();
-    if (!withoutClientOnlyKeys(
+    if (!excludeClientOnlyKeys(
             builder
                 .getPointerAnalysis()
                 .getPointsToSet(heap.getPointerKeyForLocal(node, call.getUse(0))))
         .isEmpty()) return false;
     for (InstanceKey ik :
-        withoutClientOnlyKeys(
+        excludeClientOnlyKeys(
             builder
                 .getPointerAnalysis()
                 .getPointsToSet(heap.getPointerKeyForLocal(node, read.getObjectRef())))) {
@@ -3642,7 +3642,7 @@ public class TensorGeneratorFactory {
     if (source.getPointerKey() == null) return false;
     boolean any = false;
     for (InstanceKey ik :
-        withoutClientOnlyKeys(
+        excludeClientOnlyKeys(
             builder.getPointerAnalysis().getPointsToSet(source.getPointerKey()))) {
       AllocationSiteInNode asin = findAllocationSiteInNode(ik);
       if (asin == null
@@ -3726,7 +3726,7 @@ public class TensorGeneratorFactory {
     if (builder.getPropagationSystem().isImplicit(pk)) return true;
     PointsToSetVariable operandSrc = getPointsToSetVariable(pk, builder);
     if (operandSrc != null && tryGetGenerator(operandSrc, builder, visited) != null) return true;
-    for (InstanceKey ik : withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk))) {
+    for (InstanceKey ik : excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk))) {
       if (ik instanceof ConstantKey) continue;
       // A Python `list`/`tuple` allocation in the operand's PTS is not tensor evidence: a `+` binop
       // over it is list/tuple concatenation and a `*` is repetition, neither a tensor op. The
@@ -4047,7 +4047,7 @@ public class TensorGeneratorFactory {
         AllocationSiteInNode data = null;
         boolean allData = true;
         for (InstanceKey ik :
-            withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(k))) {
+            excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(k))) {
           // The element a summary iterates the pack's dataset for is the same data, which the pack
           // reads through its dataset slot (wala/ML#1213).
           if (ik instanceof ElementMirrorKey mirror && !mirror.isLeaf()) continue;
@@ -4270,7 +4270,7 @@ public class TensorGeneratorFactory {
             // dataset.
             if (containerGenerator == null) {
               OrdinalSet<InstanceKey> iterPTS =
-                  withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(iterableKey));
+                  excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(iterableKey));
               LOGGER.fine(
                   () -> "next() field-indirection fallback: iterPTS size=" + iterPTS.size());
               for (InstanceKey iterIK : iterPTS) {
@@ -4474,7 +4474,7 @@ public class TensorGeneratorFactory {
         PointerKey memberRefKey =
             builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, memberRef);
         for (InstanceKey ik :
-            withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(memberRefKey))) {
+            excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(memberRefKey))) {
           if (ik instanceof ConstantKey) {
             Object val = ((ConstantKey<?>) ik).getValue();
             LOGGER.fine(
@@ -4614,7 +4614,7 @@ public class TensorGeneratorFactory {
               builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, memberRef);
           boolean isFirstElement = false;
           for (InstanceKey ik :
-              withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(memberRefKey))) {
+              excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(memberRefKey))) {
             if (ik instanceof ConstantKey) {
               // A `ConstantKey` can carry Python `None` as a null value (see the sibling loop
               // above); guard it rather than dereferencing.
@@ -4856,7 +4856,7 @@ public class TensorGeneratorFactory {
       // the source-based half of the tandem registration, the manual half being
       // `createManualGenerator`'s allocation-type prelude.
       for (InstanceKey ik :
-          withoutClientOnlyKeys(
+          excludeClientOnlyKeys(
               builder.getPointerAnalysis().getPointsToSet(source.getPointerKey()))) {
         AllocationSiteInNode asin = getAllocationSiteInNode(ik);
         if (asin != null && FitDataGenerator.describes(asin.concreteType().getReference()))
@@ -4881,7 +4881,7 @@ public class TensorGeneratorFactory {
               ? FlowFromDirectoryGenerator.IMAGES_INDEX
               : FlowFromDirectoryGenerator.LABELS_INDEX;
       for (InstanceKey ik :
-          withoutClientOnlyKeys(
+          excludeClientOnlyKeys(
               builder.getPointerAnalysis().getPointsToSet(source.getPointerKey()))) {
         AllocationSiteInNode asin = getAllocationSiteInNode(ik);
         if (asin != null) {
@@ -5157,7 +5157,7 @@ public class TensorGeneratorFactory {
             .getPointerKeyForLocal(node, funcRead.getMemberRef());
     Set<String> names = HashSetFactory.make();
     for (InstanceKey ik :
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(memberKey))) {
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(memberKey))) {
       if (!(ik instanceof ConstantKey)) continue;
       Object value = ((ConstantKey<?>) ik).getValue();
       if (value instanceof String) names.add((String) value);
