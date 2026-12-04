@@ -8,8 +8,8 @@ import static com.ibm.wala.cast.python.types.PythonTypes.INIT_METHOD_NAME;
 import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
-import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
 
 import com.ibm.wala.cast.ipa.callgraph.AstPointerKeyFactory;
@@ -209,7 +209,7 @@ public class ModelCall extends TensorGenerator {
 
       if (reference != null && (reference.equals(tuple) || reference.equals(list))) {
         OrdinalSet<InstanceKey> catalogPTS =
-            withoutClientOnlyKeys(
+            excludeClientOnlyKeys(
                 builder
                     .getPointerAnalysis()
                     .getPointsToSet(
@@ -230,7 +230,7 @@ public class ModelCall extends TensorGenerator {
           if (field == null) continue;
 
           OrdinalSet<InstanceKey> elementPTS =
-              withoutClientOnlyKeys(
+              excludeClientOnlyKeys(
                   builder
                       .getPointerAnalysis()
                       .getPointsToSet(builder.getPointerKeyForInstanceField(asin, field)));
@@ -341,7 +341,7 @@ public class ModelCall extends TensorGenerator {
       // so its numeric fields, if any, are not its elements by position.
       if (isListOperationResult(asin) || hasUnpositionedElements(builder, asin)) return null;
       OrdinalSet<InstanceKey> catalogPTS =
-          withoutClientOnlyKeys(
+          excludeClientOnlyKeys(
               builder
                   .getPointerAnalysis()
                   .getPointsToSet(
@@ -361,7 +361,7 @@ public class ModelCall extends TensorGenerator {
         if (field == null) continue;
         while (positions.size() <= fieldIndex) positions.add(HashSetFactory.make());
         for (InstanceKey elementIK :
-            withoutClientOnlyKeys(
+            excludeClientOnlyKeys(
                 builder
                     .getPointerAnalysis()
                     .getPointsToSet(builder.getPointerKeyForInstanceField(asin, field)))) {
@@ -510,7 +510,7 @@ public class ModelCall extends TensorGenerator {
           outputsPTS =
               OrdinalSet.unify(
                   outputsPTS,
-                  withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(outputsPK)));
+                  excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(outputsPK)));
         }
       } else outputsPTS = getConstructionOutputs(builder, selfIK).outputs();
 
@@ -563,7 +563,7 @@ public class ModelCall extends TensorGenerator {
           builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(caller, argVn);
       ret =
           OrdinalSet.unify(
-              ret, withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(argPK)));
+              ret, excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(argPK)));
     }
     return ret;
   }
@@ -652,7 +652,7 @@ public class ModelCall extends TensorGenerator {
               .getPointerKeyForLocal(init, ir.getParameter(1));
       boolean ofInstance = false;
       for (InstanceKey ik :
-          withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(selfPK)))
+          excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(selfPK)))
         if (ik.equals(selfIK)) ofInstance = true;
       if (!ofInstance) continue;
       for (Pair<CGNode, SSAAbstractInvokeInstruction> call : getCallerInvokes(builder, init))
@@ -689,7 +689,7 @@ public class ModelCall extends TensorGenerator {
           builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(call.fst, argVn);
       outputs =
           OrdinalSet.unify(
-              outputs, withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(argPK)));
+              outputs, excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(argPK)));
     }
     return new ConstructionOutputs(outputs, !calls.isEmpty() && !read && !unknown);
   }

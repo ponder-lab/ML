@@ -1,7 +1,7 @@
 package com.ibm.wala.cast.python.ml.client;
 
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.RAGGED_TO_TENSOR;
-import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
@@ -125,7 +125,7 @@ public class RaggedToTensorMethod extends TensorGenerator {
   private static OrdinalSet<InstanceKey> getLocalPointsToSet(
       PropagationCallGraphBuilder builder, CGNode body, int vn) {
     OrdinalSet<InstanceKey> ret =
-        withoutClientOnlyKeys(
+        excludeClientOnlyKeys(
             builder.getPointerAnalysis().getPointsToSet(builder.getPointerKeyForLocal(body, vn)));
     return ret == null ? OrdinalSet.empty() : ret;
   }

@@ -4,8 +4,8 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATA_PACKAGE_PRE
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.FIT_BATCH_TYPE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.FIT_DATA_TYPE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.UNPACKED_DATA_TYPE;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
-import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
 
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
@@ -592,7 +592,7 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
     if (builder.getPropagationSystem().isImplicit(key)) return null;
     AllocationSiteInNode batches = null;
     for (InstanceKey member :
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(key))) {
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(key))) {
       AllocationSiteInNode held = getAllocationSiteInNode(member);
       if (held == null || !FIT_BATCH_TYPE.equals(held.concreteType().getReference())) {
         batches = null;
@@ -687,7 +687,7 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
     IField f = this.namedField(builder, key.toString());
     if (f == null) return OrdinalSet.empty();
     OrdinalSet<InstanceKey> pts =
-        withoutClientOnlyKeys(
+        excludeClientOnlyKeys(
             builder
                 .getPointerAnalysis()
                 .getPointsToSet(builder.getPointerKeyForInstanceField(asin, f)));

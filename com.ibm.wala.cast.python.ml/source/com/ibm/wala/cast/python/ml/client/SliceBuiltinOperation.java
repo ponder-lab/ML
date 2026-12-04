@@ -2,9 +2,9 @@ package com.ibm.wala.cast.python.ml.client;
 
 import static com.ibm.wala.cast.python.ml.client.Loggables.describe;
 import static com.ibm.wala.cast.python.types.PythonTypes.ELLIPSIS;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.findAllocationSiteInNode;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
-import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
 
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
@@ -357,7 +357,7 @@ public class SliceBuiltinOperation extends TensorGenerator {
             .getHeapModel()
             .getPointerKeyForLocal(view.callerNode(), view.receiverVn());
     for (InstanceKey member :
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(receiver))) {
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(receiver))) {
       // A member with no allocation site is no container, and a type feed is declared outside the
       // resolver, which would catch a throw (wala/ML#1357).
       AllocationSiteInNode site = findAllocationSiteInNode(member);
@@ -393,7 +393,7 @@ public class SliceBuiltinOperation extends TensorGenerator {
       PointerKey pk =
           builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(caller, useVn);
       OrdinalSet<InstanceKey> pts =
-          withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
+          excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
       if (pts == null || pts.isEmpty()) continue;
       for (InstanceKey ik : pts) {
         // A member with no allocation site is no `tf.newaxis`. The type feed reads this too,
@@ -448,7 +448,7 @@ public class SliceBuiltinOperation extends TensorGenerator {
             .getHeapModel()
             .getPointerKeyForLocal(view.callerNode(), view.receiverVn());
     OrdinalSet<InstanceKey> pts =
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(receiver));
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(receiver));
     if (pts == null || pts.isEmpty()) return false;
     for (InstanceKey member : pts) {
       AllocationSiteInNode site = getAllocationSiteInNode(member);
@@ -595,7 +595,7 @@ public class SliceBuiltinOperation extends TensorGenerator {
     if (vn <= 0) return false;
     PointerKey pk = builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, vn);
     OrdinalSet<InstanceKey> pts =
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
     if (pts == null || pts.isEmpty()) return false;
     for (InstanceKey ik : pts) {
       if (!(ik instanceof ConstantKey)) return false;
@@ -661,7 +661,7 @@ public class SliceBuiltinOperation extends TensorGenerator {
     if (vn <= 0) return null;
     PointerKey pk = builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, vn);
     OrdinalSet<InstanceKey> pts =
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
     Integer result = null;
     if (pts != null && !pts.isEmpty()) {
       for (InstanceKey ik : pts) {
@@ -830,7 +830,7 @@ public class SliceBuiltinOperation extends TensorGenerator {
       PropagationCallGraphBuilder builder, CGNode caller, int vn) {
     if (vn <= 0) return null;
     PointerKey pk = builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(caller, vn);
-    return withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
+    return excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
   }
 
   /**

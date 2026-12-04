@@ -5,8 +5,8 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.STATIC_VOCABULAR
 import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
-import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
 
 import com.ibm.wala.cast.python.ml.types.NumpyTypes;
@@ -210,7 +210,7 @@ public class LookupTableRead extends TensorGenerator {
     PointerKey pk = builder.getPointerKeyForInstanceField(asin, f);
     if (pk == null) return OrdinalSet.empty();
     OrdinalSet<InstanceKey> ret =
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
     return ret == null ? OrdinalSet.empty() : ret;
   }
 
@@ -237,7 +237,7 @@ public class LookupTableRead extends TensorGenerator {
   private static OrdinalSet<InstanceKey> getLocalPointsToSet(
       PropagationCallGraphBuilder builder, CGNode body, int vn) {
     OrdinalSet<InstanceKey> ret =
-        withoutClientOnlyKeys(
+        excludeClientOnlyKeys(
             builder.getPointerAnalysis().getPointsToSet(builder.getPointerKeyForLocal(body, vn)));
     return ret == null ? OrdinalSet.empty() : ret;
   }

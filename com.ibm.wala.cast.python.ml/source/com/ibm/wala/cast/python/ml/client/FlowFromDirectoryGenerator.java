@@ -1,7 +1,7 @@
 package com.ibm.wala.cast.python.ml.client;
 
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType.FLOAT32;
-import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 
 import com.ibm.wala.cast.loader.AstMethod;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes;
@@ -376,7 +376,7 @@ public class FlowFromDirectoryGenerator extends DatasetGenerator {
         PointerKey yTrueKey =
             builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(caller, yTrueVn);
         OrdinalSet<InstanceKey> yTruePts =
-            withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(yTrueKey));
+            excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(yTrueKey));
         boolean reaches = false;
         if (yTruePts != null)
           for (InstanceKey ik : yTruePts) if (labelsKeys.contains(ik)) reaches = true;
@@ -486,7 +486,7 @@ public class FlowFromDirectoryGenerator extends DatasetGenerator {
     PointerKey calleeKey =
         builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(caller, call.getUse(0));
     OrdinalSet<InstanceKey> calleePts =
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(calleeKey));
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(calleeKey));
     if (calleePts == null) return false;
     for (InstanceKey ik : calleePts) {
       // A callee may also be a builtin function (a ConcreteTypeKey the allocation-site extractor
@@ -521,7 +521,7 @@ public class FlowFromDirectoryGenerator extends DatasetGenerator {
       if (!call.hasDef()) continue;
       PointerKey key =
           builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(anchor, call.getDef());
-      return withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(key));
+      return excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(key));
     }
     return null;
   }

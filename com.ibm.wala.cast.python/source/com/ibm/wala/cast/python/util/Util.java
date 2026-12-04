@@ -374,7 +374,7 @@ public class Util {
 
   /**
    * The types of the keys the builder adds for points-to clients only, which carry no value a
-   * reader of tensor values can use; see {@link #withoutClientOnlyKeys(OrdinalSet)}.
+   * reader of tensor values can use; see {@link #excludeClientOnlyKeys(OrdinalSet)}.
    */
   private static final Set<TypeReference> CLIENT_ONLY_TYPES = ConcurrentHashMap.newKeySet();
 
@@ -411,7 +411,7 @@ public class Util {
   }
 
   /**
-   * A points-to set without its keys for points-to clients only ({@link
+   * Excludes from a points-to set its keys for points-to clients only ({@link
    * #isClientOnlyKey(InstanceKey)}). Such a key says what kind of value a value is, a Python scalar
    * or a tensor's static shape, but carries no value, so a reader that wants a value, such as a
    * size or a constant argument, reads the set as it was before the keys existed and takes the same
@@ -428,7 +428,7 @@ public class Util {
    * @param pointsToSet The points-to set, possibly {@code null}.
    * @return The set without those keys, or {@code pointsToSet} itself when it has none.
    */
-  public static OrdinalSet<InstanceKey> withoutClientOnlyKeys(OrdinalSet<InstanceKey> pointsToSet) {
+  public static OrdinalSet<InstanceKey> excludeClientOnlyKeys(OrdinalSet<InstanceKey> pointsToSet) {
     if (pointsToSet == null || pointsToSet.isEmpty()) return pointsToSet;
     boolean any = false;
     for (InstanceKey ik : pointsToSet)
@@ -447,7 +447,7 @@ public class Util {
 
   /**
    * The one key of a points-to set that is not for points-to clients only ({@link
-   * #isClientOnlyKey(InstanceKey)}), the key {@link #withoutClientOnlyKeys(OrdinalSet)} keeps when
+   * #isClientOnlyKey(InstanceKey)}), the key {@link #excludeClientOnlyKeys(OrdinalSet)} keeps when
    * it keeps exactly one. A reader that wants a value only when the set has a single one asks this
    * rather than filtering the whole set and counting what is left: the scan stops at the second
    * such key, where filtering visits every key of a set that may hold thousands, and a branch fold
