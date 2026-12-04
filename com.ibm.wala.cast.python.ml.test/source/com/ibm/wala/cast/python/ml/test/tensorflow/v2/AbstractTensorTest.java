@@ -1255,17 +1255,26 @@ public abstract class AbstractTensorTest extends TestPythonMLCallGraphShape {
   }
 
   /**
+   * The errors the analysis reports for a file, with the call graph it built, so a test can tell a
+   * function that reports nothing from one the analysis never reached.
+   *
+   * @param callGraph The call graph.
+   * @param errors The reported errors, keyed by the value each is reported at.
+   */
+  protected record ErrorReport(CallGraph callGraph, Map<PointerKey, AnalysisError> errors) {}
+
+  /**
    * Analyzes a file and returns the errors the analysis reports for it, as {@link
    * PythonTensorAnalysisEngine#getErrors()} gives them to the linter and the language server (<a
-   * href="https://github.com/wala/ML/issues/1392">wala/ML#1392</a>).
+   * href="https://github.com/wala/ML/issues/1392">wala/ML#1392</a>), with the call graph.
    *
    * @param filename The file to analyze.
-   * @return The reported errors, keyed by the value each is reported at.
+   * @return The reported errors and the call graph.
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws CancelException On analysis cancellation.
    * @throws IOException On I/O error reading the file.
    */
-  protected Map<PointerKey, AnalysisError> getErrors(String filename)
+  protected ErrorReport getErrors(String filename)
       throws ClassHierarchyException, CancelException, IOException {
     PythonTensorAnalysisEngine engine =
         makeEngine(
@@ -1274,9 +1283,9 @@ public abstract class AbstractTensorTest extends TestPythonMLCallGraphShape {
             new String[] {filename});
     PythonSSAPropagationCallGraphBuilder builder = engine.defaultCallGraphBuilder();
     addPytestEntrypoints(builder);
-    builder.makeCallGraph(builder.getOptions());
+    CallGraph callGraph = builder.makeCallGraph(builder.getOptions());
     engine.performAnalysis(builder);
-    return engine.getErrors();
+    return new ErrorReport(callGraph, engine.getErrors());
   }
 
   /** Matches the script-relative method identifiers a Python {@link Context} chain mentions. */

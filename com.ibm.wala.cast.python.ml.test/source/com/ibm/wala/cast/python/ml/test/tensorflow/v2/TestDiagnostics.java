@@ -2,14 +2,17 @@ package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
 
 import static java.util.stream.Collectors.toSet;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import com.ibm.wala.cast.lsp.AnalysisError;
+import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.LocalPointerKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointerKey;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
 import com.ibm.wala.util.CancelException;
 import java.io.IOException;
 import java.util.Set;
+import java.util.stream.StreamSupport;
 import org.junit.Test;
 
 /**
@@ -25,7 +28,9 @@ public class TestDiagnostics extends AbstractTensorTest {
   private static final String FILE = "tf2_test_diagnostics.py";
 
   /**
-   * Describes each error reported in a function of {@link #FILE}.
+   * Describes each error reported in a function of {@link #FILE}, after asserting that the analysis
+   * reached the function, so an empty result means it reports nothing rather than that it was never
+   * analyzed or its name was not matched.
    *
    * @param function The function's name.
    * @return Each error as its line, its severity and its message.
@@ -36,7 +41,12 @@ public class TestDiagnostics extends AbstractTensorTest {
   private Set<String> getErrorsIn(String function)
       throws ClassHierarchyException, CancelException, IOException {
     String declaringClass = "Lscript " + FILE + "/" + function;
-    return this.getErrors(FILE).entrySet().stream()
+    ErrorReport report = this.getErrors(FILE);
+    assertTrue(
+        function + " is analyzed",
+        StreamSupport.stream(report.callGraph().spliterator(), false)
+            .anyMatch(node -> isOf(node, declaringClass)));
+    return report.errors().entrySet().stream()
         .filter(e -> isIn(e.getKey(), declaringClass))
         .map(e -> describe(e.getValue()))
         .collect(toSet());
@@ -51,13 +61,18 @@ public class TestDiagnostics extends AbstractTensorTest {
    */
   private static boolean isIn(PointerKey key, String declaringClass) {
     return key instanceof LocalPointerKey
-        && ((LocalPointerKey) key)
-            .getNode()
-            .getMethod()
-            .getDeclaringClass()
-            .getName()
-            .toString()
-            .equals(declaringClass);
+        && isOf(((LocalPointerKey) key).getNode(), declaringClass);
+  }
+
+  /**
+   * Whether a call-graph node is the body of the given function.
+   *
+   * @param node The node.
+   * @param declaringClass The function's class name.
+   * @return {@code true} iff the node's method is declared by that class.
+   */
+  private static boolean isOf(CGNode node, String declaringClass) {
+    return node.getMethod().getDeclaringClass().getName().toString().equals(declaringClass);
   }
 
   /**
@@ -149,6 +164,8 @@ public class TestDiagnostics extends AbstractTensorTest {
         Set.of(
             "11 Warning: Cannot reshape float32[2][3] to float32[4][2]",
             "31 Warning: Cannot reshape int32 to int32[1]"),
-        this.getErrors(FILE).values().stream().map(TestDiagnostics::describe).collect(toSet()));
+        this.getErrors(FILE).errors().values().stream()
+            .map(TestDiagnostics::describe)
+            .collect(toSet()));
   }
 }
