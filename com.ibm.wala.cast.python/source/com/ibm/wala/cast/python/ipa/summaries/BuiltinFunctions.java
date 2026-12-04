@@ -8,6 +8,7 @@ import com.ibm.wala.cast.python.ir.PythonLanguage;
 import com.ibm.wala.cast.python.ssa.PythonInvokeInstruction;
 import com.ibm.wala.cast.python.types.PythonTypes;
 import com.ibm.wala.cast.types.AstMethodReference;
+import com.ibm.wala.classLoader.CallSiteReference;
 import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.classLoader.IClassLoader;
 import com.ibm.wala.classLoader.IField;
@@ -16,8 +17,10 @@ import com.ibm.wala.classLoader.NewSiteReference;
 import com.ibm.wala.core.util.strings.Atom;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.ClassTargetSelector;
+import com.ibm.wala.ipa.callgraph.MethodTargetSelector;
 import com.ibm.wala.ipa.cha.IClassHierarchy;
 import com.ibm.wala.ssa.ConstantValue;
+import com.ibm.wala.ssa.SSAAbstractInvokeInstruction;
 import com.ibm.wala.types.FieldReference;
 import com.ibm.wala.types.MethodReference;
 import com.ibm.wala.types.Selector;
@@ -545,6 +548,84 @@ public class BuiltinFunctions {
     return new PythonSummarizedFunction(ref, x, cls);
   }
 
+  /** The builtins whose call with several positional arguments returns one of the arguments. */
+  private static final Set<String> MIN_MAX = Set.of("min", "max");
+
+  /**
+   * Builds the summary for {@code min} or {@code max} called with {@code positional - 1} positional
+   * arguments, two or more, which returns one of them (<a
+   * href="https://github.com/wala/ML/issues/1129">wala/ML#1129</a>). The result joins the arguments
+   * through a common box field, so each argument's values, a literal's constant among them, reach
+   * it; none is iterated.
+   *
+   * @param cls The builtin function class whose summary this is.
+   * @param positional The call's positional parameter count, the function itself included.
+   * @param parameters The call's parameter count, keyword arguments included.
+   * @return The populated summary.
+   */
+  private static IMethod minMaxArgumentsSummary(IClass cls, int positional, int parameters) {
+    MethodReference ref =
+        MethodReference.findOrCreate(
+            cls.getReference(),
+            new Selector(
+                Atom.findOrCreateUnicodeAtom("__" + positional),
+                AstMethodReference.fnSelector.descriptor()));
+    int declared = Math.max(10, parameters);
+    PythonSummary x = new PythonSummary(ref, declared);
+
+    AstInstructionFactory factory = PythonLanguage.Python.instructionFactory();
+    int box = declared + 1;
+    int zero = declared + 2;
+    int result = declared + 3;
+    int idx = 0;
+
+    x.addStatement(
+        factory.NewInstruction(idx++, box, NewSiteReference.make(0, PythonTypes.object)));
+    x.addConstant(zero, new ConstantValue(0));
+    for (int argument = 2; argument <= positional; argument++)
+      x.addStatement(factory.PropertyWrite(idx++, box, zero, argument));
+    x.addStatement(factory.PropertyRead(idx++, result, box, zero));
+    x.addStatement(factory.ReturnInstruction(idx++, result, false));
+
+    return new PythonSummarizedFunction(ref, x, cls);
+  }
+
+  /**
+   * Selects the summary of a {@code min} or {@code max} call by its positional argument count (<a
+   * href="https://github.com/wala/ML/issues/1129">wala/ML#1129</a>). Several positional arguments
+   * are the candidates themselves, which {@link #minMaxArgumentsSummary} joins; one is an iterable,
+   * whose call keeps the builtin's own summary. A summary that took both forms would read a
+   * candidate's elements, or return the iterable, as a member of the result. The builtin's own
+   * summary returns nothing yet: an element read off a tensor reads as the tensor itself, so a
+   * result read through the iterable's elements would have a tensor's shape rather than its
+   * element's.
+   *
+   * @param current The selector for every other call.
+   * @return The selector.
+   */
+  public MethodTargetSelector builtinMethodTargetSelector(MethodTargetSelector current) {
+    Map<Pair<IClass, Integer>, IMethod> summaries = new ConcurrentHashMap<>();
+    return new MethodTargetSelector() {
+      @Override
+      public IMethod getCalleeTarget(CGNode caller, CallSiteReference site, IClass receiver) {
+        if (receiver instanceof BuiltinFunction
+            && MIN_MAX.contains(receiver.getName().getClassName().toString())
+            && site.getDeclaredTarget().getSelector().equals(AstMethodReference.fnSelector)) {
+          SSAAbstractInvokeInstruction[] calls = caller.getIR().getCalls(site);
+          if (calls.length > 0 && calls[0] instanceof PythonInvokeInstruction) {
+            PythonInvokeInstruction call = (PythonInvokeInstruction) calls[0];
+            int positional = call.getNumberOfPositionalParameters();
+            if (positional > 2)
+              return summaries.computeIfAbsent(
+                  Pair.make(receiver, positional),
+                  k -> minMaxArgumentsSummary(receiver, positional, call.getNumberOfUses()));
+          }
+        }
+        return current.getCalleeTarget(caller, site, receiver);
+      }
+    };
+  }
+
   private static IMethod argSummary(IClass cls, String name, int arg) {
     PythonSummary S = argSummary(cls, builtinFunction(name), arg);
     return new PythonSummarizedFunction(S.getMethod(), S, cls);
@@ -615,7 +696,12 @@ public class BuiltinFunctions {
                                       // recovers the yields; see `iterSummary` (wala/ML#698).
                                       : name.equals("iter")
                                           ? iterSummary(this, name)
-                                          : typeSummary(this, name, returnedType);
+                                          // `min` and `max` over one iterable return
+                                          // nothing yet; see `builtinMethodTargetSelector` for
+                                          // their calls with several arguments (wala/ML#1129).
+                                          : MIN_MAX.contains(name)
+                                              ? noopSummary(this, name)
+                                              : typeSummary(this, name, returnedType);
     }
 
     private BuiltinFunction(IClassHierarchy cha, String name, int arg) {
@@ -837,6 +923,11 @@ public class BuiltinFunctions {
     builtinFunctions.put("next", Either.forLeft(PythonTypes.object));
     // https://docs.python.org/3/library/functions.html#isinstance
     builtinFunctions.put("isinstance", Either.forLeft(PythonTypes.PYTHON_BOOL));
+    // https://docs.python.org/3/library/functions.html#max
+    // One of the positional arguments; see `builtinMethodTargetSelector` (wala/ML#1129).
+    builtinFunctions.put("max", Either.forLeft(PythonTypes.object));
+    // https://docs.python.org/3/library/functions.html#min
+    builtinFunctions.put("min", Either.forLeft(PythonTypes.object));
   }
 
   public static Set<String> builtins() {
