@@ -49,10 +49,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.logging.Logger;
 import org.eclipse.lsp4j.DiagnosticSeverity;
 
 public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, TensorVariable>
     implements Iterable<Pair<PointerKey, TensorVariable>> {
+
+  private static final Logger LOGGER = Logger.getLogger(TensorTypeAnalysis.class.getName());
 
   static class ReshapeError implements AnalysisError {
     ReshapeError(TensorType from, TensorType to, Position pos, Position definer) {
@@ -713,7 +716,48 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
      * seed members are retained verbatim, and each ⊤-shape member takes its dims from the operand
      * state composed per the declared kind, keeping its own dtype when proven.
      */
-    SHAPE_FILL
+    SHAPE_FILL,
+
+    /**
+     * The generator proved the seed's rank, but some member has an axis with no size (see {@link
+     * #isUnsized}) or, where the operands share the result's dtype, an unknown dtype, and the feed
+     * declares operands that agree with the result on every axis but one (wala/ML#1382). A member
+     * with neither is retained verbatim, and each other member takes, on each axis with no size,
+     * the extents the agreeing operands' states allow there, and for an unknown dtype, the dtypes
+     * every one allows (see {@link FeedPlan#axisRefinements}). A member none of whose refinements
+     * exists by the end of the solve is restored by {@link #restoreUnfilledAxisSeeds}.
+     */
+    AXIS_FILL
+  }
+
+  /**
+   * The most members one seed member is refined into by {@link FeedMode#AXIS_FILL}, beyond which it
+   * is refined into none and restored as it is (wala/ML#1382).
+   */
+  private static final int MAX_AXIS_REFINEMENTS = 16;
+
+  /**
+   * Whether an axis has no size: {@link UnresolvedDim}, {@link DynamicDim}, or the {@code ?} a
+   * reshape's {@code -1} leaves (wala/ML#1382).
+   *
+   * @param dim The axis.
+   * @return Whether it has no size.
+   */
+  static boolean isUnsized(Dimension<?> dim) {
+    return dim instanceof UnresolvedDim
+        || dim instanceof DynamicDim
+        || (dim instanceof SymbolicDim symbolic && "?".equals(symbolic.value()));
+  }
+
+  /**
+   * Whether a member has a known rank and an axis with no size (see {@link #isUnsized}).
+   *
+   * @param member The member.
+   * @return Whether it has such an axis.
+   */
+  public static boolean hasUnsizedAxis(TensorType member) {
+    List<Dimension<?>> dims = member.getDims();
+    return dims != null && dims.stream().anyMatch(TensorTypeAnalysis::isUnsized);
   }
 
   /**
@@ -739,6 +783,13 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
    *     call's operand flags, the plain reading alone for a call setting no flag, and {@code null}
    *     for every other kind, or for a {@link TensorGenerator.TypeFeedKind#MATMUL} feed declared
    *     without readings, which composes the plain reading (wala/ML#1164).
+   * @param agreeing The operand variables that agree with the result on every axis but {@code
+   *     agreementAxis}, for {@link FeedMode#AXIS_FILL}, and {@code null} for every other mode
+   *     (wala/ML#1382).
+   * @param agreementAxis The axis on which the agreeing operands and the result may differ,
+   *     negative counting from the last; unused where {@code agreeing} is {@code null}.
+   * @param agreeingDType Whether the agreeing operands also have the result's dtype; unused where
+   *     {@code agreeing} is {@code null}.
    */
   public record FeedPlan(
       TensorGenerator.TypeFeedKind kind,
@@ -748,7 +799,180 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       Set<TensorOrigin> seedOrigins,
       TensorGenerator.ShapeTransform transform,
       TensorGenerator.DTypeTransform dtypeTransform,
-      Set<TensorShapeUtil.MatMulReading> matmulReadings) {
+      Set<TensorShapeUtil.MatMulReading> matmulReadings,
+      List<PointsToSetVariable> agreeing,
+      int agreementAxis,
+      boolean agreeingDType) {
+
+    /**
+     * Whether {@link FeedMode#AXIS_FILL} refines a seed member: one with a known rank and an axis
+     * with no size (see {@link #isUnsized}), or an unknown dtype where the agreeing operands share
+     * the result's.
+     *
+     * @param member The seed member.
+     * @return Whether the agreeing operands' states refine it.
+     */
+    boolean axisFills(TensorType member) {
+      return hasUnsizedAxis(member)
+          || (this.agreeingDType && member.getDims() != null && member.getDType() == DType.UNKNOWN);
+    }
+
+    /**
+     * The members a seed member is refined into by the agreeing operands' states (wala/ML#1382). In
+     * any one execution, every agreeing operand has the result's extent on each axis but {@link
+     * #agreementAxis}, so on each such axis where the member has no size (see {@link #isUnsized}),
+     * the result's possible extents are those every operand allows: an operand allows the numbers
+     * its members of the member's rank and dtype have there, or any extent once one of them has no
+     * number there or one has an unknown rank. On {@link #agreementAxis}, the result's extent is
+     * the sum of the operands' there, so its possible extents are the sums of one each operand
+     * allows, and any extent once one operand allows any. An axis where the operands allow any
+     * extent keeps the member's own, or reads {@link DynamicDim} if one of their members is dynamic
+     * there.
+     *
+     * <p>A member whose dtype is unknown, where the operands share the result's dtype, likewise
+     * takes the dtypes every operand allows: those its members of the member's rank have, or any
+     * dtype once one of them has an unknown dtype. Where every operand allows any, the member takes
+     * every dtype the operands' members have, the unknown one among them, as a dtype fill would, so
+     * the refinement never knows less about the dtype than that fill.
+     *
+     * <p>An operand with no members yet allows nothing, so the refinements are empty until every
+     * agreeing operand has a member, and grow as their states grow. So what the solve ends with
+     * does not depend on the order the states arrive in, up to members a later refinement covers: a
+     * numeric refinement made before an operand gained a member that allows any extent there, or
+     * before the cap was crossed, stays beside the member that covers it. Empty refinements also
+     * mean that no execution reaches the operation with these operands, or that the refinements
+     * number more than {@link #MAX_AXIS_REFINEMENTS}.
+     *
+     * @param member A seed member {@link #axisFills} holds of.
+     * @param out The variables' current states.
+     * @param bottomAllowsAny Whether an operand with no members allows any extent and dtype rather
+     *     than none: sound only once the solve is over, when no operand's state grows any more.
+     * @return The refinements, empty where there are none.
+     */
+    Set<TensorType> axisRefinements(
+        TensorType member,
+        Function<PointsToSetVariable, TensorVariable> out,
+        boolean bottomAllowsAny) {
+      List<Dimension<?>> dims = member.getDims();
+      if (dims == null || this.agreeing == null) return Collections.emptySet();
+      int rank = dims.size();
+      int axis = this.agreementAxis < 0 ? this.agreementAxis + rank : this.agreementAxis;
+      if (axis < 0 || axis >= rank) return Collections.emptySet();
+      // Per axis, the numbers every operand so far allows, or null where they allow any extent.
+      List<Set<Integer>> allowed = new ArrayList<>(Collections.nCopies(rank, null));
+      boolean[] dynamic = new boolean[rank];
+      // The dtypes every operand so far allows, or null where they allow any; read only for a
+      // member whose dtype is unknown.
+      boolean fillsDType = member.getDType() == DType.UNKNOWN && this.agreeingDType;
+      Set<DType> dtypes = null;
+      // Every dtype the operands' members have, which the member takes where every operand allows
+      // any.
+      Set<DType> union = EnumSet.noneOf(DType.class);
+      // The sums of one extent each operand so far allows on the agreement axis, or null once one
+      // allows any.
+      Set<Integer> sums = HashSetFactory.make();
+      sums.add(0);
+      for (PointsToSetVariable operand : this.agreeing) {
+        TensorVariable variable = out.apply(operand);
+        // An unknown tensor allows any extent on every axis, the summed one included.
+        if (variable != null && variable.state == null) {
+          sums = null;
+          union.add(DType.UNKNOWN);
+          continue;
+        }
+        if (variable == null || variable.state.isEmpty()) {
+          if (!bottomAllowsAny) return Collections.emptySet();
+          sums = null;
+          continue;
+        }
+        List<List<Dimension<?>>> members = new ArrayList<>();
+        boolean anyRank = false;
+        for (TensorType t : variable.state)
+          if (t.getDims() == null) anyRank = true;
+          // Where the operands need not have the result's dtype, as NumPy's promote theirs, a
+          // member
+          // of another dtype is one the result may still be made from.
+          else if (t.getDims().size() == rank
+              && (!this.agreeingDType
+                  || t.getDType() == DType.UNKNOWN
+                  || member.getDType() == DType.UNKNOWN
+                  || t.getDType() == member.getDType())) members.add(t.getDims());
+        if (fillsDType) for (TensorType t : variable.state) union.add(t.getDType());
+        if (anyRank) {
+          sums = null;
+          continue;
+        }
+        if (members.isEmpty()) return Collections.emptySet();
+        if (fillsDType) {
+          Set<DType> operandDTypes = EnumSet.noneOf(DType.class);
+          boolean anyDType = false;
+          for (TensorType t : variable.state)
+            if (t.getDims() != null && t.getDims().size() == rank)
+              if (t.getDType() == DType.UNKNOWN) anyDType = true;
+              else operandDTypes.add(t.getDType());
+          if (!anyDType) {
+            if (dtypes == null) dtypes = operandDTypes;
+            else dtypes.retainAll(operandDTypes);
+            if (dtypes.isEmpty()) return Collections.emptySet();
+          }
+        }
+        for (int d = 0; d < rank; d++) {
+          if (!isUnsized(dims.get(d))) continue;
+          Set<Integer> numbers = HashSetFactory.make();
+          boolean any = false;
+          for (List<Dimension<?>> m : members) {
+            Dimension<?> dim = m.get(d);
+            if (dim instanceof DynamicDim) dynamic[d] = true;
+            if (dim instanceof NumericDim numeric) numbers.add(numeric.value());
+            else any = true;
+          }
+          if (d == axis) {
+            if (any || sums == null) sums = null;
+            else {
+              Set<Integer> extended = HashSetFactory.make();
+              for (int sum : sums) for (int n : numbers) extended.add(sum + n);
+              sums = extended.size() > MAX_AXIS_REFINEMENTS ? null : extended;
+            }
+            continue;
+          }
+          if (any) continue;
+          Set<Integer> previous = allowed.get(d);
+          if (previous == null) allowed.set(d, numbers);
+          else previous.retainAll(numbers);
+          if (allowed.get(d).isEmpty()) return Collections.emptySet();
+        }
+      }
+      if (sums != null && isUnsized(dims.get(axis))) allowed.set(axis, sums);
+      List<List<Dimension<?>>> refinements = new ArrayList<>();
+      refinements.add(new ArrayList<>());
+      for (int d = 0; d < rank; d++) {
+        List<Dimension<?>> choices = new ArrayList<>();
+        if (!isUnsized(dims.get(d))) choices.add(dims.get(d));
+        else if (allowed.get(d) == null)
+          choices.add(dynamic[d] ? DynamicDim.INSTANCE : dims.get(d));
+        else allowed.get(d).stream().sorted().forEach(n -> choices.add(new NumericDim(n)));
+        if (refinements.size() * choices.size() > MAX_AXIS_REFINEMENTS)
+          return Collections.emptySet();
+        List<List<Dimension<?>>> extended = new ArrayList<>();
+        for (List<Dimension<?>> prefix : refinements)
+          for (Dimension<?> choice : choices) {
+            List<Dimension<?>> next = new ArrayList<>(prefix);
+            next.add(choice);
+            extended.add(next);
+          }
+        refinements = extended;
+      }
+      Set<DType> refinedDTypes =
+          !fillsDType
+              ? EnumSet.of(member.getDType())
+              : dtypes != null ? dtypes : union.isEmpty() ? EnumSet.of(DType.UNKNOWN) : union;
+      if (refinements.size() * refinedDTypes.size() > MAX_AXIS_REFINEMENTS)
+        return Collections.emptySet();
+      Set<TensorType> ret = HashSetFactory.make();
+      for (List<Dimension<?>> refined : refinements)
+        for (DType dtype : refinedDTypes) ret.add(TensorType.of(dtype, refined, member.layout()));
+      return ret;
+    }
 
     /**
      * The result's dtype for a fed operand dtype: the operand's own, or the generator's mapping of
@@ -759,6 +983,93 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
      */
     DType fedDType(DType operand) {
       return this.dtypeTransform == null ? operand : this.dtypeTransform.apply(operand);
+    }
+  }
+
+  /**
+   * The shape a {@code tf.while_loop}'s {@code shape_invariants} gives one of its loop variables
+   * (wala/ML#1379). TensorFlow gives the loop variable this shape in the condition and the body, so
+   * an axis the invariant leaves {@code None} is {@link DynamicDim} there however its initial value
+   * reads.
+   *
+   * @param dims The invariant's axes, or {@code null} where the invariant leaves the rank unknown.
+   *     A {@link DynamicDim} axis is {@code None}, a {@link NumericDim} axis is the size it gives,
+   *     and an {@link UnresolvedDim} axis is a size the analysis could not read, which leaves the
+   *     incoming axis as it is.
+   */
+  public record LoopInvariant(List<Dimension<?>> dims) {
+
+    /**
+     * Relaxes an incoming loop-variable type to this invariant.
+     *
+     * @param t The incoming type.
+     * @return {@code t} with its shape relaxed to this invariant, keeping its dtype and layout; an
+     *     unknown rank where the invariant leaves it unknown; and {@code t} itself where its rank
+     *     contradicts the invariant's, which TensorFlow rejects at the call.
+     */
+    TensorType relax(TensorType t) {
+      if (this.dims == null) return TensorType.of(t.getDType(), null, t.layout());
+      List<Dimension<?>> have = t.getDims();
+      if (have == null) return TensorType.of(t.getDType(), this.dims, t.layout());
+      if (have.size() != this.dims.size()) return t;
+      List<Dimension<?>> relaxed = new ArrayList<>(have.size());
+      for (int i = 0; i < have.size(); i++) {
+        Dimension<?> want = this.dims.get(i);
+        relaxed.add(want instanceof UnresolvedDim ? have.get(i) : want);
+      }
+      return relaxed.equals(have) ? t : TensorType.of(t.getDType(), relaxed, t.layout());
+    }
+  }
+
+  /**
+   * A {@code tf.while_loop}'s read of one loop variable, which passes it to the condition and the
+   * body (wala/ML#1379). The variable is read two ways. Run eagerly, the loop calls the condition
+   * and the body once per iteration with the variable's current value, which is its initial value
+   * or what the body last returned, so the read takes both, and an axis on which the body's return
+   * differs from the value it grew from reads {@link UnresolvedDim}, as the iterations' extents are
+   * fixed run-time integers past the one step the body's seed shows. Run traced, TensorFlow gives
+   * the variable its {@code shape_invariants} shape, so where the loop may run traced, each member
+   * is also relaxed to the invariant.
+   *
+   * @param invariant The invariant the read is relaxed to where the loop may run traced, or {@code
+   *     null} where it runs eagerly only or has no invariant this reads.
+   * @param bodyReturns The body's returned values at this variable's position, which flow back into
+   *     the read.
+   * @param fixedReturns Those of {@code bodyReturns} that are the same on every call of the body,
+   *     built only from constants and TensorFlow calls on them rather than from the loop variables
+   *     (wala/ML#1385).
+   */
+  public record LoopVariable(
+      LoopInvariant invariant,
+      Set<PointsToSetVariable> bodyReturns,
+      Set<PointsToSetVariable> fixedReturns) {
+
+    /**
+     * The member joining two of the same rank, dtype and layout: an axis on which they differ reads
+     * {@link DynamicDim} if either is dynamic there, and {@link UnresolvedDim} otherwise.
+     *
+     * @param a One member.
+     * @param b The other.
+     * @return The joined member, or {@code null} where the two differ in rank, dtype or layout, or
+     *     either has an unknown rank.
+     */
+    static TensorType widen(TensorType a, TensorType b) {
+      List<Dimension<?>> x = a.getDims();
+      List<Dimension<?>> y = b.getDims();
+      if (x == null
+          || y == null
+          || x.size() != y.size()
+          || !a.getDType().equals(b.getDType())
+          || a.layout() != b.layout()) return null;
+      List<Dimension<?>> joined = new ArrayList<>(x.size());
+      for (int i = 0; i < x.size(); i++)
+        if (x.get(i).equals(y.get(i))) joined.add(x.get(i));
+        else
+          joined.add(
+              x.get(i) instanceof DynamicDim || y.get(i) instanceof DynamicDim
+                  ? DynamicDim.INSTANCE
+                  : UnresolvedDim.INSTANCE);
+      return TensorType.of(a.getDType(), joined, a.layout());
     }
   }
 
@@ -778,8 +1089,13 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       Set<PointsToSetVariable> iterationProducts,
       Map<PointsToSetVariable, Set<PointsToSetVariable>> markerEdges,
       Set<PointsToSetVariable> kerasCallInputs,
+      Map<PointsToSetVariable, LoopVariable> loopVariables,
       AtomicReference<Function<PointsToSetVariable, TensorVariable>> outAccessor,
       Map<PointerKey, AnalysisError> errorLog) {
+    // The members each loop-variable read has received from its initial values and from the body's
+    // returns (wala/ML#1379), shared by the read's edge transfers.
+    Map<PointsToSetVariable, Map<Boolean, Set<TensorType>>> loopVariableMembers =
+        HashMapFactory.make();
     return new IKilldallFramework<PointsToSetVariable, TensorVariable>() {
 
       @Override
@@ -966,6 +1282,91 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
           }
 
           /**
+           * A transfer function for a {@code tf.while_loop}'s read of a loop variable
+           * (wala/ML#1379), per {@link LoopVariable}. The read is recomputed from every member its
+           * initial values and the body's returns have delivered, whichever arrives first: the
+           * initial members as they are, and each returned member that no initial member equals
+           * joined with every initial member of its rank, which it may have grown from, so that two
+           * callers' initial values are not joined with each other. A returned member no initial
+           * member of its rank has arrived for is held back, not added as it is: added before its
+           * initial value, it would stay beside the joined member that covers it, as states only
+           * grow. One that never pairs is restored after the solve ({@link
+           * TensorTypeAnalysis#restoreUnpairedLoopReturns}). Where the loop may run traced, every
+           * member is also relaxed to the invariant. Monotone, like {@code RefineShapeOp}: a member
+           * is added, never discarded. Origins flow as {@code RefineShapeOp}'s do.
+           */
+          final class LoopVariableOp extends UnaryOperator<TensorVariable> {
+            private final LoopVariable variable;
+            private final PointsToSetVariable destination;
+            private final boolean fromBody;
+
+            public LoopVariableOp(
+                LoopVariable variable, PointsToSetVariable destination, boolean fromBody) {
+              this.variable = variable;
+              this.destination = destination;
+              this.fromBody = fromBody;
+            }
+
+            @Override
+            public byte evaluate(TensorVariable lhs, TensorVariable rhs) {
+              if (lhs == null || rhs == null) return NOT_CHANGED;
+              boolean changed = false;
+              if (rhs.state != null) {
+                if (lhs.state == null) lhs.state = HashSetFactory.make();
+                // The members each kind of edge has delivered, kept per read so that the join is
+                // recomputed whichever kind arrives first.
+                Map<Boolean, Set<TensorType>> seen =
+                    loopVariableMembers.computeIfAbsent(
+                        this.destination, _ -> HashMapFactory.make());
+                seen.computeIfAbsent(this.fromBody, _ -> HashSetFactory.make()).addAll(rhs.state);
+                Set<TensorType> initial = seen.getOrDefault(false, Collections.emptySet());
+                Set<TensorType> returned = seen.getOrDefault(true, Collections.emptySet());
+                Set<TensorType> read = HashSetFactory.make();
+                read.addAll(initial);
+                for (TensorType b : returned) {
+                  if (initial.contains(b)) continue;
+                  for (TensorType m : initial) {
+                    TensorType w = LoopVariable.widen(m, b);
+                    if (w != null) read.add(w);
+                  }
+                }
+                if (this.variable.invariant() != null) {
+                  Set<TensorType> relaxed = HashSetFactory.make();
+                  for (TensorType t : read) relaxed.add(this.variable.invariant().relax(t));
+                  read.addAll(relaxed);
+                }
+                changed |= lhs.state.addAll(read);
+              }
+              if (!parameters.contains(this.destination)) {
+                for (TensorOrigin origin : rhs.origins)
+                  if (origin != TensorOrigin.PARAMETER
+                      || !iterationProducts.contains(this.destination))
+                    changed |= lhs.origins.add(origin);
+              } else changed |= crossMarkers(lhs, rhs);
+              return changed ? CHANGED : NOT_CHANGED;
+            }
+
+            @Override
+            public int hashCode() {
+              return (this.variable.hashCode() * 31 + this.destination.hashCode()) * 2
+                  + (this.fromBody ? 1 : 0);
+            }
+
+            @Override
+            public boolean equals(Object o) {
+              return o instanceof LoopVariableOp op
+                  && this.variable.equals(op.variable)
+                  && this.destination.equals(op.destination)
+                  && this.fromBody == op.fromBody;
+            }
+
+            @Override
+            public String toString() {
+              return "loop variable read " + this.variable + (this.fromBody ? " (body)" : "");
+            }
+          }
+
+          /**
            * A transfer function for the synthetic type-feed edge from a generator's operand to its
            * result (wala/ML#736, wala/ML#682): the result variable, whose generator seed did not
            * resolve some axis, instead composes members from the operands' converged dataflow
@@ -1036,6 +1437,20 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
                           lhs.state.add(
                               TensorType.of(dtype, composed.getDims(), composed.layout()));
                     }
+                  break;
+                case AXIS_FILL:
+                  // A member the generator resolved on every axis is kept, and each other takes
+                  // the extents the agreeing operands allow, read from their current states
+                  // whichever operand's edge fired (wala/ML#1382).
+                  for (TensorType s : this.plan.seedMembers()) {
+                    if (!this.plan.axisFills(s)) {
+                      changed |= lhs.state.add(s);
+                      continue;
+                    }
+                    for (TensorType refined :
+                        this.plan.axisRefinements(s, outAccessor.get(), false))
+                      changed |= lhs.state.add(refined);
+                  }
                   break;
                 case REPLACE:
                   switch (this.plan.kind()) {
@@ -1222,7 +1637,7 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
             /**
              * Composes one matmul member pair: {@code (..., m, k)} and {@code (..., k, n)} yield
              * {@code (..., m, n)}, after each operand the call's flags transpose has its last two
-             * axes swapped, through the same {@code TensorShapeUtil.matmulShapes} the generator
+             * axes swapped, through the same {@code TensorShapeUtil.getMatMulShapes} the generator
              * calls over the same flag readings, so one operation cannot get two answers depending
              * on which path resolved it (wala/ML#877, wala/ML#878, wala/ML#1164). The batch
              * dimensions BROADCAST pairwise from the right. A member with an unknown shape composes
@@ -1248,7 +1663,7 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
               Set<TensorShapeUtil.MatMulReading> readings = this.plan.matmulReadings();
               Set<TensorType> ret = HashSetFactory.make();
               for (List<Dimension<?>> shape :
-                  TensorShapeUtil.matmulShapes(
+                  TensorShapeUtil.getMatMulShapes(
                       aDims,
                       bDims,
                       readings == null ? Set.of(TensorShapeUtil.MatMulReading.PLAIN) : readings))
@@ -1564,6 +1979,9 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
               return new SetShapeOp(set_shapes.get(dst));
             } else if (refinements.containsKey(dst)) {
               return new RefineShapeOp(refinements.get(dst), dst);
+            } else if (loopVariables.containsKey(dst)) {
+              LoopVariable variable = loopVariables.get(dst);
+              return new LoopVariableOp(variable, dst, variable.bodyReturns().contains(src));
             } else if (dtypeCoercions.containsKey(dst)) {
               return new CoerceDTypeOp(dtypeCoercions.get(dst), true);
             } else if (computeDTypeCasts.contains(dst)) {
@@ -1810,6 +2228,57 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
         iterationProducts,
         markerEdges,
         kerasCallInputs,
+        Collections.emptyMap(),
+        errorLog);
+  }
+
+  /**
+   * As the constructor without loop variables, with a {@code tf.while_loop}'s reads of its loop
+   * variables (wala/ML#1379).
+   *
+   * @param loopVariables The summary's reads of the loop variables, each mapped to how it is read:
+   *     joined with what the body returns, and relaxed to its invariant where the loop may run
+   *     traced; incoming members are added, never discarded.
+   */
+  public TensorTypeAnalysis(
+      Graph<PointsToSetVariable> G,
+      Map<PointsToSetVariable, Set<TensorType>> init,
+      Map<PointsToSetVariable, Set<TensorOrigin>> initOrigins,
+      Map<PointsToSetVariable, Set<TensorType>> reshapeTypes,
+      Map<PointsToSetVariable, Set<TensorType>> set_shapes,
+      Map<PointsToSetVariable, List<Dimension<?>>> refinements,
+      Map<PointsToSetVariable, FeedPlan> typeFeeds,
+      Map<PointsToSetVariable, Set<PointsToSetVariable>> armSuppressions,
+      Set<PointsToSetVariable> conv2ds,
+      Set<PointsToSetVariable> conv3ds,
+      Set<PointsToSetVariable> drops,
+      Set<PointsToSetVariable> parameters,
+      Set<PointsToSetVariable> computeDTypeCasts,
+      Map<PointsToSetVariable, EnumSet<DType>> dtypeCoercions,
+      Set<PointsToSetVariable> iterationProducts,
+      Map<PointsToSetVariable, Set<PointsToSetVariable>> markerEdges,
+      Set<PointsToSetVariable> kerasCallInputs,
+      Map<PointsToSetVariable, LoopVariable> loopVariables,
+      Map<PointerKey, AnalysisError> errorLog) {
+    this(
+        G,
+        init,
+        initOrigins,
+        reshapeTypes,
+        set_shapes,
+        refinements,
+        typeFeeds,
+        armSuppressions,
+        conv2ds,
+        conv3ds,
+        drops,
+        parameters,
+        computeDTypeCasts,
+        dtypeCoercions,
+        iterationProducts,
+        markerEdges,
+        kerasCallInputs,
+        loopVariables,
         errorLog,
         new AtomicReference<>());
   }
@@ -1842,6 +2311,7 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       Set<PointsToSetVariable> iterationProducts,
       Map<PointsToSetVariable, Set<PointsToSetVariable>> markerEdges,
       Set<PointsToSetVariable> kerasCallInputs,
+      Map<PointsToSetVariable, LoopVariable> loopVariables,
       Map<PointerKey, AnalysisError> errorLog,
       AtomicReference<Function<PointsToSetVariable, TensorVariable>> outAccessor) {
     super(
@@ -1861,6 +2331,7 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
             iterationProducts,
             markerEdges,
             kerasCallInputs,
+            loopVariables,
             outAccessor,
             errorLog));
     outAccessor.set(this::getOut);
@@ -2045,6 +2516,131 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       Set<TensorOrigin> seedOrigins = origins.get(entry.getKey());
       if (seedOrigins != null) restored |= out.origins.addAll(seedOrigins);
       if (restored) {
+        changedVariable(out);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /**
+   * Restores, on each loop variable's read, each member the body returns that no initial member of
+   * its rank, dtype and layout reached by the end of the solve (wala/ML#1379): {@code
+   * LoopVariableOp} holds such a member back so that it is not added before the initial value it
+   * joins with, and one that never pairs is what the loop passes on. A restored member reaches the
+   * body, whose return may differ from it, so each such member is first joined with every member of
+   * the read it shares a rank, dtype and layout with, restored ones included, as {@code
+   * LoopVariableOp} joins one with the initial members. Only a member that joins with nothing is
+   * restored as it is. Where the body's return may differ between iterations, such a member is a
+   * rank the body changed the variable to, and the body's generators read only the initial value,
+   * never that member, so they do not show what the next iteration gives (wala/ML#1385): the read
+   * then also takes the dtype's unknown rank. A return built only from constants is the same on
+   * every iteration, so its member stays exact. Each member is relaxed to the variable's invariant
+   * where it has one. Callers re-run {@link #solve} afterward so the restored members propagate,
+   * and call this again until it restores nothing. That ends: a join keeps each axis or reads it
+   * {@code Unresolved} or {@code Dynamic}, so there are finitely many per member restored as it is;
+   * a return that is the same on every iteration restores the same members each time; and the
+   * unknown rank of a return that may differ covers every later member of its dtype and layout.
+   *
+   * @param loopVariables The loop variables' reads, each mapped to how it is read.
+   * @return Whether any member was restored.
+   */
+  public boolean restoreUnpairedLoopReturns(Map<PointsToSetVariable, LoopVariable> loopVariables) {
+    boolean changed = false;
+    Graph<PointsToSetVariable> graph = getProblem().getFlowGraph();
+    for (Map.Entry<PointsToSetVariable, LoopVariable> entry : loopVariables.entrySet()) {
+      PointsToSetVariable read = entry.getKey();
+      LoopVariable variable = entry.getValue();
+      TensorVariable out = getOut(read);
+      if (out == null || !graph.containsNode(read)) continue;
+      Set<TensorType> initial = HashSetFactory.make();
+      for (Iterator<PointsToSetVariable> it = graph.getPredNodes(read); it.hasNext(); ) {
+        PointsToSetVariable predecessor = it.next();
+        if (variable.bodyReturns().contains(predecessor)) continue;
+        TensorVariable state = getOut(predecessor);
+        if (state != null && state.state != null) initial.addAll(state.state);
+      }
+      if (out.state == null) out.state = HashSetFactory.make();
+      Set<TensorType> restored = HashSetFactory.make();
+      for (PointsToSetVariable returned : variable.bodyReturns()) {
+        boolean fixed = variable.fixedReturns().contains(returned);
+        TensorVariable state = getOut(returned);
+        if (state == null || state.state == null) continue;
+        for (TensorType b : state.state) {
+          // The solve joined it with the initial members.
+          if (initial.contains(b)) continue;
+          if (initial.stream().anyMatch(m -> LoopVariable.widen(m, b) != null)) continue;
+          if (out.state.contains(b)) continue;
+          // An unknown rank of its dtype and layout already covers it.
+          if (out.state.stream()
+              .anyMatch(
+                  m ->
+                      m.getDims() == null
+                          && m.getDType().equals(b.getDType())
+                          && m.layout() == b.layout())) continue;
+          boolean joined = false;
+          for (TensorType m : out.state) {
+            TensorType w = LoopVariable.widen(m, b);
+            if (w != null) {
+              restored.add(w);
+              joined = true;
+            }
+          }
+          if (joined) continue;
+          restored.add(b);
+          if (!fixed) {
+            LOGGER.fine(
+                () ->
+                    "wala/ML#1385 the body's return "
+                        + returned
+                        + " gives the loop variable read "
+                        + read
+                        + " "
+                        + b
+                        + ", a rank no initial value has, and may differ between iterations, so"
+                        + " the read also takes its dtype's unknown rank.");
+            restored.add(TensorType.of(b.getDType(), null, b.layout()));
+          }
+        }
+      }
+      if (variable.invariant() != null)
+        for (TensorType t : List.copyOf(restored)) restored.add(variable.invariant().relax(t));
+      if (out.state.addAll(restored)) {
+        changedVariable(out);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /**
+   * Restores, on each destination an {@link FeedMode#AXIS_FILL} feed serves, each seed member it
+   * fills that the agreeing operands' final states refine into nothing (wala/ML#1382). Where the
+   * reason is an operand that never received a member, the solve is over, so that operand
+   * constrains nothing, and the member takes what the others allow. Otherwise, for extents no
+   * execution has or more refinements than are kept, the member is what the generator read, so it
+   * stands where the feed offers nothing in its place. Callers re-run {@link #solve} afterward so
+   * the restored members propagate.
+   *
+   * @param typeFeeds The installed feeds, keyed by their destination.
+   * @return Whether any member was restored.
+   */
+  public boolean restoreUnfilledAxisSeeds(Map<PointsToSetVariable, FeedPlan> typeFeeds) {
+    boolean changed = false;
+    for (Map.Entry<PointsToSetVariable, FeedPlan> entry : typeFeeds.entrySet()) {
+      FeedPlan plan = entry.getValue();
+      if (plan.mode() != FeedMode.AXIS_FILL) continue;
+      TensorVariable out = getOut(entry.getKey());
+      if (out == null || out.state == null) continue;
+      boolean restored = false;
+      for (TensorType s : plan.seedMembers())
+        if (plan.axisFills(s) && plan.axisRefinements(s, this::getOut, false).isEmpty()) {
+          // The solve is over, so an operand that never received a member constrains nothing.
+          Set<TensorType> refined = plan.axisRefinements(s, this::getOut, true);
+          restored |= refined.isEmpty() ? out.state.add(s) : out.state.addAll(refined);
+        }
+      if (restored) {
+        out.origins.addAll(plan.seedOrigins());
         changedVariable(out);
         changed = true;
       }

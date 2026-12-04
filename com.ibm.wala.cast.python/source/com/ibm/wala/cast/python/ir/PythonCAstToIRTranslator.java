@@ -1500,6 +1500,7 @@ public class PythonCAstToIRTranslator extends AstTranslator {
   private SortedSet<String> getScriptsUnderPythonPath() {
     if (scriptsUnderPythonPath == null) {
       scriptsUnderPythonPath = new TreeSet<>();
+      scriptNamesByPath = new LinkedHashMap<>();
 
       if (loader instanceof PythonLoader pythonLoader) {
         List<Module> allModules =
@@ -1514,6 +1515,7 @@ public class PythonCAstToIRTranslator extends AstTranslator {
               for (Path component : pathEntry.toPath().relativize(path))
                 relative.add(component.toString());
               scriptsUnderPythonPath.add(relative.toString());
+              scriptNamesByPath.put(path.toAbsolutePath().normalize(), relative.toString());
               break;
             }
         }
@@ -1521,6 +1523,38 @@ public class PythonCAstToIRTranslator extends AstTranslator {
     }
 
     return scriptsUnderPythonPath;
+  }
+
+  /**
+   * The in-scope scripts under a PYTHONPATH entry, each mapped from its absolute path to its name,
+   * which is relative to the first entry it lies under; filled with {@link #scriptsUnderPythonPath}
+   * (<a href="https://github.com/wala/ML/issues/1386">wala/ML#1386</a>).
+   */
+  private Map<Path, String> scriptNamesByPath;
+
+  /**
+   * The name of the script Python finds for the given file names, searching the PYTHONPATH entries
+   * in order as Python's path finder does: in the first entry holding a script at one of those
+   * paths relative to it, the first such (<a
+   * href="https://github.com/wala/ML/issues/1386">wala/ML#1386</a>). Under nested entries, the
+   * script's name is relative to the first entry it lies under, which need not be the entry it was
+   * found in.
+   *
+   * @param fileNames The file names relative to an entry, in the order an entry is searched, e.g.
+   *     {@code mod.py} and then {@code mod/__init__.py}.
+   * @return The script's name, or {@code null} where no entry holds one at those paths.
+   */
+  private String scriptOnPythonPath(String... fileNames) {
+    getScriptsUnderPythonPath();
+    if (!(loader instanceof PythonLoader pythonLoader)) return null;
+    for (File pathEntry : pythonLoader.getPythonPath())
+      for (String fileName : fileNames) {
+        String name =
+            scriptNamesByPath.get(
+                pathEntry.toPath().resolve(fileName).toAbsolutePath().normalize());
+        if (name != null) return name;
+      }
+    return null;
   }
 
   /**
@@ -1651,18 +1685,50 @@ public class PythonCAstToIRTranslator extends AstTranslator {
       // A package is the script its initialization file defines, so `import pkg` binds
       // `pkg/__init__.py` when no module `pkg.py` is in scope; its preamble holds the package's
       // submodules and subpackages as fields, which an attribute chain then reads (wala/ML#210).
-      String script = name + ".py";
-      if (!definesScript(script)) {
-        String initialization = name + "/" + MODULE_INITIALIZATION_FILENAME;
-        if (definesScript(initialization)) script = initialization;
+      // Python imports the module, or else the regular package, that the first PYTHONPATH entry
+      // holding one has under the imported name, so that script is bound, by its own name, which is
+      // relative to the first entry it lies under and so differs from the imported name under
+      // nested entries (wala/ML#1386).
+      String module = name + ".py";
+      String initialization = name + "/" + MODULE_INITIALIZATION_FILENAME;
+      SortedSet<String> underPythonPath = getScriptsUnderPythonPath();
+      String onPythonPath = scriptOnPythonPath(module, initialization);
+      String script = onPythonPath;
+      if (script == null) {
+        script = module;
+        if (!definesScript(module) && definesScript(initialization)) script = initialization;
       }
       String bound = script;
       boolean alreadyTranslated =
           loader.lookupClass(TypeName.findOrCreate("Lscript " + bound)) != null;
       boolean inScope =
           loader instanceof PythonLoader pythonLoader && pythonLoader.definesScriptInScope(bound);
+      // A script in scope only by the suffix of its path, such as `pkg/name.py` for `name`, names a
+      // global no script defines, as scripts are named relative to their PYTHONPATH entry, and no
+      // entry holds it under the imported name. Python imports a library of that name, or else the
+      // namespace package a directory of that name under a PYTHONPATH entry is, so those are bound
+      // instead where they exist (wala/ML#1386). Without PYTHONPATH entries, scripts are not named
+      // relative to any, so the suffix match stands, as wala/ML#687 needs.
+      boolean suffixOnly =
+          onPythonPath == null && !alreadyTranslated && inScope && !underPythonPath.isEmpty();
+      boolean bindsElsewhere =
+          suffixOnly
+              && (modelsLibraryImport(name)
+                  || !underPythonPath
+                      .subSet(name + "/", name + "/" + Character.MAX_VALUE)
+                      .isEmpty());
+      if (bindsElsewhere)
+        traceImportBinding(
+            LOGGER,
+            () ->
+                "Import of: "
+                    + name
+                    + " matches the script "
+                    + bound
+                    + " only by its path's suffix; binding the library or namespace package of"
+                    + " that name instead (wala/ML#1386).");
 
-      if (alreadyTranslated || inScope) {
+      if ((alreadyTranslated || inScope) && !bindsElsewhere) {
         traceImportBinding(
             LOGGER,
             () ->

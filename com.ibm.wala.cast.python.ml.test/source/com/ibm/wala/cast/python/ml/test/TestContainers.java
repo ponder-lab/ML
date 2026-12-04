@@ -40,6 +40,9 @@ public class TestContainers extends TestPythonMLCallGraphShape {
   /** The fixture of dicts, one of them stored under an unresolved key. */
   private static final String DICT_KEYS = "tf2_test_container_elements_dict_keys.py";
 
+  /** The fixture of a loop whose result reaches a sink (wala/ML#1379). */
+  private static final String LOOP_RESULT = "tf2_test_while_loop_result_container.py";
+
   /** Per fixture, its builder. */
   private static final Map<String, PythonSSAPropagationCallGraphBuilder> BUILDERS = new HashMap<>();
 
@@ -154,5 +157,22 @@ public class TestContainers extends TestPythonMLCallGraphShape {
     InstanceKey dict = container(DICT_KEYS, "sink_unresolved_key");
     assertFalse(Containers.isComplete(builder, dict));
     assertTrue(Containers.mayHoldNone(builder, dict));
+  }
+
+  /**
+   * A {@code tf.while_loop}'s result, a list its summary allocates (wala/ML#1379): complete, with
+   * one position per loop variable, two, rather than one per position the summary writes, each
+   * typed as the variable's last value.
+   */
+  @Test
+  public void testWhileLoopResult() {
+    PythonSSAPropagationCallGraphBuilder builder = builder(LOOP_RESULT);
+    InstanceKey result = container(LOOP_RESULT, "sink_loop_result");
+    assertEquals(OptionalInt.of(2), Containers.getLength(builder, result));
+    assertTrue(Containers.isComplete(builder, result));
+    List<PointerKey> positions = Containers.getPositionKeys(builder, result);
+    assertEquals(2, positions.size());
+    assertEquals(Set.of(TensorType.of(INT32)), types(LOOP_RESULT, positions.get(0)));
+    assertEquals(Set.of(TensorType.of(FLOAT32, 2, 3)), types(LOOP_RESULT, positions.get(1)));
   }
 }

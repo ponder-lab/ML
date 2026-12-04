@@ -1,6 +1,6 @@
 package com.ibm.wala.cast.python.ml.client;
 
-import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
@@ -71,7 +71,7 @@ public class SliceOperation extends TensorGenerator {
         // Inspect the slice tuple to see if we are adding a dimension (None/newaxis)
         boolean addsDimension = false;
         OrdinalSet<InstanceKey> slicePts =
-            withoutClientOnlyKeys(
+            excludeClientOnlyKeys(
                 builder
                     .getPointerAnalysis()
                     .getPointsToSet(

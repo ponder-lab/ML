@@ -81,7 +81,7 @@ public class MatMul extends TensorGenerator {
         // neither of them 1 would fail at run time, so the pair is not an execution the program
         // can have: it is a spurious crossing of union members that never co-occur, and turning
         // it into an unknown member would lose precision to describe something impossible.
-        ret.addAll(TensorShapeUtil.matmulShapes(aShape, bShape, readings));
+        ret.addAll(TensorShapeUtil.getMatMulShapes(aShape, bShape, readings));
       }
     }
     return ret.isEmpty()

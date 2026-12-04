@@ -3,12 +3,13 @@ package com.ibm.wala.cast.python.ml.client;
 import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
-import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
 import static java.util.logging.Logger.getLogger;
 
 import com.ibm.wala.cast.ipa.callgraph.AstPointerKeyFactory;
+import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.ml.types.NumpyTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
@@ -170,7 +171,7 @@ public class Concat extends TensorGenerator {
       if (!(ref.equals(list) || ref.equals(tuple))) continue;
 
       OrdinalSet<InstanceKey> catalog =
-          withoutClientOnlyKeys(
+          excludeClientOnlyKeys(
               pa.getPointsToSet(
                   ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                       .getPointerKeyForObjectCatalog(asin)));
@@ -214,6 +215,10 @@ public class Concat extends TensorGenerator {
    * #getDefaultDTypes(PropagationCallGraphBuilder)} starves while the state-side evidence is
    * complete; the feed composes the result's dtype from the element states instead.
    *
+   * <p>The elements also agree with the result on every axis but the concatenated one, so where the
+   * list's elements are known one by one, the feed declares them as agreeing operands, whose states
+   * fill the seed's unsized axes (wala/ML#1382).
+   *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
    * @return The dtype feed over the {@code values} argument and its container element keys, or
    *     {@code null} when the argument cannot be located.
@@ -229,7 +234,86 @@ public class Concat extends TensorGenerator {
     List<PointerKey> operands = new ArrayList<>();
     operands.add(argument);
     addContainerElementOperands(builder, argument, operands);
-    return new TypeFeed(TypeFeedKind.DTYPE_ONLY, operands);
+    TypeFeed feed = new TypeFeed(TypeFeedKind.DTYPE_ONLY, operands);
+    TypeFeed.Agreement agreement = this.getAgreement(builder, argument);
+    return agreement == null ? feed : feed.withAgreement(agreement);
+  }
+
+  /**
+   * Whether each element takes part in the concatenation with its own shape, so that the elements
+   * agree with the result on every axis but the concatenated one. {@link NpVstack} first raises an
+   * element of rank below 2 to a row, so its elements need not (wala/ML#1382).
+   *
+   * @return Whether the elements join as they are.
+   */
+  protected boolean joinsElementsAsTheyAre() {
+    return true;
+  }
+
+  /**
+   * Whether the elements all have the result's dtype, as {@code tf.concat} requires of them. {@link
+   * NpConcatenate} promotes its arrays' dtypes instead (wala/ML#1382).
+   *
+   * @return Whether the elements share the result's dtype.
+   */
+  protected boolean joinsElementsOfItsDType() {
+    return true;
+  }
+
+  /**
+   * The elements that agree with the result on every axis but the concatenated one (wala/ML#1382):
+   * each element of the one list or tuple the {@code values} argument may be, where its elements
+   * are known one by one. A list with appended contents has an element count the analysis does not
+   * know, and an argument that may be several lists has elements from several executions, so
+   * neither declares any.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param argument The {@code values} argument's pointer key.
+   * @return The agreeing elements, or {@code null} where none are declared.
+   */
+  private TypeFeed.Agreement getAgreement(
+      PropagationCallGraphBuilder builder, PointerKey argument) {
+    if (!this.joinsElementsAsTheyAre()) return null;
+    Integer axis = this.resolveConstantAxis(builder);
+    if (axis == null) return null;
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    OrdinalSet<InstanceKey> containers = excludeClientOnlyKeys(pa.getPointsToSet(argument));
+    if (containers.size() != 1) return null;
+    AllocationSiteInNode asin = getAllocationSiteInNode(containers.iterator().next());
+    if (asin == null) return null;
+    TypeReference reference = asin.concreteType().getReference();
+    if (!reference.equals(list) && !reference.equals(tuple)) return null;
+    IField contents =
+        builder
+            .getClassHierarchy()
+            .resolveField(
+                FieldReference.findOrCreate(
+                    Root,
+                    findOrCreateAsciiAtom(
+                        PythonSSAPropagationCallGraphBuilder.LIST_APPEND_CONTENTS_FIELD),
+                    Root));
+    if (contents != null
+        && !pa.getPointsToSet(builder.getPointerKeyForInstanceField(asin, contents)).isEmpty())
+      return null;
+    List<PointerKey> elements = new ArrayList<>();
+    for (InstanceKey key :
+        excludeClientOnlyKeys(
+            pa.getPointsToSet(
+                ((AstPointerKeyFactory) builder.getPointerKeyFactory())
+                    .getPointerKeyForObjectCatalog(asin)))) {
+      if (!(key instanceof ConstantKey<?> constant)) continue;
+      Integer index = getFieldIndex(constant);
+      if (index == null) continue;
+      IField element =
+          builder
+              .getClassHierarchy()
+              .resolveField(
+                  FieldReference.findOrCreate(Root, findOrCreateAsciiAtom(index.toString()), Root));
+      if (element != null) elements.add(builder.getPointerKeyForInstanceField(asin, element));
+    }
+    return elements.isEmpty()
+        ? null
+        : new TypeFeed.Agreement(axis, elements, this.joinsElementsOfItsDType());
   }
 
   @Override
@@ -250,7 +334,7 @@ public class Concat extends TensorGenerator {
       if (!(ref.equals(list) || ref.equals(tuple))) continue;
 
       OrdinalSet<InstanceKey> catalog =
-          withoutClientOnlyKeys(
+          excludeClientOnlyKeys(
               pa.getPointsToSet(
                   ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                       .getPointerKeyForObjectCatalog(asin)));
@@ -626,7 +710,7 @@ public class Concat extends TensorGenerator {
     PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
     // A literal list's key is implicitly represented; the pointer analysis computes its contents.
     OrdinalSet<InstanceKey> pts =
-        withoutClientOnlyKeys(pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, vn)));
+        excludeClientOnlyKeys(pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, vn)));
     if (pts == null || pts.isEmpty()) return false;
     for (InstanceKey valIk : pts) {
       AllocationSiteInNode asin = getAllocationSiteInNode(valIk);
@@ -634,7 +718,7 @@ public class Concat extends TensorGenerator {
       TypeReference ref = asin.concreteType().getReference();
       if (!(ref.equals(list) || ref.equals(tuple))) return false;
       OrdinalSet<InstanceKey> catalog =
-          withoutClientOnlyKeys(
+          excludeClientOnlyKeys(
               pa.getPointsToSet(
                   ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                       .getPointerKeyForObjectCatalog(asin)));
@@ -687,7 +771,7 @@ public class Concat extends TensorGenerator {
       if (f == null) continue;
       PointerKey pk = builder.getPointerKeyForInstanceField(listAsin, f);
       if (pk == null) continue; // No key for the None constant's fields (wala/ML#964).
-      return withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
+      return excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
     }
     return null;
   }
@@ -791,7 +875,7 @@ public class Concat extends TensorGenerator {
       TypeReference ref = asin.concreteType().getReference();
       if (!(ref.equals(list) || ref.equals(tuple))) continue;
       OrdinalSet<InstanceKey> catalog =
-          withoutClientOnlyKeys(
+          excludeClientOnlyKeys(
               pa.getPointsToSet(
                   ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                       .getPointerKeyForObjectCatalog(asin)));

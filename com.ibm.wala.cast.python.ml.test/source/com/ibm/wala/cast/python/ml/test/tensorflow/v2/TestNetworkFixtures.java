@@ -1171,7 +1171,9 @@ public class TestNetworkFixtures extends AbstractTensorTest {
    *
    * <p>All three parameters are inferred concretely—shape and dtype: {@code y_true} as {@code (4,)
    * int32}, {@code y_predict} as {@code (4, 10) float32}, and {@code input_mask} as {@code (4,)
-   * float32}, flowing from the {@code tf.constant(np.ones(...))} call site.
+   * float32}, flowing from the {@code tf.constant(np.ones(...))} call site. The loss the {@code
+   * sparse_categorical_crossentropy} call returns, and the mean of it, are tensors too since that
+   * function is modeled (wala/ML#1373).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -1185,7 +1187,7 @@ public class TestNetworkFixtures extends AbstractTensorTest {
         "tf2_test_masked_sparse_ce.py",
         "MaskSparseCategoricalCrossentropy.__call__",
         3,
-        8,
+        10,
         Map.of(
             3, Set.of(TENSOR_4_INT32),
             4, Set.of(TENSOR_4_10_FLOAT32),
@@ -2308,11 +2310,12 @@ public class TestNetworkFixtures extends AbstractTensorTest {
    * A {@code Sequential} whose list elements are USER {@code Model} subclasses, the pyramid
    * subject's residual block near-verbatim (wala/ML#832): each block's {@code call} has no
    * call-graph node, so its transform comes from the body fold walking the method's own IR. The
-   * runtime is {@code (1, 4, 4, 6)}; the composition recovers rank, batch and both spatial extents
-   * exactly, and the channel axis degrades to unresolved, the honest residue this pin records. The
-   * shortcut attribute holds BOTH construction branches path-insensitively; the identity lambda
-   * folds through the bare-function walk, and the projection branch composes through the nested
-   * list fold, with non-broadcastable cross-members filtered at the residual add.
+   * runtime is {@code (1, 4, 4, 6)}, which the composition recovers exactly: the channel axis,
+   * which degraded to unresolved, now resolves, since the projection's {@code self.expansion *
+   * out_channels} size is read at the layer's construction (wala/ML#1112). The shortcut attribute
+   * holds BOTH construction branches path-insensitively; the identity lambda folds through the
+   * bare-function walk, and the projection branch composes through the nested list fold, with
+   * non-broadcastable cross-members filtered at the residual add.
    *
    * <p>The same program also witnesses the phi-fold repair beneath it: the residual guard's
    * disjunction merges a comparison result (no constant key) with a short-circuit constant, and the
@@ -2340,14 +2343,15 @@ public class TestNetworkFixtures extends AbstractTensorTest {
                         new NumericDim(1),
                         new NumericDim(4),
                         new NumericDim(4),
-                        UnresolvedDim.INSTANCE)))));
+                        new NumericDim(6))))));
   }
 
   /**
    * The user-block stack with the class reaching the builder as a PARAMETER, the pyramid subject's
    * own construction shape ({@code _make_layer(block, ...)}): the body fold's class identity comes
    * from the allocating node's declaring class, which survives the parameter hop (wala/ML#832).
-   * Composes identically to the sibling literal-construction fixture.
+   * Composes identically to the sibling literal-construction fixture, its channel exact
+   * (wala/ML#1112).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -2371,13 +2375,14 @@ public class TestNetworkFixtures extends AbstractTensorTest {
                         new NumericDim(1),
                         new NumericDim(4),
                         new NumericDim(4),
-                        UnresolvedDim.INSTANCE)))));
+                        new NumericDim(6))))));
   }
 
   /**
    * The pyramid's first-stage parameterization: the input channel equals the output and the stride
-   * is one, so the identity shortcut is the runtime branch, and the union carries it exactly beside
-   * the projection branch's degraded channel (wala/ML#832).
+   * is one, so the identity shortcut is the runtime branch. The projection branch's channel, which
+   * degraded to unresolved beside it (wala/ML#832), is now read at the layer's construction as the
+   * same 64 (wala/ML#1112), so the union is that one shape.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -2401,14 +2406,7 @@ public class TestNetworkFixtures extends AbstractTensorTest {
                         new NumericDim(1),
                         new NumericDim(8),
                         new NumericDim(8),
-                        new NumericDim(64))),
-                new TensorType(
-                    FLOAT_32,
-                    asList(
-                        new NumericDim(1),
-                        new NumericDim(8),
-                        new NumericDim(8),
-                        UnresolvedDim.INSTANCE)))));
+                        new NumericDim(64))))));
   }
 
   /**

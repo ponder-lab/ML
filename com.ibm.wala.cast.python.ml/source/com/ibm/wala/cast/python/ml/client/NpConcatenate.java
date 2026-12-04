@@ -2,8 +2,8 @@ package com.ibm.wala.cast.python.ml.client;
 
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
-import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
 
 import com.ibm.wala.cast.ipa.callgraph.AstPointerKeyFactory;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
@@ -59,6 +59,17 @@ public class NpConcatenate extends Concat {
   }
 
   /**
+   * Never: NumPy promotes the arrays' dtypes, so an array need not have the result's
+   * (wala/ML#1382).
+   *
+   * @return {@code false}.
+   */
+  @Override
+  protected boolean joinsElementsOfItsDType() {
+    return false;
+  }
+
+  /**
    * Reads every element's dtypes, where {@link Concat} reads the first element's, and promotes them
    * as NumPy does. As in {@link Concat}, a values member that is not a list or tuple contributes
    * nothing, and a list holding an element that is always {@code None} is no tensor, so the dtype
@@ -81,7 +92,7 @@ public class NpConcatenate extends Concat {
       TypeReference ref = asin.concreteType().getReference();
       if (!(ref.equals(list) || ref.equals(tuple))) continue;
       OrdinalSet<InstanceKey> catalog =
-          withoutClientOnlyKeys(
+          excludeClientOnlyKeys(
               builder
                   .getPointerAnalysis()
                   .getPointsToSet(

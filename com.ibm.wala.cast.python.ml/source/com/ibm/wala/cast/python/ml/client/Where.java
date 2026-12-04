@@ -2,6 +2,7 @@ package com.ibm.wala.cast.python.ml.client;
 
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
+import com.ibm.wala.cast.python.ml.util.TensorShapeUtil;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointsToSetVariable;
@@ -17,19 +18,18 @@ import java.util.Set;
  * Generator for the 3-argument form of {@code tf.where(condition, x, y, name=None)}, which selects
  * per-element from {@code x} or {@code y} based on {@code condition}.
  *
- * <p><b>TensorFlow's runtime contract</b> is that the output shape is the broadcast of all three
- * inputs and the output dtype matches {@code x} (with TF requiring {@code y} to share {@code x}'s
- * dtype). This generator does <em>not</em> compute a broadcast shape: it produces shape and dtype
- * by unioning the inferred sets over {@code x} <em>and</em> {@code y} only, and intentionally
- * ignores {@code condition}'s shape. Under TF's runtime contract the three sets agree, so the union
- * collapses to a singleton; the modeling sacrifices a strictly-broader-rank bool-mask {@code
- * condition} (which would broadcast the output beyond {@code x} / {@code y}'s shape) for a closer
- * fit on the common case where {@code condition.shape == x.shape == y.shape}.
+ * <p>The output shape is the broadcast of all three inputs, and its dtype is {@code x}'s, which
+ * TensorFlow requires {@code y} to share. A condition of a higher rank than {@code x} and {@code y}
+ * therefore widens the result: {@code tf.where(mask, 1, 0)} with a rank-2 {@code mask} is rank 2,
+ * not a scalar (wala/ML#482). The shape is the broadcast of each combination of the three inputs'
+ * shapes; a condition of unknown shape, which may widen the result to any rank, makes it unknown. A
+ * condition that is no tensor, such as a Python {@code bool}, is read as widening nothing, so the
+ * shape is then that of {@code x} or {@code y}.
  *
- * <p>The reason for the union over {@code x} / {@code y} (rather than reading either alone) is
- * static imprecision: under the analyzer's lattice, the inferred sets for {@code x} and {@code y}
- * can disagree (e.g., when one is the result of a binary op whose PTS is empty). Unioning ensures
- * we don't drop {@code y}'s contribution.
+ * <p>The dtype is the union over {@code x} and {@code y} rather than either alone because of static
+ * imprecision: under the analyzer's lattice, the inferred sets for {@code x} and {@code y} can
+ * disagree (e.g., when one is the result of a binary op whose PTS is empty). Unioning ensures we
+ * don't drop {@code y}'s contribution.
  *
  * <p>The 1-argument form {@code tf.where(condition)} is semantically different &mdash; it returns
  * {@code int64} indices of the true entries &mdash; and has no test fixture today. This generator
@@ -97,12 +97,14 @@ public class Where extends TensorGenerator {
     // the other side's concrete shapes would be an unsound narrowing (we'd claim the result is
     // exactly that shape when the unknown side could be any shape).
     if (xShapes == null || yShapes == null) return null;
-    Set<List<Dimension<?>>> ret = HashSetFactory.make();
-    ret.addAll(xShapes);
-    ret.addAll(yShapes);
-    // Empty propagates as-is: empty set = ⊥ (provably not a tensor). Don't collapse to `null`
-    // (⊤) &mdash; that would conflate ⊥ with ⊤.
-    return ret;
+    Set<List<Dimension<?>>> values = broadcast(xShapes, yShapes);
+    if (values == null) return null;
+    Set<List<Dimension<?>>> conditionShapes = shapesOfArg(builder, Parameters.CONDITION);
+    // A condition of unknown shape may widen the result to any rank (wala/ML#482).
+    if (conditionShapes == null) return null;
+    // An input that is no tensor (an empty set, ⊥) widens nothing, so only three inputs that are
+    // no tensor give ⊥. Don't collapse that to `null` (⊤) &mdash; that would conflate ⊥ with ⊤.
+    return broadcast(conditionShapes, values);
   }
 
   @Override
@@ -120,6 +122,27 @@ public class Where extends TensorGenerator {
     // Empty propagates as-is: empty set = ⊥ (provably not a tensor). Don't collapse to
     // `{UNKNOWN}` (⊤) &mdash; that would conflate ⊥ with ⊤.
     return ret;
+  }
+
+  /**
+   * The broadcast of two inputs' shapes, one member per combination that broadcasts. An input that
+   * is no tensor (an empty set) widens nothing, so the other's shapes stand.
+   *
+   * @param a The first input's shapes.
+   * @param b The second input's shapes.
+   * @return The broadcast shapes, or {@code null} (⊤) when no combination broadcasts, since such
+   *     inputs raise at run time and their shape is not read.
+   */
+  private static Set<List<Dimension<?>>> broadcast(
+      Set<List<Dimension<?>>> a, Set<List<Dimension<?>>> b) {
+    if (a.isEmpty()) return b;
+    if (b.isEmpty()) return a;
+    Set<List<Dimension<?>>> ret = HashSetFactory.make();
+    for (List<Dimension<?>> first : a)
+      for (List<Dimension<?>> second : b)
+        if (TensorShapeUtil.areBroadcastable(first, second))
+          ret.add(TensorShapeUtil.getBroadcastedShapes(first, second));
+    return ret.isEmpty() ? null : ret;
   }
 
   /**

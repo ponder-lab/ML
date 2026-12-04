@@ -3,8 +3,8 @@ package com.ibm.wala.cast.python.ml.client;
 import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
-import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
 
 import com.ibm.wala.cast.ipa.callgraph.AstPointerKeyFactory;
@@ -74,7 +74,7 @@ public abstract class DatasetJoinGenerator extends DatasetGenerator {
       TypeReference type = asin.concreteType().getReference();
       if (!type.equals(list) && !type.equals(tuple)) return null;
       OrdinalSet<InstanceKey> catalog =
-          withoutClientOnlyKeys(
+          excludeClientOnlyKeys(
               builder
                   .getPointerAnalysis()
                   .getPointsToSet(
@@ -92,7 +92,7 @@ public abstract class DatasetJoinGenerator extends DatasetGenerator {
                         type, findOrCreateAsciiAtom(index.toString()), Root));
         if (f == null) return null;
         OrdinalSet<InstanceKey> members =
-            withoutClientOnlyKeys(
+            excludeClientOnlyKeys(
                 builder
                     .getPointerAnalysis()
                     .getPointsToSet(builder.getPointerKeyForInstanceField(asin, f)));
@@ -358,7 +358,7 @@ public abstract class DatasetJoinGenerator extends DatasetGenerator {
                       type, findOrCreateAsciiAtom(String.valueOf(index)), Root));
       if (f == null) return null;
       OrdinalSet<InstanceKey> members =
-          withoutClientOnlyKeys(
+          excludeClientOnlyKeys(
               builder
                   .getPointerAnalysis()
                   .getPointsToSet(builder.getPointerKeyForInstanceField(asin, f)));

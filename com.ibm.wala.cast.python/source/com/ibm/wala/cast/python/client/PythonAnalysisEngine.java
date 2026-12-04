@@ -957,6 +957,7 @@ public abstract class PythonAnalysisEngine<T>
 
     BuiltinFunctions builtins = new BuiltinFunctions(cha);
     options.setSelector(builtins.builtinClassTargetSelector(options.getClassTargetSelector()));
+    options.setSelector(builtins.builtinMethodTargetSelector(options.getMethodTargetSelector()));
 
     // load the library summaries.
     Arrays.stream(LIBRARIES).forEach(l -> addSummaryBypassLogic(options, l));

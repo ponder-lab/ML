@@ -134,6 +134,38 @@ public abstract class Reduction extends TensorGenerator {
     return keepDimsValues;
   }
 
+  /**
+   * Whether a {@code None} axis reduces every axis, as it does for the {@code tf.reduce_*}
+   * operations. {@link Argmax} overrides this, since its {@code None} axis is axis 0.
+   *
+   * @return {@code true} iff a {@code None} axis reduces every axis.
+   */
+  protected boolean reducesEveryAxisWhenAxisIsNone() {
+    return true;
+  }
+
+  /**
+   * Whether this reduction's {@code axis} is surely {@code None}: omitted, or supplied only as the
+   * {@code None} constant. A supplied value the analysis cannot read may be any axis (wala/ML#896).
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @return {@code true} iff the {@code axis} argument is surely {@code None}.
+   */
+  private boolean isAxisSurelyNone(PropagationCallGraphBuilder builder) {
+    OrdinalSet<InstanceKey> axisPts =
+        this.getArgumentPointsToSet(builder, Parameters.AXIS.getIndex(), Parameters.AXIS.getName());
+
+    if (axisPts == null || axisPts.isEmpty())
+      return Boolean.FALSE.equals(
+          this.isArgumentSyntacticallySupplied(
+              builder, Parameters.AXIS.getIndex(), Parameters.AXIS.getName()));
+
+    for (InstanceKey ik : axisPts)
+      if (!(ik instanceof ConstantKey) || ((ConstantKey<?>) ik).getValue() != null) return false;
+
+    return true;
+  }
+
   @Override
   protected Set<List<Dimension<?>>> getDefaultShapes(PropagationCallGraphBuilder builder) {
     // If no axis is specified, it reduces all dimensions to a scalar (unless keepdims=True).
@@ -146,7 +178,18 @@ public abstract class Reduction extends TensorGenerator {
             this.getInputTensorParameterName(),
             false);
     Set<List<Dimension<?>>> inputShapes = this.getShapes(builder, inputValNum);
-    if (inputShapes == null) return null;
+    if (inputShapes == null) {
+      // A reduction over every axis is a scalar whatever the input's rank, so it needs no input
+      // shape (wala/ML#1380).
+      if (this.reducesEveryAxisWhenAxisIsNone()
+          && this.isAxisSurelyNone(builder)
+          && !this.getKeepDimsValues(builder).contains(true)) {
+        Set<List<Dimension<?>>> scalar = HashSetFactory.make();
+        scalar.add(Collections.emptyList());
+        return scalar;
+      }
+      return null;
+    }
 
     OrdinalSet<InstanceKey> axisPts =
         this.getArgumentPointsToSet(builder, Parameters.AXIS.getIndex(), Parameters.AXIS.getName());

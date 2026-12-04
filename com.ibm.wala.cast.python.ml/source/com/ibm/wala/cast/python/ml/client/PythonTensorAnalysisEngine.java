@@ -8,17 +8,20 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATA_PACKAGE_PRE
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_TENSOR_FUNCTIONS_TYPE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_TENSOR_TYPE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.TENSOR_FUNCTIONS_TYPE;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.TENSOR_SHAPE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.TENSOR_TYPE;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.WHILE_LOOP;
 import static com.ibm.wala.cast.python.types.PythonTypes.DO_METHOD_NAME;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.findAllocationSiteInNode;
 import static com.ibm.wala.cast.python.util.Util.sanitize;
-import static com.ibm.wala.cast.python.util.Util.withoutClientOnlyKeys;
 
 import com.ibm.wala.cast.ipa.callgraph.AstPointerKeyFactory;
 import com.ibm.wala.cast.ir.ssa.AssignInstruction;
 import com.ibm.wala.cast.ir.ssa.AstAssertInstruction;
 import com.ibm.wala.cast.ir.ssa.AstLexicalRead;
 import com.ibm.wala.cast.ir.ssa.AstPropertyRead;
+import com.ibm.wala.cast.ir.ssa.AstPropertyWrite;
 import com.ibm.wala.cast.ir.ssa.CAstBinaryOp;
 import com.ibm.wala.cast.ir.ssa.EachElementGetInstruction;
 import com.ibm.wala.cast.loader.AstMethod;
@@ -128,6 +131,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.function.BiFunction;
@@ -487,7 +491,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
           new DatasetIteratorElementGenerator(
               node,
               DatasetIteratorElementGenerator.datasetsIn(
-                  withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(receiver)),
+                  excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(receiver)),
                   builder));
       List<Object> path = List.of(fieldKey.getField().getName().toString());
       if (!element.resolvesPath(builder, path)) continue;
@@ -936,7 +940,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     if (!dataflow.containsNode(var)) return;
     PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
     Set<InstanceKey> held = HashSetFactory.make();
-    for (InstanceKey ik : withoutClientOnlyKeys(pa.getPointsToSet(var.getPointerKey())))
+    for (InstanceKey ik : excludeClientOnlyKeys(pa.getPointsToSet(var.getPointerKey())))
       held.add(ik);
     if (held.isEmpty()) {
       // Nothing to compare against, as distinct from a walk that found no same-value seed.
@@ -1018,7 +1022,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
   private static boolean holdsOnly(
       PointerAnalysis<InstanceKey> pa, PointsToSetVariable v, Set<InstanceKey> held) {
     boolean any = false;
-    for (InstanceKey ik : withoutClientOnlyKeys(pa.getPointsToSet(v.getPointerKey()))) {
+    for (InstanceKey ik : excludeClientOnlyKeys(pa.getPointsToSet(v.getPointerKey()))) {
       if (!held.contains(ik)) return false;
       any = true;
     }
@@ -1135,6 +1139,11 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       sliceResults.put(component, TensorFlowTypes.TENSOR_TYPE);
     sliceResults.put(TensorFlowTypes.DATASET_ELEMENT_LEAF, TensorFlowTypes.TENSOR_TYPE);
     builder.setFreshSliceResultTypes(sliceResults);
+
+    // A `tf.while_loop`'s result is a new list of its loop variables' last values, with the
+    // positions the call's loop variables have rather than every position the summary writes
+    // (wala/ML#1379).
+    builder.setLoopResult(WHILE_LOOP.getDeclaringClass(), WHILE_LOOP_VARS_PARAMETER);
 
     // A dataset's element mirrors the structure it was built from: tuples, dicts and namedtuples
     // are copied as structure, and anything else, a list or an array `tf.data` stacks, is a leaf
@@ -1320,7 +1329,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     // ints, so a points-to client can tell those ints from a tensor (wala/ML#1104). The shape and
     // its method are for points-to clients only, as `TensorFlowTypes` registers them: the
     // generators read a shape structurally, as they did before, through
-    // `Util.withoutClientOnlyKeys`.
+    // `Util.excludeClientOnlyKeys`.
     Map<TypeReference, TypeReference> shapeTypes = new HashMap<>();
     shapeTypes.put(TensorFlowTypes.TENSOR_TYPE, TensorFlowTypes.STATIC_TENSOR_SHAPE);
     shapeTypes.put(TensorFlowTypes.VARIABLES_VARIABLE, TensorFlowTypes.STATIC_TENSOR_SHAPE);
@@ -1547,6 +1556,48 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
   public static final String REPLAY_FILTER_VARIABLE = "ARIADNE_REPLAY_FILTER";
 
   private static final Logger LOGGER = Logger.getLogger(PythonTensorAnalysisEngine.class.getName());
+
+  /**
+   * The parameter of the {@code tf.while_loop} summary holding {@code loop_vars}, after {@code
+   * self}, {@code cond} and {@code body} (wala/ML#1379).
+   */
+  private static final int WHILE_LOOP_VARS_PARAMETER = 3;
+
+  /**
+   * The position of {@code shape_invariants} in a {@code tf.while_loop} call, after the callee,
+   * {@code cond}, {@code body} and {@code loop_vars} (wala/ML#1379).
+   */
+  private static final int WHILE_LOOP_SHAPE_INVARIANTS_POSITION = 4;
+
+  /** The parameter of the {@code tf.while_loop} summary holding {@code body} (wala/ML#1379). */
+  private static final int WHILE_LOOP_BODY_PARAMETER = 2;
+
+  /** The package of the {@code tf.data} transformation summaries, whose callbacks run traced. */
+  private static final String TF_DATA_PACKAGE = "Ltensorflow/data/";
+
+  /** {@code Dataset.from_generator}'s summary, whose generator runs eagerly. */
+  private static final String FROM_GENERATOR_TYPE = "Ltensorflow/data/Dataset/from_generator";
+
+  /**
+   * The Keras model summary class, whose {@code fit}, {@code evaluate} and {@code predict} methods
+   * are its nested classes and run the model's steps traced.
+   */
+  private static final String KERAS_MODEL_TYPE = "Ltensorflow/keras/models/Model";
+
+  /** {@code tf.function}'s summary. */
+  private static final String TF_FUNCTION_TYPE = "Ltensorflow/class/function";
+
+  /**
+   * The {@code Function} {@code tf.function} returns, which its decorator-factory form applies to
+   * the decorated function.
+   */
+  private static final String TF_FUNCTION_OBJECT_TYPE = "Ltensorflow/class/Function";
+
+  /** {@code tf.py_function}'s summary, whose function runs eagerly. */
+  private static final String PY_FUNCTION_TYPE = "Ltensorflow/functions/py_function";
+
+  /** {@code tf.numpy_function}'s summary, whose function runs eagerly. */
+  private static final String NUMPY_FUNCTION_TYPE = "Ltensorflow/functions/numpy_function";
 
   private static final MethodReference conv2d =
       MethodReference.findOrCreate(
@@ -1991,7 +2042,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       // a condition is still typed in the tests, by another route, but nothing shows that every
       // such operand is (wala/ML#1086).
       if (builder.getPropagationSystem().isImplicit(key)) continue;
-      for (InstanceKey instance : withoutClientOnlyKeys(pointerAnalysis.getPointsToSet(key))) {
+      for (InstanceKey instance : excludeClientOnlyKeys(pointerAnalysis.getPointsToSet(key))) {
         TypeReference allocated =
             instance instanceof AllocationSiteInNode site
                 ? site.concreteType().getReference()
@@ -2186,7 +2237,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
                 && (readsConstantIntegerMember(propertyRead, localPointerKeyNode, pointerAnalysis)
                     || (readsConstantStringMember(
                             propertyRead, localPointerKeyNode, pointerAnalysis)
-                        && withoutClientOnlyKeys(
+                        && excludeClientOnlyKeys(
                                 pointerAnalysis.getPointsToSet(
                                     pointerAnalysis
                                         .getHeapModel()
@@ -2386,7 +2437,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
         int target = instruction.getUse(0);
         PointerKey targetKey = pointerAnalysis.getHeapModel().getPointerKeyForLocal(node, target);
 
-        for (InstanceKey ik : withoutClientOnlyKeys(pointerAnalysis.getPointsToSet(targetKey))) {
+        for (InstanceKey ik : excludeClientOnlyKeys(pointerAnalysis.getPointsToSet(targetKey))) {
           if (ik instanceof ConcreteTypeKey) {
             ConcreteTypeKey ctk = (ConcreteTypeKey) ik;
             IClass type = ctk.type();
@@ -2423,7 +2474,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
                   PointerKey iterPK =
                       pointerAnalysis.getHeapModel().getPointerKeyForLocal(node, iterator);
                   for (InstanceKey iterIK :
-                      withoutClientOnlyKeys(pointerAnalysis.getPointsToSet(iterPK))) {
+                      excludeClientOnlyKeys(pointerAnalysis.getPointsToSet(iterPK))) {
                     if (ret) break;
                     AllocationSiteInNode asin = findAllocationSiteInNode(iterIK);
                     if (asin != null) {
@@ -2576,7 +2627,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     // Look up the use in the pointer analysis to see if it points to a dataset.
     PointerKey usePointerKey = pointerAnalysis.getHeapModel().getPointerKeyForLocal(node, use);
 
-    for (InstanceKey ik : withoutClientOnlyKeys(pointerAnalysis.getPointsToSet(usePointerKey))) {
+    for (InstanceKey ik : excludeClientOnlyKeys(pointerAnalysis.getPointsToSet(usePointerKey))) {
       if (ik instanceof AllocationSiteInNode) {
         AllocationSiteInNode asin = (AllocationSiteInNode) ik;
         IClass concreteType = asin.concreteType();
@@ -2636,7 +2687,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
             pointerAnalysis.getHeapModel().getPointerKeyForLocal(node, invocationUse);
 
         for (InstanceKey functionInstance :
-            withoutClientOnlyKeys(pointerAnalysis.getPointsToSet(invocationUsePointerKey))) {
+            excludeClientOnlyKeys(pointerAnalysis.getPointsToSet(invocationUsePointerKey))) {
           if (functionInstance instanceof ConcreteTypeKey) {
             ConcreteTypeKey typeKey = (ConcreteTypeKey) functionInstance;
             IClass type = typeKey.type();
@@ -2657,7 +2708,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
                   pointerAnalysis.getHeapModel().getPointerKeyForLocal(node, srcDef.getMemberRef());
 
               for (InstanceKey memberInstance :
-                  withoutClientOnlyKeys(pointerAnalysis.getPointsToSet(memberRefPointerKey))) {
+                  excludeClientOnlyKeys(pointerAnalysis.getPointsToSet(memberRefPointerKey))) {
                 ConstantKey<?> constant = (ConstantKey<?>) memberInstance;
                 Object value = constant.getValue();
 
@@ -2737,7 +2788,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     PointerKey memberKey =
         pointerAnalysis.getHeapModel().getPointerKeyForLocal(node, read.getMemberRef());
 
-    for (InstanceKey ik : withoutClientOnlyKeys(pointerAnalysis.getPointsToSet(memberKey)))
+    for (InstanceKey ik : excludeClientOnlyKeys(pointerAnalysis.getPointsToSet(memberKey)))
       if (ik instanceof ConstantKey && ((ConstantKey<?>) ik).getValue() instanceof Number)
         return true;
 
@@ -2866,7 +2917,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     PointerKey memberKey =
         pointerAnalysis.getHeapModel().getPointerKeyForLocal(node, read.getMemberRef());
 
-    for (InstanceKey ik : withoutClientOnlyKeys(pointerAnalysis.getPointsToSet(memberKey)))
+    for (InstanceKey ik : excludeClientOnlyKeys(pointerAnalysis.getPointsToSet(memberKey)))
       if (ik instanceof ConstantKey<?> constant && constant.getValue() instanceof String)
         return true;
 
@@ -2936,7 +2987,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
         PointerKey defPointerKey =
             pointerAnalysis.getHeapModel().getPointerKeyForLocal(node, defVn);
         OrdinalSet<InstanceKey> defPointsToSet =
-            withoutClientOnlyKeys(pointerAnalysis.getPointsToSet(defPointerKey));
+            excludeClientOnlyKeys(pointerAnalysis.getPointsToSet(defPointerKey));
 
         for (InstanceKey ik : defPointsToSet) {
           AllocationSiteInNode asin = findAllocationSiteInNode(ik);
@@ -3050,7 +3101,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     PointerKey key = builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, vn);
     if (builder.getPropagationSystem().isImplicit(key)) return true; // A constant or literal.
     OrdinalSet<InstanceKey> pts =
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(key));
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(key));
     return pts != null && !pts.isEmpty();
   }
 
@@ -3209,7 +3260,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
         // The syntactic `set_shape` pattern itself is strong evidence in the TF source files
         // this analyzer targets, so pinning on empty PTS is correct-on-balance.
         OrdinalSet<InstanceKey> recvPts =
-            withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(receiverKey));
+            excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(receiverKey));
         boolean receiverEligible = recvPts == null || recvPts.isEmpty();
         if (!receiverEligible) {
           for (InstanceKey ik : recvPts) {
@@ -3255,6 +3306,594 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     if (!(def instanceof SSANewInstruction)) return false;
     TypeReference type = ((SSANewInstruction) def).getNewSite().getDeclaredType();
     return type.equals(PythonTypes.list) || type.equals(PythonTypes.tuple);
+  }
+
+  /**
+   * A {@code tf.while_loop}'s reads of its loop variables (wala/ML#1379), keyed by the summary's
+   * read of each, which passes it to the condition and the body. Run eagerly, the loop calls them
+   * once per iteration with the variable's current value, its initial value or what the body last
+   * returned, so this adds a flow edge into each read from the body's returned value at that
+   * position. Run traced, TensorFlow gives the variable its {@code shape_invariants} shape, so a
+   * read in a loop that may run traced (see {@link #mayRunTraced}) is also relaxed to its
+   * invariant, where every call of the summary's node gives the same one.
+   *
+   * @param builder The propagation call graph builder.
+   * @param dataflow The flow graph the edges from the body's returns are added to.
+   * @return Each read mapped to how it is read.
+   */
+  private static Map<PointsToSetVariable, TensorTypeAnalysis.LoopVariable> loopVariables(
+      PropagationCallGraphBuilder builder, Graph<PointsToSetVariable> dataflow) {
+    CallGraph cg = builder.getCallGraph();
+    PropagationSystem system = builder.getPropagationSystem();
+    HeapModel heapModel = builder.getPointerAnalysis().getHeapModel();
+    Set<CGNode> traced = mayRunTraced(builder);
+    // Every invariant a read's calls give it, with `Optional.empty()` for a call that gives none.
+    Map<PointsToSetVariable, Set<Optional<TensorTypeAnalysis.LoopInvariant>>> given =
+        HashMapFactory.make();
+    Map<PointsToSetVariable, Set<PointsToSetVariable>> bodyReturns = HashMapFactory.make();
+    Set<PointsToSetVariable> fixedReturns = HashSetFactory.make();
+    for (CGNode loop : cg) {
+      if (!loop.getMethod()
+          .getDeclaringClass()
+          .getReference()
+          .equals(WHILE_LOOP.getDeclaringClass())) continue;
+      Map<Integer, Integer> reads = loopVariableReads(loop.getIR());
+      if (reads.isEmpty()) continue;
+      int bodyResult = bodyResult(loop.getIR());
+      for (Map.Entry<Integer, Integer> read : reads.entrySet()) {
+        PointerKey key = heapModel.getPointerKeyForLocal(loop, read.getValue());
+        if (system.isImplicit(key)) continue;
+        PointsToSetVariable variable = system.findOrCreatePointsToSet(key);
+        Set<PointsToSetVariable> returns =
+            bodyReturns.computeIfAbsent(variable, _ -> HashSetFactory.make());
+        if (bodyResult > 0)
+          for (Map.Entry<PointsToSetVariable, Boolean> returned :
+              returnedAt(builder, loop, bodyResult, read.getKey()).entrySet()) {
+            if (!dataflow.containsNode(variable)) dataflow.addNode(variable);
+            if (!dataflow.containsNode(returned.getKey())) dataflow.addNode(returned.getKey());
+            dataflow.addEdge(returned.getKey(), variable);
+            returns.add(returned.getKey());
+            if (!returned.getValue()) fixedReturns.add(returned.getKey());
+          }
+      }
+      LOGGER.fine(
+          () ->
+              "wala/ML#1379 while_loop node "
+                  + describe(loop)
+                  + (traced.contains(loop) ? " may run traced" : " runs eagerly"));
+      if (!traced.contains(loop)) continue;
+      for (Iterator<CGNode> callers = cg.getPredNodes(loop); callers.hasNext(); ) {
+        CGNode caller = callers.next();
+        for (Iterator<CallSiteReference> sites = cg.getPossibleSites(caller, loop);
+            sites.hasNext(); )
+          for (SSAAbstractInvokeInstruction call : caller.getIR().getCalls(sites.next())) {
+            Map<Integer, TensorTypeAnalysis.LoopInvariant> invariants =
+                shapeInvariants(builder, caller, call);
+            for (Map.Entry<Integer, Integer> read : reads.entrySet()) {
+              PointerKey key = heapModel.getPointerKeyForLocal(loop, read.getValue());
+              if (system.isImplicit(key)) continue;
+              given
+                  .computeIfAbsent(system.findOrCreatePointsToSet(key), _ -> HashSetFactory.make())
+                  .add(Optional.ofNullable(invariants.get(read.getKey())));
+            }
+          }
+      }
+    }
+    Map<PointsToSetVariable, TensorTypeAnalysis.LoopVariable> ret = HashMapFactory.make();
+    for (Map.Entry<PointsToSetVariable, Set<PointsToSetVariable>> e : bodyReturns.entrySet()) {
+      Set<Optional<TensorTypeAnalysis.LoopInvariant>> invariants =
+          given.getOrDefault(e.getKey(), Collections.emptySet());
+      TensorTypeAnalysis.LoopInvariant invariant =
+          invariants.size() == 1 ? invariants.iterator().next().orElse(null) : null;
+      Set<PointsToSetVariable> fixed = HashSetFactory.make();
+      for (PointsToSetVariable returned : e.getValue())
+        if (fixedReturns.contains(returned)) fixed.add(returned);
+      ret.put(e.getKey(), new TensorTypeAnalysis.LoopVariable(invariant, e.getValue(), fixed));
+    }
+    return ret;
+  }
+
+  /**
+   * The value the {@code tf.while_loop} summary's call of the body defines.
+   *
+   * @param ir The summary node's IR.
+   * @return The value, or {@code -1} where the summary calls no body.
+   */
+  private static int bodyResult(IR ir) {
+    if (ir == null || ir.getNumberOfParameters() <= WHILE_LOOP_BODY_PARAMETER) return -1;
+    int body = ir.getParameter(WHILE_LOOP_BODY_PARAMETER);
+    for (SSAInstruction inst : ir.getInstructions())
+      if (inst instanceof SSAAbstractInvokeInstruction call
+          && call.getNumberOfUses() > 0
+          && call.getUse(0) == body) return call.getDef();
+    return -1;
+  }
+
+  /**
+   * The variables holding a value's elements at a position: the instance field of that position on
+   * each object the value may be, as a body's returned tuple or list holds its loop variables. Each
+   * is mapped to whether what is written there may differ between the body's calls (wala/ML#1385;
+   * see {@link #mayVary}).
+   *
+   * @param builder The propagation call graph builder.
+   * @param node The node whose IR defines the value.
+   * @param vn The value.
+   * @param position The position.
+   * @return The variables, not implicit, each mapped to whether its value may vary.
+   */
+  private static Map<PointsToSetVariable, Boolean> returnedAt(
+      PropagationCallGraphBuilder builder, CGNode node, int vn, int position) {
+    Map<PointsToSetVariable, Boolean> ret = HashMapFactory.make();
+    IField field =
+        builder
+            .getClassHierarchy()
+            .resolveField(
+                FieldReference.findOrCreate(
+                    PythonTypes.Root,
+                    Atom.findOrCreateUnicodeAtom(String.valueOf(position)),
+                    PythonTypes.Root));
+    if (field == null) return ret;
+    HeapModel heapModel = builder.getPointerAnalysis().getHeapModel();
+    PropagationSystem system = builder.getPropagationSystem();
+    PointerKey key = heapModel.getPointerKeyForLocal(node, vn);
+    for (InstanceKey ik : builder.getPointerAnalysis().getPointsToSet(key)) {
+      PointerKey element = heapModel.getPointerKeyForInstanceField(ik, field);
+      if (element == null || system.isImplicit(element)) continue;
+      ret.put(
+          system.findOrCreatePointsToSet(element), mayVaryAt(builder.getCallGraph(), ik, position));
+    }
+    return ret;
+  }
+
+  /**
+   * Whether what an allocation in a loop's body holds at a position may differ between the body's
+   * calls (wala/ML#1385): whether some write of that position stores a value that {@link #mayVary}.
+   *
+   * @param cg The call graph.
+   * @param ik The allocation, the body's returned tuple or list.
+   * @param position The position.
+   * @return {@code false} only where the allocation is in a node and each write of the position
+   *     there stores a value that does not vary, with at least one such write.
+   */
+  private static boolean mayVaryAt(CallGraph cg, InstanceKey ik, int position) {
+    if (!(ik instanceof AllocationSiteInNode allocation)) return true;
+    CGNode node = allocation.getNode();
+    IR ir = node.getIR();
+    if (ir == null) return true;
+    // `IR.getNew` fails on a site its IR does not hold, as for an allocation a summary makes.
+    SSANewInstruction allocated = null;
+    for (SSAInstruction inst : ir.getInstructions())
+      if (inst instanceof SSANewInstruction n && n.getNewSite().equals(allocation.getSite()))
+        allocated = n;
+    if (allocated == null) return true;
+    SymbolTable symtab = ir.getSymbolTable();
+    boolean written = false;
+    for (Iterator<SSAInstruction> uses = node.getDU().getUses(allocated.getDef());
+        uses.hasNext(); ) {
+      SSAInstruction use = uses.next();
+      int value;
+      if (use instanceof SSAPutInstruction put
+          && put.getRef() == allocated.getDef()
+          && put.getDeclaredField().getName().toString().equals(String.valueOf(position)))
+        value = put.getVal();
+      else if (use instanceof AstPropertyWrite write
+          && write.getObjectRef() == allocated.getDef()
+          && symtab.isConstant(write.getMemberRef())
+          && String.valueOf(symtab.getConstantValue(write.getMemberRef()))
+              .equals(String.valueOf(position))) value = write.getValue();
+      else continue;
+      written = true;
+      if (mayVary(cg, node, value, HashSetFactory.make())) return true;
+    }
+    return !written;
+  }
+
+  /**
+   * Whether a value in a loop's body may differ between the body's calls (wala/ML#1385): whether it
+   * may depend on the body's parameters, the loop variables, or on anything else this does not
+   * follow. It does not where it is built only from constants, operators over such values, literal
+   * lists and tuples holding them, and calls of TensorFlow summaries on them, whose results' shapes
+   * depend on their arguments alone; a call's callee is the function it names, not a value the call
+   * computes on. A parameter, a lexical, global or field read, a call of anything else, and a list
+   * or tuple used other than by writes into it and as such a call's argument may.
+   *
+   * @param cg The call graph.
+   * @param node The body's node, or the node of the allocation it returns.
+   * @param vn The value.
+   * @param seen The values already visited, so a cycle through a phi ends.
+   * @return {@code false} only where the value is the same on every call.
+   */
+  private static boolean mayVary(CallGraph cg, CGNode node, int vn, Set<Integer> seen) {
+    IR ir = node.getIR();
+    if (ir.getSymbolTable().isConstant(vn) || !seen.add(vn)) return false;
+    DefUse du = node.getDU();
+    SSAInstruction def = du.getDef(vn);
+    if (def == null) return true;
+    // An assignment is a unary operation.
+    if (def instanceof SSAPhiInstruction
+        || def instanceof SSABinaryOpInstruction
+        || def instanceof SSAUnaryOpInstruction) {
+      for (int i = 0; i < def.getNumberOfUses(); i++)
+        if (mayVary(cg, node, def.getUse(i), seen)) return true;
+      return false;
+    }
+    if (def instanceof SSANewInstruction allocated) {
+      TypeReference type = allocated.getNewSite().getDeclaredType();
+      if (!type.equals(PythonTypes.list) && !type.equals(PythonTypes.tuple)) return true;
+      for (Iterator<SSAInstruction> uses = du.getUses(vn); uses.hasNext(); ) {
+        SSAInstruction use = uses.next();
+        if (use instanceof SSAPutInstruction put && put.getRef() == vn) {
+          if (mayVary(cg, node, put.getVal(), seen)) return true;
+        } else if (use instanceof AstPropertyWrite write && write.getObjectRef() == vn) {
+          if (mayVary(cg, node, write.getMemberRef(), seen)
+              || mayVary(cg, node, write.getValue(), seen)) return true;
+        } else if (use instanceof SSAAbstractInvokeInstruction call) {
+          if (call.getUse(0) == vn || !callsTensorFlowOnly(cg, node, call)) return true;
+        } else if (!(use instanceof SSAPutInstruction
+            || use instanceof AstPropertyWrite
+            || use instanceof SSAReturnInstruction
+            || use instanceof SSAPhiInstruction)) return true;
+      }
+      return false;
+    }
+    if (def instanceof SSAAbstractInvokeInstruction call) {
+      if (call.getDef() != vn || !callsTensorFlowOnly(cg, node, call)) return true;
+      // Use 0 is the callee itself.
+      for (int i = 1; i < call.getNumberOfUses(); i++)
+        if (mayVary(cg, node, call.getUse(i), seen)) return true;
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Whether every target of a call is a TensorFlow summary, with at least one.
+   *
+   * @param cg The call graph.
+   * @param node The calling node.
+   * @param call The call.
+   * @return Whether the call reaches TensorFlow summaries only.
+   */
+  private static boolean callsTensorFlowOnly(
+      CallGraph cg, CGNode node, SSAAbstractInvokeInstruction call) {
+    Set<CGNode> targets = cg.getPossibleTargets(node, call.getCallSite());
+    return !targets.isEmpty()
+        && targets.stream().allMatch(PythonTensorAnalysisEngine::isTensorFlowSummary);
+  }
+
+  /**
+   * The nodes that may run traced: those the call graph reaches from a function TensorFlow traces
+   * (wala/ML#1379). A function is traced where {@code tf.function} wraps it; where it is a step
+   * {@code fit}, {@code evaluate} or {@code predict} runs, unless the model is compiled with {@code
+   * run_eagerly=True}; where it is the function a {@code tf.data} transformation applies; and where
+   * it is the {@code call} body Keras runs on applying a layer, which a functional model traces on
+   * symbolic inputs. The walk does not cross into the functions {@code tf.py_function}, {@code
+   * tf.numpy_function} and {@code Dataset.from_generator} run, which run eagerly. An extra node
+   * costs only precision, since a loop's invariant covers every value it takes; a missing one would
+   * read a traced loop's variable as a fixed extent where TensorFlow gives {@code None}.
+   *
+   * @param builder The propagation call graph builder.
+   * @return The nodes.
+   */
+  private static Set<CGNode> mayRunTraced(PropagationCallGraphBuilder builder) {
+    CallGraph cg = builder.getCallGraph();
+    Deque<CGNode> worklist = new ArrayDeque<>();
+    Set<CGNode> ret = HashSetFactory.make();
+    Set<TypeReference> wrapped = tfFunctionWrapped(builder);
+    for (CGNode node : cg) {
+      boolean root =
+          isAppliedKerasCallBody(node)
+              || wrapped.contains(node.getMethod().getDeclaringClass().getReference());
+      if (!root)
+        for (Iterator<CGNode> callers = cg.getPredNodes(node); callers.hasNext(); ) {
+          CGNode caller = callers.next();
+          if (isTracingCaller(builder, caller)) {
+            root = true;
+            break;
+          }
+        }
+      if (root && ret.add(node)) {
+        worklist.add(node);
+        LOGGER.fine(() -> "wala/ML#1379 traced root: " + describe(node));
+      }
+    }
+    while (!worklist.isEmpty()) {
+      CGNode node = worklist.removeFirst();
+      if (runsEagerly(node)) continue;
+      for (Iterator<CGNode> callees = cg.getSuccNodes(node); callees.hasNext(); ) {
+        CGNode callee = callees.next();
+        if (ret.add(callee)) worklist.add(callee);
+      }
+    }
+    return ret;
+  }
+
+  /**
+   * Whether a node is a summary whose callbacks TensorFlow traces: a {@code tf.data} transformation
+   * other than {@code Dataset.from_generator}, or a model's {@code fit}, {@code evaluate} or {@code
+   * predict} on a model not compiled with {@code run_eagerly=True}.
+   *
+   * @param builder The propagation call graph builder.
+   * @param node The node.
+   * @return Whether the functions the node calls run traced.
+   */
+  private static boolean isTracingCaller(PropagationCallGraphBuilder builder, CGNode node) {
+    String type = node.getMethod().getDeclaringClass().getReference().getName().toString();
+    if (type.startsWith(TF_DATA_PACKAGE) && !type.equals(FROM_GENERATOR_TYPE)) return true;
+    if (!type.equals(KERAS_MODEL_TYPE + "/fit")
+        && !type.equals(KERAS_MODEL_TYPE + "/evaluate")
+        && !type.equals(KERAS_MODEL_TYPE + "/predict")) return false;
+    return !compiledToRunEagerly(builder, node);
+  }
+
+  /**
+   * Whether every model a {@code fit}, {@code evaluate} or {@code predict} summary node runs is
+   * compiled with {@code run_eagerly=True}, which the {@code compile} summary stores on the model.
+   *
+   * @param builder The propagation call graph builder.
+   * @param node The summary node, whose second parameter is the model.
+   * @return Whether its models all run their steps eagerly.
+   */
+  private static boolean compiledToRunEagerly(PropagationCallGraphBuilder builder, CGNode node) {
+    IR ir = node.getIR();
+    if (ir == null || ir.getNumberOfParameters() < 2) return false;
+    IField field =
+        builder
+            .getClassHierarchy()
+            .resolveField(
+                FieldReference.findOrCreate(
+                    PythonTypes.Root,
+                    Atom.findOrCreateUnicodeAtom("run_eagerly"),
+                    PythonTypes.Root));
+    if (field == null) return false;
+    HeapModel heapModel = builder.getPointerAnalysis().getHeapModel();
+    OrdinalSet<InstanceKey> models =
+        builder
+            .getPointerAnalysis()
+            .getPointsToSet(heapModel.getPointerKeyForLocal(node, ir.getParameter(1)));
+    if (models.isEmpty()) return false;
+    for (InstanceKey model : models) {
+      PointerKey flag = heapModel.getPointerKeyForInstanceField(model, field);
+      if (flag == null) return false;
+      OrdinalSet<InstanceKey> values = builder.getPointerAnalysis().getPointsToSet(flag);
+      if (values.isEmpty()) return false;
+      for (InstanceKey value : values)
+        if (!(value instanceof ConstantKey<?> constant && Boolean.TRUE.equals(constant.getValue())))
+          return false;
+    }
+    return true;
+  }
+
+  /**
+   * The function types {@code tf.function} wraps: the {@code func} each of its summary's nodes is
+   * passed, as a bare decorator or a direct call, and the function the {@code Function} it returns
+   * is applied to, as the decorator factory {@code @tf.function(input_signature=...)} does.
+   *
+   * @param builder The propagation call graph builder.
+   * @return The wrapped functions' types.
+   */
+  private static Set<TypeReference> tfFunctionWrapped(PropagationCallGraphBuilder builder) {
+    Set<TypeReference> ret = HashSetFactory.make();
+    HeapModel heapModel = builder.getPointerAnalysis().getHeapModel();
+    for (CGNode node : builder.getCallGraph()) {
+      String type = node.getMethod().getDeclaringClass().getReference().getName().toString();
+      if (!type.equals(TF_FUNCTION_TYPE) && !type.equals(TF_FUNCTION_OBJECT_TYPE)) continue;
+      IR ir = node.getIR();
+      if (ir == null || ir.getNumberOfParameters() < 2) continue;
+      for (InstanceKey ik :
+          builder
+              .getPointerAnalysis()
+              .getPointsToSet(heapModel.getPointerKeyForLocal(node, ir.getParameter(1)))) {
+        AllocationSiteInNode asin = findAllocationSiteInNode(ik);
+        if (asin != null) ret.add(asin.concreteType().getReference());
+      }
+    }
+    return ret;
+  }
+
+  /**
+   * Whether a node is a summary whose callbacks run eagerly even under a traced caller: {@code
+   * tf.py_function}, {@code tf.numpy_function} or {@code Dataset.from_generator}.
+   *
+   * @param node The node.
+   * @return Whether the walk stops at it.
+   */
+  private static boolean runsEagerly(CGNode node) {
+    String type = node.getMethod().getDeclaringClass().getReference().getName().toString();
+    return type.equals(PY_FUNCTION_TYPE)
+        || type.equals(NUMPY_FUNCTION_TYPE)
+        || type.equals(FROM_GENERATOR_TYPE);
+  }
+
+  /**
+   * The {@code tf.while_loop} summary's reads of its loop variables, by position.
+   *
+   * @param ir The summary node's IR.
+   * @return Each position mapped to the value its read of {@code loop_vars} defines.
+   */
+  private static Map<Integer, Integer> loopVariableReads(IR ir) {
+    Map<Integer, Integer> ret = HashMapFactory.make();
+    if (ir == null || ir.getNumberOfParameters() <= WHILE_LOOP_VARS_PARAMETER) return ret;
+    int loopVars = ir.getParameter(WHILE_LOOP_VARS_PARAMETER);
+    for (SSAInstruction inst : ir.getInstructions())
+      if (inst instanceof SSAGetInstruction get && !get.isStatic() && get.getRef() == loopVars) {
+        Integer position = parsePosition(get.getDeclaredField().getName().toString());
+        if (position != null) ret.put(position, get.getDef());
+      }
+    return ret;
+  }
+
+  /**
+   * The shapes a {@code tf.while_loop} call's {@code shape_invariants} gives its loop variables
+   * (wala/ML#1379): a list or tuple literal whose elements construct a {@code tf.TensorShape} from
+   * a list or tuple literal or from {@code None}. An element of any other form, such as {@code
+   * x.get_shape()}, gives no shape that this reads.
+   *
+   * @param builder The propagation call graph builder.
+   * @param caller The node making the call.
+   * @param call The call.
+   * @return Each position mapped to the shape its invariant gives; empty where the call passes no
+   *     invariants this reads.
+   */
+  private static Map<Integer, TensorTypeAnalysis.LoopInvariant> shapeInvariants(
+      PropagationCallGraphBuilder builder, CGNode caller, SSAAbstractInvokeInstruction call) {
+    Map<Integer, TensorTypeAnalysis.LoopInvariant> ret = HashMapFactory.make();
+    if (!(call instanceof PythonInvokeInstruction invoke)) return ret;
+    int invariants = argument(invoke, WHILE_LOOP_SHAPE_INVARIANTS_POSITION, "shape_invariants");
+    if (invariants < 0 || !isLiteralContainer(caller, invariants)) return ret;
+    Map<Integer, Integer> elements = literalElements(caller, invariants);
+    if (elements == null) return ret;
+    SymbolTable st = caller.getIR().getSymbolTable();
+    for (Map.Entry<Integer, Integer> element : elements.entrySet()) {
+      if (!constructsTensorShape(builder, caller, element.getValue())) continue;
+      SSAInstruction def = caller.getDU().getDef(element.getValue());
+      if (!(def instanceof PythonInvokeInstruction constructor)) continue;
+      int dims = argument(constructor, 1, "dims");
+      if (dims < 0) continue;
+      if (st.isNullConstant(dims)) {
+        ret.put(element.getKey(), new TensorTypeAnalysis.LoopInvariant(null));
+        continue;
+      }
+      if (!isLiteralContainer(caller, dims)) continue;
+      Map<Integer, Integer> axes = literalElements(caller, dims);
+      if (axes == null) continue;
+      List<Dimension<?>> shape = new ArrayList<>(axes.size());
+      for (int i = 0; i < axes.size(); i++) {
+        Integer axis = axes.get(i);
+        if (axis == null) {
+          shape = null;
+          break;
+        }
+        shape.add(invariantAxis(builder, caller, axis));
+      }
+      if (shape != null) ret.put(element.getKey(), new TensorTypeAnalysis.LoopInvariant(shape));
+    }
+    return ret;
+  }
+
+  /**
+   * One axis of a {@code tf.TensorShape} literal.
+   *
+   * @param builder The propagation call graph builder.
+   * @param node The node whose IR defines the axis.
+   * @param vn The axis's value.
+   * @return {@link DynamicDim} for a value that may be {@code None}, the size for an integer the
+   *     analysis reads, and {@link UnresolvedDim} for one it does not, which leaves the incoming
+   *     axis as it is. That assumes a value with no {@code None} among its points-to set is an
+   *     integer, which TensorFlow requires the incoming extent to match.
+   */
+  private static Dimension<?> invariantAxis(
+      PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    SymbolTable st = node.getIR().getSymbolTable();
+    if (st.isNullConstant(vn) || mayBeNone(builder, node, vn)) return DynamicDim.INSTANCE;
+    Integer size =
+        st.isNumberConstant(vn)
+            ? Integer.valueOf(((Number) st.getConstantValue(vn)).intValue())
+            : TensorGenerator.resolveIntFlowSensitively(
+                builder,
+                node,
+                vn,
+                HashSetFactory.make(),
+                TensorGenerator.FLOW_SENSITIVE_CONSTANT_DEPTH_CAP);
+    return size != null && size >= 0 ? new NumericDim(size) : UnresolvedDim.INSTANCE;
+  }
+
+  /**
+   * Whether a value may be {@code None}, as an invariant axis chosen at run time may be (<a
+   * href="https://github.com/wala/ML/issues/1379">wala/ML#1379</a>).
+   *
+   * @param builder The propagation call graph builder.
+   * @param node The node whose IR defines the value.
+   * @param vn The value.
+   * @return {@code true} iff the {@code None} constant is among the value's points-to set.
+   */
+  private static boolean mayBeNone(PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    PointerKey key = builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, vn);
+    for (InstanceKey ik : builder.getPointerAnalysis().getPointsToSet(key))
+      if (ik instanceof ConstantKey<?> constant && constant.getValue() == null) return true;
+    return false;
+  }
+
+  /**
+   * Whether a value is a {@code tf.TensorShape} the program constructs.
+   *
+   * @param builder The propagation call graph builder.
+   * @param node The node whose IR defines the value.
+   * @param vn The value.
+   * @return {@code true} iff an allocation of {@link TensorFlowTypes#TENSOR_SHAPE} is among the
+   *     value's points-to set.
+   */
+  private static boolean constructsTensorShape(
+      PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    PointerKey key = builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, vn);
+    for (InstanceKey ik : builder.getPointerAnalysis().getPointsToSet(key)) {
+      AllocationSiteInNode asin = findAllocationSiteInNode(ik);
+      if (asin != null && asin.concreteType().getReference().equals(TENSOR_SHAPE)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * A call's argument by position, or else by keyword.
+   *
+   * @param call The call.
+   * @param position The argument's position after the callee.
+   * @param keyword The argument's keyword.
+   * @return The argument's value, or a negative number where the call does not pass it or a starred
+   *     argument may.
+   */
+  private static int argument(PythonInvokeInstruction call, int position, String keyword) {
+    int starred = call.firstStarredPosition();
+    if (starred != -1 && starred <= position) return -1;
+    if (call.getNumberOfPositionalParameters() > position) return call.getUse(position);
+    return call.getUse(keyword);
+  }
+
+  /**
+   * The elements a list or tuple literal writes, by index.
+   *
+   * @param node The node whose IR defines the literal.
+   * @param vn The literal.
+   * @return Each index mapped to the value written there, or {@code null} where the literal writes
+   *     at an index this cannot read, as a starred element does.
+   */
+  private static Map<Integer, Integer> literalElements(CGNode node, int vn) {
+    Map<Integer, Integer> ret = HashMapFactory.make();
+    SymbolTable st = node.getIR().getSymbolTable();
+    for (Iterator<SSAInstruction> uses = node.getDU().getUses(vn); uses.hasNext(); ) {
+      SSAInstruction use = uses.next();
+      Integer index;
+      int value;
+      if (use instanceof SSAPutInstruction put && !put.isStatic() && put.getRef() == vn) {
+        index = parsePosition(put.getDeclaredField().getName().toString());
+        value = put.getVal();
+      } else if (use instanceof PythonPropertyWrite write && write.getObjectRef() == vn) {
+        int member = write.getMemberRef();
+        index =
+            st.isNumberConstant(member)
+                ? Integer.valueOf(((Number) st.getConstantValue(member)).intValue())
+                : st.isStringConstant(member) ? parsePosition(st.getStringValue(member)) : null;
+        value = write.getValue();
+      } else continue;
+      if (index == null) return null;
+      ret.put(index, value);
+    }
+    return ret;
+  }
+
+  /**
+   * A field name read as a position.
+   *
+   * @param name The field name.
+   * @return The position, or {@code null} where the name is not a non-negative integer.
+   */
+  private static Integer parsePosition(String name) {
+    try {
+      int position = Integer.parseInt(name);
+      return position >= 0 ? position : null;
+    } catch (NumberFormatException e) {
+      return null;
+    }
   }
 
   private Set<PointsToSetVariable> getKeysDefinedByCall(
@@ -3323,7 +3962,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       PointerKey usePK =
           builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, use);
       for (InstanceKey useIK :
-          withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(usePK)))
+          excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(usePK)))
         if (findAllocationSiteInNode(useIK) != null) return false;
     }
     // Classify by application context: a consumer that applies this slice to a list or tuple is
@@ -3343,7 +3982,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
           builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, appliedTo);
       boolean sawAllocation = false;
       for (InstanceKey appliedToIK :
-          withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(appliedToPK))) {
+          excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(appliedToPK))) {
         AllocationSiteInNode asin = findAllocationSiteInNode(appliedToIK);
         if (asin == null) continue;
         sawAllocation = true;
@@ -3396,7 +4035,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
   private static boolean isKerasModelObject(
       PointsToSetVariable v, PropagationCallGraphBuilder builder) {
     OrdinalSet<InstanceKey> pts =
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(v.getPointerKey()));
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(v.getPointerKey()));
     if (pts == null || pts.isEmpty()) return false;
     for (InstanceKey ik : pts) {
       // Only an allocation names a class here. A points-to set carrying anything else (a constant,
@@ -4053,11 +4692,11 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     // `None` in `__init__` and to a tensor in `build` also reaches the read as the tensor, and the
     // read may run only after the reassignment.
     if (!onlyNone(
-        withoutClientOnlyKeys(
+        excludeClientOnlyKeys(
             builder.getPointerAnalysis().getPointsToSet(builder.getPointerKeyForLocal(node, vn)))))
       return false;
     for (InstanceKey ik :
-        withoutClientOnlyKeys(
+        excludeClientOnlyKeys(
             builder.getPointerAnalysis().getPointsToSet(builder.getPointerKeyForLocal(node, ref))))
       if (noneStores.contains(Pair.make(ik, member))) return true;
     return false;
@@ -4120,7 +4759,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     IField field = builder.getClassHierarchy().resolveField(global);
     if (field == null) return false;
     return holdsNone(
-        withoutClientOnlyKeys(
+        excludeClientOnlyKeys(
             builder
                 .getPointerAnalysis()
                 .getPointsToSet(builder.getPointerKeyForStaticField(field))));
@@ -4166,7 +4805,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
         } else continue;
         if (member == null) continue;
         for (InstanceKey ik :
-            withoutClientOnlyKeys(
+            excludeClientOnlyKeys(
                 builder
                     .getPointerAnalysis()
                     .getPointsToSet(builder.getPointerKeyForLocal(node, ref))))
@@ -4321,7 +4960,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     PointerKey key = builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, value);
     boolean any = false;
     for (InstanceKey instance :
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(key))) {
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(key))) {
       IClass type = instance.concreteType();
       if (type == null) return false;
       if (!type.getReference().equals(PythonSSAPropagationCallGraphBuilder.NAMED_TUPLE_INSTANCE)) {
@@ -4621,7 +5260,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
             .getPointerKeyForLocal(node, outer.getMemberRef());
     boolean isFirstElement = false;
     for (InstanceKey ik :
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(memberKey))) {
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(memberKey))) {
       if (ik instanceof ConstantKey
           && Integer.valueOf(0).equals(((ConstantKey<?>) ik).getValue())) {
         isFirstElement = true;
@@ -4842,6 +5481,13 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
         }
       }
       refinements.keySet().removeAll(conflictingRefinements);
+
+      // A `tf.while_loop`'s loop variables are what the body returns as well as their initial
+      // values, and, where the loop may run traced, the shapes its `shape_invariants` gives them
+      // (wala/ML#1379).
+      Map<PointsToSetVariable, TensorTypeAnalysis.LoopVariable> loopVariables =
+          loopVariables(builder, dataflow);
+      LOGGER.fine(() -> "wala/ML#1379 loop-variable reads: " + loopVariables.size());
       LOGGER.fine(() -> "wala/ML#704 einsum operand refinements: " + refinements.size());
       for (Map.Entry<PointsToSetVariable, List<Dimension<?>>> r : refinements.entrySet())
         LOGGER.fine(
@@ -4890,6 +5536,11 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
         // A partial dtype union (wala/ML#862): the proven-dtype members are retained and only the
         // unknown-dtype ones take their dtype from the operands, as an all-unknown seed's do.
         else if (anyUnknownDType) mode = TensorTypeAnalysis.FeedMode.DTYPE_FILL;
+        // Both axes proven on every member, but an axis the generator could not size may still be
+        // sized by operands that agree with the result there (wala/ML#1382); a feed declaring none
+        // leaves the seed as it is.
+        else if (types.stream().anyMatch(TensorTypeAnalysis::hasUnsizedAxis))
+          mode = TensorTypeAnalysis.FeedMode.AXIS_FILL;
         else continue; // Both axes proven on every member: nothing to fill.
         TensorGenerator generator;
         try {
@@ -4908,6 +5559,16 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
           continue;
         }
         if (feed == null) continue;
+        if (mode == TensorTypeAnalysis.FeedMode.AXIS_FILL && feed.agreement() == null) continue;
+        // A dtype fill of a ranked seed whose operands share the result's dtype becomes an axis
+        // fill,
+        // which takes the dtypes every operand allows rather than any one's, and fills the extents
+        // too (wala/ML#1382).
+        if (mode == TensorTypeAnalysis.FeedMode.DTYPE_FILL
+            && feed.agreement() != null
+            && feed.agreement().dtype()
+            && types.stream().allMatch(t -> t.getDims() != null))
+          mode = TensorTypeAnalysis.FeedMode.AXIS_FILL;
         if (mode == TensorTypeAnalysis.FeedMode.SHAPE_FILL
             && feed.kind() == TensorGenerator.TypeFeedKind.DTYPE_ONLY) continue;
         // The mirror carve-out (wala/ML#481): a SHAPE_ONLY declaration has no operand-to-result
@@ -4936,6 +5597,20 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
                 && (feed.kind() == TensorGenerator.TypeFeedKind.BROADCAST
                     || feed.kind() == TensorGenerator.TypeFeedKind.MATMUL)
                 && feedSources.size() != 2)) continue;
+        // An axis fill reads every agreeing operand's state, so each must be a located operand
+        // with its own variable (wala/ML#1382).
+        List<PointsToSetVariable> agreeing = null;
+        if (mode == TensorTypeAnalysis.FeedMode.AXIS_FILL) {
+          agreeing = new ArrayList<>();
+          for (PointerKey operandKey : feed.agreement().operands()) {
+            if (builder.getPropagationSystem().isImplicit(operandKey)) break;
+            PointsToSetVariable operand =
+                builder.getPropagationSystem().findOrCreatePointsToSet(operandKey);
+            if (!feedSources.contains(operand)) break;
+            agreeing.add(operand);
+          }
+          if (agreeing.size() != feed.agreement().operands().size()) continue;
+        }
         for (PointsToSetVariable operand : feedSources) {
           if (!dataflow.containsNode(operand)) dataflow.addNode(operand);
           if (!dataflow.hasEdge(operand, src)) dataflow.addEdge(operand, src);
@@ -4951,7 +5626,10 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
                 origins != null ? origins : generator.getOrigins(builder),
                 feed.transform(),
                 feed.dtypeTransform(),
-                feed.matmulReadings()));
+                feed.matmulReadings(),
+                agreeing,
+                agreeing == null ? 0 : feed.agreement().axis(),
+                agreeing != null && feed.agreement().dtype()));
         suppressedSeeds.put(src, types);
         if (origins != null) suppressedOrigins.put(src, origins);
         init.remove(src);
@@ -5475,9 +6153,25 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
               iterationProducts,
               markerEdges,
               kerasCallInputs,
+              loopVariables,
               errorLog);
 
       tt.solve(new NullProgressMonitor());
+
+      // A member a loop's body returns that no initial value of its rank pairs with is passed on,
+      // once the solve shows none does (wala/ML#1379). A restored member reaches the body, whose
+      // return may differ from it, so this repeats until none is restored; the restore joins what
+      // the body returns with the read, so it ends. It runs first, so the restores below see the
+      // loops' complete states.
+      while (tt.restoreUnpairedLoopReturns(loopVariables)) {
+        LOGGER.fine("wala/ML#1379 restored unpaired loop-body returns.");
+        tt.solve(new NullProgressMonitor());
+      }
+
+      // A seed member an axis fill refined into nothing takes what the operands that did receive
+      // members allow, or stands as the generator read it (wala/ML#1382). This runs first, so a
+      // destination it serves is not restored wholesale below.
+      if (tt.restoreUnfilledAxisSeeds(typeFeeds)) tt.solve(new NullProgressMonitor());
 
       // A dtype feed that never delivered any operand state left its destination stateless,
       // although the suppressed seed at least asserted an unknown tensor; restore those seeds
@@ -5488,13 +6182,23 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       // A parameter's types are all the parameter receives only when a None that reaches it is
       // among them (wala/ML#1040).
       addNoneMembers(builder, tt, flowVarsByKey, heapModel, deadNodes);
-      for (PointsToSetVariable fed : typeFeeds.keySet())
+      for (Map.Entry<PointsToSetVariable, TensorTypeAnalysis.FeedPlan> fed : typeFeeds.entrySet()) {
         LOGGER.fine(
             () ->
                 "post-feed state for "
-                    + describe(fed.getPointerKey())
+                    + describe(fed.getKey().getPointerKey())
                     + ": "
-                    + tt.getOutState(fed));
+                    + tt.getOutState(fed.getKey()));
+        if (fed.getValue().agreeing() != null)
+          for (PointsToSetVariable operand : fed.getValue().agreeing())
+            LOGGER.fine(
+                () ->
+                    "  agreeing operand "
+                        + describe(operand.getPointerKey())
+                        + ": "
+                        + tt.getOutState(operand)
+                        + " (wala/ML#1382)");
+      }
 
       recordDepthLimitedResults(tt, builder.getClassHierarchy());
       recordShapeAnnotationCandidates(builder);
@@ -5902,7 +6606,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     if (ir == null || !ir.getSymbolTable().isParameter(local.getValueNumber())) return false;
     boolean pack = false;
     for (InstanceKey ik :
-        withoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(local))) {
+        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(local))) {
       AllocationSiteInNode asin = findAllocationSiteInNode(ik);
       if (asin == null || !TensorFlowTypes.FIT_DATA_TYPE.equals(asin.concreteType().getReference()))
         return false;
