@@ -1637,7 +1637,7 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
             /**
              * Composes one matmul member pair: {@code (..., m, k)} and {@code (..., k, n)} yield
              * {@code (..., m, n)}, after each operand the call's flags transpose has its last two
-             * axes swapped, through the same {@code TensorShapeUtil.matmulShapes} the generator
+             * axes swapped, through the same {@code TensorShapeUtil.getMatMulShapes} the generator
              * calls over the same flag readings, so one operation cannot get two answers depending
              * on which path resolved it (wala/ML#877, wala/ML#878, wala/ML#1164). The batch
              * dimensions BROADCAST pairwise from the right. A member with an unknown shape composes
@@ -1663,7 +1663,7 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
               Set<TensorShapeUtil.MatMulReading> readings = this.plan.matmulReadings();
               Set<TensorType> ret = HashSetFactory.make();
               for (List<Dimension<?>> shape :
-                  TensorShapeUtil.matmulShapes(
+                  TensorShapeUtil.getMatMulShapes(
                       aDims,
                       bDims,
                       readings == null ? Set.of(TensorShapeUtil.MatMulReading.PLAIN) : readings))

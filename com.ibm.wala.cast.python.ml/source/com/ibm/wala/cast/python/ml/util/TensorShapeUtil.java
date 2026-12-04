@@ -34,26 +34,26 @@ public class TensorShapeUtil {
   /**
    * Composes a matmul result's shapes over the possible readings of its operand flags (<a
    * href="https://github.com/wala/ML/issues/1152">wala/ML#1152</a>): each reading swaps the last
-   * two axes of the operands it transposes, then composes as {@link #matmulShape} does.
+   * two axes of the operands it transposes, then composes as {@link #getMatMulShape} does.
    *
    * <p>When the flags allow more than one reading, a reading whose contracted axes are two unequal
    * numeric extents is dropped, since that product raises at run time; if that drops every reading,
    * all of them are kept, so the result never claims more than the flags show. A single reading is
-   * composed as is, as {@link #matmulShape} always has been.
+   * composed as is, as {@link #getMatMulShape} always has been.
    *
    * @param aDims The first operand's dimensions.
    * @param bDims The second operand's dimensions.
    * @param readings The possible flag readings, never empty.
    * @return The composed dimensions, one per reading that composes, empty when none does.
    */
-  public static Set<List<Dimension<?>>> matmulShapes(
+  public static Set<List<Dimension<?>>> getMatMulShapes(
       List<Dimension<?>> aDims, List<Dimension<?>> bDims, Set<MatMulReading> readings) {
     Set<List<Dimension<?>>> feasible = new LinkedHashSet<>();
     Set<List<Dimension<?>>> all = new LinkedHashSet<>();
     for (MatMulReading reading : readings) {
       List<Dimension<?>> a = reading.transposeA() ? swapLastTwo(aDims) : aDims;
       List<Dimension<?>> b = reading.transposeB() ? swapLastTwo(bDims) : bDims;
-      List<Dimension<?>> composed = matmulShape(a, b);
+      List<Dimension<?>> composed = getMatMulShape(a, b);
       if (composed == null) continue;
       all.add(composed);
       if (readings.size() == 1 || contractible(a, b)) feasible.add(composed);
@@ -196,7 +196,8 @@ public class TensorShapeUtil {
    *     operand below rank two, or batch prefixes that are not broadcastable, which would fail at
    *     run time and so is declined rather than resolved to one side.
    */
-  public static List<Dimension<?>> matmulShape(List<Dimension<?>> aDims, List<Dimension<?>> bDims) {
+  public static List<Dimension<?>> getMatMulShape(
+      List<Dimension<?>> aDims, List<Dimension<?>> bDims) {
     if (aDims == null || bDims == null || aDims.size() < 2 || bDims.size() < 2) return null;
     List<Dimension<?>> aBatch = aDims.subList(0, aDims.size() - 2);
     List<Dimension<?>> bBatch = bDims.subList(0, bDims.size() - 2);
