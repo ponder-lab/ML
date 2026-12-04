@@ -151,6 +151,65 @@ public class TestPrimitives extends TestJythonCallGraphShape {
   }
 
   /**
+   * A call to {@code min} or {@code max} with several positional arguments points to the values it
+   * may return, its arguments' values, a literal's constant among them. Neither builtin had a
+   * summary, so the call reached nothing and its result pointed to nothing (<a
+   * href="https://github.com/wala/ML/issues/1129">wala/ML#1129</a>). Each {@code sink_*} function
+   * in {@code min_max1.py} is read for what its parameter points to: a constant as its value, any
+   * other key as its type.
+   */
+  @Test
+  public void testMinMax()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    PythonAnalysisEngine<?> engine = makeEngine("min_max1.py");
+    SSAPropagationCallGraphBuilder builder =
+        (SSAPropagationCallGraphBuilder) engine.defaultCallGraphBuilder();
+    CallGraph CG = builder.makeCallGraph(builder.getOptions());
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    Map<String, Set<String>> pointees = new TreeMap<>();
+    for (String sink :
+        List.of(
+            "max_literals",
+            "min_literals",
+            "max_parameters",
+            "max_accumulated",
+            "max_list",
+            "min_tuple",
+            "max_default",
+            "max_key",
+            "max_starred")) {
+      Set<String> values = new TreeSet<>();
+      Collection<CGNode> nodes = getNodes(CG, "script min_max1.py/sink_" + sink);
+      // An unreached sink would read as an empty set, so its presence is asserted.
+      assertFalse("sink_" + sink + " is unreached", nodes.isEmpty());
+      for (CGNode node : nodes)
+        // The parameter is value number 2; value number 1 is the function object.
+        for (InstanceKey ik : pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, 2)))
+          values.add(
+              ik instanceof ConstantKey
+                  ? String.valueOf(((ConstantKey<?>) ik).getValue())
+                  : ik.concreteType().getName().toString());
+      pointees.put(sink, values);
+    }
+    Map<String, Set<String>> expected = new TreeMap<>();
+    expected.put("max_literals", Set.of("3", "5"));
+    expected.put("min_literals", Set.of("2", "6", "8"));
+    expected.put("max_parameters", Set.of("4", "7"));
+    // The loop's initial `0` and each list's length.
+    expected.put("max_accumulated", Set.of("0", "1", "2"));
+    // TODO: https://github.com/wala/ML/issues/1129; a call with one positional argument still
+    // returns nothing, where it returns one of the argument's elements or the `default`.
+    expected.put("max_list", Set.of());
+    expected.put("min_tuple", Set.of());
+    expected.put("max_default", Set.of());
+    expected.put("max_key", Set.of());
+    // TODO: https://github.com/wala/ML/issues/1129; a call with a starred argument still returns
+    // nothing, where it returns `1`, `8` or `2`. Joined by slot, it read `1` and `8` alone.
+    expected.put("max_starred", Set.of());
+    assertEquals(expected, pointees);
+  }
+
+  /**
    * The result of an operator over Python scalars points to the type-level key of its type: a loop
    * counter to its literal and an {@code int}, a comparison to a {@code bool}, and an arithmetic
    * operation with a {@code float} operand to a {@code float}. A division gives an {@code int} or a

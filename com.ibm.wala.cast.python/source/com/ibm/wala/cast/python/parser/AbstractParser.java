@@ -81,8 +81,8 @@ public abstract class AbstractParser {
         // here, declared after the builtins, shadowed (wala/ML#1148).
         "locals",
         "map",
-        "max",
-        "min",
+        // No `max` or `min`: they are builtins with summaries in `BuiltinFunctions`
+        // (wala/ML#1129).
         "object",
         "ord",
         "pow",
