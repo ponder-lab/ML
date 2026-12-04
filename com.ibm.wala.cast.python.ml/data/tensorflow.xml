@@ -100,6 +100,11 @@
         <putfield class="LRoot" field="preprocessing" fieldType="LRoot" ref="keras" value="preprocessing"/>
         <new def="image" class="Lobject"/>
         <putfield class="LRoot" field="image" fieldType="LRoot" ref="preprocessing" value="image"/>
+        <!-- `tf.keras.preprocessing.sequence.pad_sequences`, also exported as `tf.keras.utils.pad_sequences` (wala/ML#1390). -->
+        <new def="sequence" class="Lobject"/>
+        <putfield class="LRoot" field="sequence" fieldType="LRoot" ref="preprocessing" value="sequence"/>
+        <new def="pad_sequences_fn" class="Ltensorflow/keras/preprocessing/sequence/pad_sequences"/>
+        <putfield class="LRoot" field="pad_sequences" fieldType="LRoot" ref="sequence" value="pad_sequences_fn"/>
         <new def="datasets" class="Lobject"/>
         <putfield class="LRoot" field="datasets" fieldType="LRoot" ref="keras" value="datasets"/>
         <!-- `tf.keras.losses` (wala/ML#920): one loss class, `CategoricalCrossentropy`, modeled as a distinguishable instance so a shape-constrained consumer can be recognized by class rather than by family (the sparse variant takes rank-1 integer labels and constrains no class axis, so it must NOT match), plus the `Reduction` constants it is constructed with. The instance's `__call__` is deliberately NOT modeled: a call on it stays unresolved exactly as before, so no forward value moves; only the recognizer in `FlowFromDirectoryGenerator` reads the instance. -->
@@ -167,6 +172,7 @@
         <putfield class="LRoot" field="serialize_keras_object" fieldType="LRoot" ref="utils" value="serialize_ko"/>
         <new def="deserialize_ko" class="Ltensorflow/keras/utils/deserialize_keras_object"/>
         <putfield class="LRoot" field="deserialize_keras_object" fieldType="LRoot" ref="utils" value="deserialize_ko"/>
+        <putfield class="LRoot" field="pad_sequences" fieldType="LRoot" ref="utils" value="pad_sequences_fn"/>
         <new def="ser_fn" class="Ltensorflow/keras/serialization/serialize"/>
         <new def="deser_fn" class="Ltensorflow/keras/serialization/deserialize"/>
         <new def="get_fn" class="Ltensorflow/keras/serialization/get"/>
@@ -3525,6 +3531,23 @@
           <putfield class="LRoot" field="data" fieldType="LRoot" ref="xx" value="2"/>
           <putfield class="LRoot" field="labels" fieldType="LRoot" ref="xx" value="3"/>
           <return value="xx"/>
+        </method>
+      </class>
+    </package>
+    <package name="tensorflow/keras/preprocessing/sequence">
+      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/utils/pad_sequences: pads or truncates each sequence to `maxlen` in NumPy, returning a NumPy array of shape `(len(sequences), maxlen)` followed by the sequences' trailing axes, of `dtype` (`int32` by default). See `PadSequences` (wala/ML#1390). -->
+      <class name="pad_sequences" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="7" paramNames="self sequences maxlen dtype padding truncating value">
+          <new def="ret" class="Lnumpy/ndarray"/>
+          <new def="astype_fn" class="Lnumpy/ndarray/astype"/>
+          <putfield class="LRoot" field="astype" fieldType="LRoot" ref="ret" value="astype_fn"/>
+          <new def="tolist_fn" class="Lnumpy/ndarray/tolist"/>
+          <putfield class="LRoot" field="tolist" fieldType="LRoot" ref="ret" value="tolist_fn"/>
+          <new def="reshape_fn" class="Lnumpy/ndarray/reshape"/>
+          <putfield class="LRoot" field="reshape" fieldType="LRoot" ref="ret" value="reshape_fn"/>
+          <new def="transpose_fn" class="Lnumpy/ndarray/transpose"/>
+          <putfield class="LRoot" field="transpose" fieldType="LRoot" ref="ret" value="transpose_fn"/>
+          <return value="ret"/>
         </method>
       </class>
     </package>

@@ -631,6 +631,18 @@ public class TensorFlowTypes extends PythonTypes {
       "tf.keras.preprocessing.image.ImageDataGenerator.flow_from_directory()";
 
   /**
+   * The Keras utility {@code pad_sequences}, exported as both {@code
+   * tf.keras.preprocessing.sequence.pad_sequences} and {@code tf.keras.utils.pad_sequences} (<a
+   * href="https://github.com/wala/ML/issues/1390">wala/ML#1390</a>).
+   */
+  public static final TypeReference PAD_SEQUENCES_TYPE =
+      TypeReference.findOrCreate(
+          pythonLoader,
+          TypeName.findOrCreate("Ltensorflow/keras/preprocessing/sequence/pad_sequences"));
+
+  public static final String PAD_SEQUENCES_SIGNATURE = "tf.keras.utils.pad_sequences()";
+
+  /**
    * The image position (field 0) of the {@code (x, y)} batch tuple a {@code DirectoryIterator}
    * yields. Allocated in {@code flow_from_directory}'s summary; see wala/ML#830.
    */
@@ -3624,6 +3636,7 @@ public class TensorFlowTypes extends PythonTypes {
           Map.entry(DATASET_LIST_FILES_TYPE, DATASET_LIST_FILES_SIGNATURE),
           Map.entry(LIST_FILES_DATASET_TYPE, DATASET_LIST_FILES_SIGNATURE),
           Map.entry(IMAGE_DATA_GENERATOR_FLOW_FROM_DIRECTORY_TYPE, FLOW_FROM_DIRECTORY_SIGNATURE),
+          Map.entry(PAD_SEQUENCES_TYPE, PAD_SEQUENCES_SIGNATURE),
           Map.entry(DIRECTORY_ITERATOR_IMAGES_TYPE, FLOW_FROM_DIRECTORY_SIGNATURE),
           Map.entry(DIRECTORY_ITERATOR_LABELS_TYPE, FLOW_FROM_DIRECTORY_SIGNATURE),
           Map.entry(DATASET_FROM_GENERATOR_TYPE, DATASET_FROM_GENERATOR_SIGNATURE),

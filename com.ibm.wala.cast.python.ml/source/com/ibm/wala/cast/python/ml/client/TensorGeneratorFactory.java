@@ -853,6 +853,9 @@ public class TensorGeneratorFactory {
       return anchor.makeGenerator(NpAppend::new, NpAppend::new);
     if (isType(type, NumpyTypes.STACK.getDeclaringClass()))
       return anchor.makeGenerator(NpStack::new, NpStack::new);
+    // The Keras utility `pad_sequences`, which pads in NumPy (wala/ML#1390).
+    if (isType(type, TensorFlowTypes.PAD_SEQUENCES_TYPE))
+      return anchor.makeGenerator(PadSequences::new, PadSequences::new);
     if (isType(type, NumpyTypes.REPEAT.getDeclaringClass()))
       return anchor.makeGenerator(NpRepeat::new, NpRepeat::new);
     if (isType(type, NumpyTypes.DIAG.getDeclaringClass()))
