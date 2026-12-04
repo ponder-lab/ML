@@ -3,6 +3,7 @@ package com.ibm.wala.cast.python.ml.client;
 import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyCatalogKeys;
 import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
@@ -157,7 +158,7 @@ public class Gradient extends TensorGenerator implements TupleElementProvider {
         if (!ref.equals(list) && !ref.equals(tuple)) continue;
 
         OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-            excludeClientOnlyKeys(
+            excludeClientOnlyCatalogKeys(
                 builder
                     .getPointerAnalysis()
                     .getPointsToSet(
@@ -213,7 +214,7 @@ public class Gradient extends TensorGenerator implements TupleElementProvider {
         if (!ref.equals(list) && !ref.equals(tuple)) continue;
 
         OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-            excludeClientOnlyKeys(
+            excludeClientOnlyCatalogKeys(
                 builder
                     .getPointerAnalysis()
                     .getPointsToSet(

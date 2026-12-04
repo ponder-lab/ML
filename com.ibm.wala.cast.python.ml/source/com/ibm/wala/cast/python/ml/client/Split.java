@@ -3,7 +3,7 @@ package com.ibm.wala.cast.python.ml.client;
 import static com.ibm.wala.cast.python.ml.client.Loggables.describe;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
-import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyCatalogKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
 
 import com.ibm.wala.cast.ipa.callgraph.AstPointerKeyFactory;
@@ -170,7 +170,7 @@ public class Split extends PassThroughUnaryTensorGenerator {
         if (packed == null) return super.getDefaultShapes(builder);
         int count =
             integerCatalogSize(
-                excludeClientOnlyKeys(
+                excludeClientOnlyCatalogKeys(
                     builder
                         .getPointerAnalysis()
                         .getPointsToSet(

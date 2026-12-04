@@ -4,6 +4,7 @@ import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.dict;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyCatalogKeys;
 import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
@@ -218,7 +219,7 @@ public class DatasetZipGenerator extends DatasetGenerator implements TupleElemen
             && (asin.concreteType().getReference().equals(list)
                 || asin.concreteType().getReference().equals(tuple))) {
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   builder
                       .getPointerAnalysis()
                       .getPointsToSet(
@@ -469,7 +470,7 @@ public class DatasetZipGenerator extends DatasetGenerator implements TupleElemen
   private Set<Long> structureSizes(
       PropagationCallGraphBuilder builder, InstanceKey structure, int depth) {
     OrdinalSet<InstanceKey> catalog =
-        excludeClientOnlyKeys(
+        excludeClientOnlyCatalogKeys(
             builder
                 .getPointerAnalysis()
                 .getPointsToSet(

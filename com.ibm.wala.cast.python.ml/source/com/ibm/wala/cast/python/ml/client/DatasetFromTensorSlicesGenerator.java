@@ -2,6 +2,7 @@ package com.ibm.wala.cast.python.ml.client;
 
 import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.dict;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyCatalogKeys;
 import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
@@ -212,7 +213,7 @@ public class DatasetFromTensorSlicesGenerator extends DatasetGenerator
         AllocationSiteInNode asin = getAllocationSiteInNode(ik);
         if (asin != null && isPositional(asin.concreteType().getReference())) {
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   builder
                       .getPointerAnalysis()
                       .getPointsToSet(
@@ -315,7 +316,7 @@ public class DatasetFromTensorSlicesGenerator extends DatasetGenerator
         AllocationSiteInNode asin = getAllocationSiteInNode(ik);
         if (asin != null && isPositional(asin.concreteType().getReference())) {
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   builder
                       .getPointerAnalysis()
                       .getPointsToSet(
@@ -593,7 +594,7 @@ public class DatasetFromTensorSlicesGenerator extends DatasetGenerator
       if (asin.concreteType().getReference().equals(dict)) {
         sawTuple = true;
         OrdinalSet<InstanceKey> dictCatalog =
-            excludeClientOnlyKeys(
+            excludeClientOnlyCatalogKeys(
                 builder
                     .getPointerAnalysis()
                     .getPointsToSet(
@@ -625,7 +626,7 @@ public class DatasetFromTensorSlicesGenerator extends DatasetGenerator
       }
       sawTuple = true;
       OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-          excludeClientOnlyKeys(
+          excludeClientOnlyCatalogKeys(
               builder
                   .getPointerAnalysis()
                   .getPointsToSet(
@@ -809,7 +810,7 @@ public class DatasetFromTensorSlicesGenerator extends DatasetGenerator
       if (asin.concreteType().getReference().equals(dict)) {
         sawTuple = true;
         OrdinalSet<InstanceKey> dictCatalog =
-            excludeClientOnlyKeys(
+            excludeClientOnlyCatalogKeys(
                 builder
                     .getPointerAnalysis()
                     .getPointsToSet(
@@ -841,7 +842,7 @@ public class DatasetFromTensorSlicesGenerator extends DatasetGenerator
       }
       sawTuple = true;
       OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-          excludeClientOnlyKeys(
+          excludeClientOnlyCatalogKeys(
               builder
                   .getPointerAnalysis()
                   .getPointsToSet(

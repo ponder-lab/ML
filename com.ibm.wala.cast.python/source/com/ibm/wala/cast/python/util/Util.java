@@ -446,6 +446,35 @@ public class Util {
   }
 
   /**
+   * Excludes from an object catalog its keys for points-to clients only ({@link
+   * #isClientOnlyKey(InstanceKey)}), keeping every constant. A catalog's members name fields rather
+   * than being values, so unlike {@link #excludeClientOnlyKeys(OrdinalSet)} this keeps the scalar
+   * constants beside such a key: a store at an index the analysis cannot read, such as {@code
+   * seqs[i] = x} with {@code i} an {@code int} of unknown value, adds an {@code int}'s key to the
+   * catalog, and the indices already in it still name the container's elements (<a
+   * href="https://github.com/wala/ML/issues/1391">wala/ML#1391</a>).
+   *
+   * @param catalog The object catalog's points-to set, possibly {@code null}.
+   * @return The catalog without those keys, or {@code catalog} itself when it has none.
+   */
+  public static OrdinalSet<InstanceKey> excludeClientOnlyCatalogKeys(
+      OrdinalSet<InstanceKey> catalog) {
+    if (catalog == null || catalog.isEmpty()) return catalog;
+    boolean any = false;
+    for (InstanceKey ik : catalog)
+      if (isClientOnlyKey(ik)) {
+        any = true;
+        break;
+      }
+    if (!any) return catalog;
+    List<InstanceKey> kept = new ArrayList<>();
+    for (InstanceKey ik : catalog) if (!isClientOnlyKey(ik)) kept.add(ik);
+    return kept.isEmpty()
+        ? OrdinalSet.empty()
+        : OrdinalSet.toOrdinalSet(kept, catalog.getMapping());
+  }
+
+  /**
    * The one key of a points-to set that is not for points-to clients only ({@link
    * #isClientOnlyKey(InstanceKey)}), the key {@link #excludeClientOnlyKeys(OrdinalSet)} keeps when
    * it keeps exactly one. A reader that wants a value only when the set has a single one asks this

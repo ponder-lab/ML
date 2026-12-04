@@ -8,6 +8,7 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.CONSTANT_VALUE;
 import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyCatalogKeys;
 import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
@@ -168,7 +169,7 @@ public class RaggedFromNestedValueRowIds extends RaggedTensorFromValues {
 
           if (reference.equals(list) || reference.equals(tuple)) {
             OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-                excludeClientOnlyKeys(
+                excludeClientOnlyCatalogKeys(
                     pointerAnalysis.getPointsToSet(
                         ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                             .getPointerKeyForObjectCatalog(asin)));
@@ -196,7 +197,7 @@ public class RaggedFromNestedValueRowIds extends RaggedTensorFromValues {
                       TypeReference innerRef = innerAsin.concreteType().getReference();
                       if (innerRef.equals(list) || innerRef.equals(tuple)) {
                         OrdinalSet<InstanceKey> innerObjectCatalog =
-                            excludeClientOnlyKeys(
+                            excludeClientOnlyCatalogKeys(
                                 pointerAnalysis.getPointsToSet(
                                     ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                                         .getPointerKeyForObjectCatalog(innerAsin)));

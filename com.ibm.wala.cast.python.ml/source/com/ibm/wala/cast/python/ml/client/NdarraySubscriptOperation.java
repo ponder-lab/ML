@@ -4,6 +4,7 @@ import static com.ibm.wala.cast.python.ml.client.Loggables.describe;
 import static com.ibm.wala.cast.python.types.PythonTypes.ELLIPSIS;
 import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyCatalogKeys;
 import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
@@ -276,7 +277,8 @@ public class NdarraySubscriptOperation extends TensorGenerator {
     PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
     AstPointerKeyFactory pkf = (AstPointerKeyFactory) builder.getPointerKeyFactory();
     OrdinalSet<InstanceKey> catalog =
-        excludeClientOnlyKeys(pa.getPointsToSet(pkf.getPointerKeyForObjectCatalog(tupleAsin)));
+        excludeClientOnlyCatalogKeys(
+            pa.getPointsToSet(pkf.getPointerKeyForObjectCatalog(tupleAsin)));
     int fieldCount = catalog.size();
     if (fieldCount == 0) return null;
 
