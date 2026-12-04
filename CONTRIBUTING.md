@@ -223,10 +223,10 @@ When the PA assignment graph propagates a tensor type into a destination that se
 
 ### Testing Diagnostics
 
-The errors the analysis reports, the ones `PythonTensorAnalysisEngine.getErrors()` gives to the linter and the language server, are tested in `TestDiagnostics` (wala/ML#1392). To add tests for a check:
+The errors the analysis reports, the ones `PythonTensorAnalysisEngine.getErrors()` gives to the linter and the language server, are tested in `TestDiagnostics` (wala/ML#1392). Each test checks one case:
 
-1. Add a fixture for the check under `com.ibm.wala.cast.python.test/data/`, named `tf2_test_<check>_errors.py`, for example `tf2_test_elementwise_errors.py`. Put each case in a top-level function of its own, and call each function at the end of the file. The fixture must run to completion like any other: assert each valid operation's shape and dtype, and wrap each operation that must fail in a `try` that asserts the exception TensorFlow raises.
-2. On the line before each operation that should be reported, write a comment stating the error, as `# expect <severity>: <message>`, where the severity is `Error`, `Warning`, `Information` or `Hint`:
+1. Add a fixture for the case under `com.ibm.wala.cast.python.test/data/`, for example `tf2_test_add_error.py` for an operation that must be reported or `tf2_test_add_no_error.py` for one that must not. Put the case in a top-level function and call it at the end of the file. The fixture must run to completion like any other: assert a valid operation's shape and dtype, and wrap an operation that must fail in a `try` that asserts the exception TensorFlow raises.
+2. On the line before an operation that should be reported, write a comment stating the error, as `# expect <severity>: <message>`, where the severity is `Error`, `Warning`, `Information` or `Hint`:
 
 	```python
 	def reshape_mismatch():
@@ -239,18 +239,18 @@ The errors the analysis reports, the ones `PythonTensorAnalysisEngine.getErrors(
 		raise AssertionError("Reshaping 6 values to 8 must fail.")
 	```
 
-	A line without such a comment expects no error, so a valid case has no marker at all.
-3. Add one test per case to `TestDiagnostics`, naming the fixture and the function:
+	A line without such a comment expects no error, so a case that must not be reported has none.
+3. Add a test method to `TestDiagnostics` that names the fixture and the function:
 
 	```java
 	@Test
-	public void testElementwiseMismatch() throws ClassHierarchyException, CancelException, IOException {
-		testErrors("tf2_test_elementwise_errors.py", "add_mismatch");
+	public void testAddMismatch() throws ClassHierarchyException, CancelException, IOException {
+		testErrors("tf2_test_add_error.py", "add_mismatch");
 	}
 	```
 
-	`testErrors` checks that the analysis reached the function, then that the errors reported in it, as line, severity and message, are exactly the ones its markers state.
+	`testErrors` checks that the analysis reached the function, then that the errors reported in it, as line, severity and message, are exactly the ones its comments state.
 
-For a check that does not exist yet, write the cases with the markers the check should satisfy: the tests fail until the check reports them, which is the test-first order. A known gap in an existing check is pinned the usual way (see above): the marker states what the analysis reports now, and a `TODO` comment on the line above names the issue and what is expected once it's fixed.
+For a check that does not exist yet, write the case with the comment the check should satisfy: the test fails until the check reports it, which is the test-first order. A known gap in an existing check is pinned the usual way (see above): the comment states what the analysis reports now, and a `TODO` comment on the line above names the issue and what is expected once it's fixed.
 
 [SO post]: https://stackoverflow.com/questions/4955635/how-to-add-local-jar-files-to-a-maven-project#answer-4955635

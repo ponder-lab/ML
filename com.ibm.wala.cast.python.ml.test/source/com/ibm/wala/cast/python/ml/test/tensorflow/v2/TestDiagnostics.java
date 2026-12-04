@@ -9,33 +9,28 @@ import org.junit.Test;
  * Tests the errors the analysis reports (<a
  * href="https://github.com/wala/ML/issues/1392">wala/ML#1392</a>), as {@link
  * com.ibm.wala.cast.python.ml.client.PythonTensorAnalysisEngine#getErrors()} gives them to the
- * linter and the language server. Each check has its own fixture, {@code
- * tf2_test_<check>_errors.py}, with one function per case, and each test reads one case with {@link
- * #testErrors(String, String)} against the {@code # expect} markers in the fixture. See "Testing
- * Diagnostics" in {@code CONTRIBUTING.md} for adding a check's tests.
+ * linter and the language server. Each test checks one case, the function of its own fixture, with
+ * {@link #testErrors(String, String)} against the {@code # expect} comments in the fixture. See
+ * "Testing Diagnostics" in {@code CONTRIBUTING.md} for adding tests.
  */
 public class TestDiagnostics extends AbstractTensorTest {
-
-  private static final String RESHAPE = "tf2_test_reshape_errors.py";
-
-  private static final String CONV = "tf2_test_conv_errors.py";
 
   /** Reshaping 6 values to 8 is reported, as a warning at the reshape. */
   @Test
   public void testReshapeMismatch() throws ClassHierarchyException, CancelException, IOException {
-    testErrors(RESHAPE, "reshape_mismatch");
+    testErrors("tf2_test_reshape_error.py", "reshape_mismatch");
   }
 
   /** Reshaping 6 values to a shape of 6 reports nothing. */
   @Test
   public void testReshapeValid() throws ClassHierarchyException, CancelException, IOException {
-    testErrors(RESHAPE, "reshape_valid");
+    testErrors("tf2_test_reshape_no_error.py", "reshape_valid");
   }
 
   /** Reshaping to a shape whose size is inferred, {@code [-1]}, reports nothing. */
   @Test
   public void testReshapeInferred() throws ClassHierarchyException, CancelException, IOException {
-    testErrors(RESHAPE, "reshape_inferred");
+    testErrors("tf2_test_reshape_inferred_no_error.py", "reshape_inferred");
   }
 
   /**
@@ -46,7 +41,7 @@ public class TestDiagnostics extends AbstractTensorTest {
    */
   @Test
   public void testReshapeScalar() throws ClassHierarchyException, CancelException, IOException {
-    testErrors(RESHAPE, "reshape_scalar");
+    testErrors("tf2_test_reshape_scalar_error.py", "reshape_scalar");
   }
 
   /**
@@ -57,13 +52,13 @@ public class TestDiagnostics extends AbstractTensorTest {
    */
   @Test
   public void testConv2DMismatch() throws ClassHierarchyException, CancelException, IOException {
-    testErrors(CONV, "conv2d_rank3");
+    testErrors("tf2_test_conv2d_error.py", "conv2d_rank3");
   }
 
   /** A 2D convolution of a rank-4 input reports nothing. */
   @Test
   public void testConv2DValid() throws ClassHierarchyException, CancelException, IOException {
-    testErrors(CONV, "conv2d_valid");
+    testErrors("tf2_test_conv2d_no_error.py", "conv2d_valid");
   }
 
   /**
@@ -74,12 +69,12 @@ public class TestDiagnostics extends AbstractTensorTest {
    */
   @Test
   public void testConv3DMismatch() throws ClassHierarchyException, CancelException, IOException {
-    testErrors(CONV, "conv3d_rank4");
+    testErrors("tf2_test_conv3d_error.py", "conv3d_rank4");
   }
 
   /** A 3D convolution of a rank-5 input reports nothing. */
   @Test
   public void testConv3DValid() throws ClassHierarchyException, CancelException, IOException {
-    testErrors(CONV, "conv3d_valid");
+    testErrors("tf2_test_conv3d_no_error.py", "conv3d_valid");
   }
 }
