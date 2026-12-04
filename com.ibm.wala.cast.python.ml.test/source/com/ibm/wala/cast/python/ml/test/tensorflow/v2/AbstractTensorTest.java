@@ -49,12 +49,16 @@ import com.ibm.wala.ipa.callgraph.propagation.SSAPropagationCallGraphBuilder;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
 import com.ibm.wala.util.CancelException;
 import com.ibm.wala.util.intset.OrdinalSet;
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -65,9 +69,11 @@ import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.MatchResult;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 
 /**
  * Shared base for the TensorFlow tensor-type tests (wala/ML#635): the tensor-type constants used by
@@ -1286,6 +1292,109 @@ public abstract class AbstractTensorTest extends TestPythonMLCallGraphShape {
     CallGraph callGraph = builder.makeCallGraph(builder.getOptions());
     engine.performAnalysis(builder);
     return new ErrorReport(callGraph, engine.getErrors());
+  }
+
+  /**
+   * A comment line of a fixture stating an error the analysis is expected to report on the next
+   * line that is not a comment, such as {@code # expect Warning: Cannot reshape float32[2][3] to
+   * float32[4][2]}: the severity, then the message. It is a line of its own, so a formatter that
+   * wraps the code never moves it.
+   */
+  private static final Pattern EXPECTED_ERROR =
+      Pattern.compile("^\\s*#\\s*expect\\s+(\\w+):\\s*(.*?)\\s*$");
+
+  /** A top-level function definition in a fixture. */
+  private static final Pattern TOP_LEVEL_FUNCTION = Pattern.compile("^def\\s+(\\w+)\\s*\\(");
+
+  /**
+   * Tests the errors the analysis reports in a function of a fixture against the {@code # expect}
+   * markers in that function (<a href="https://github.com/wala/ML/issues/1392">wala/ML#1392</a>). A
+   * marker is a comment line, {@code # expect <severity>: <message>}, stating an error expected on
+   * the next line that is not a comment, and a line no marker names expects none. The function must
+   * be analyzed, so a function that reports nothing is told apart from one the analysis never
+   * reached.
+   *
+   * @param filename The fixture.
+   * @param functionName The top-level function of the fixture whose errors are tested.
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the fixture.
+   */
+  protected void testErrors(String filename, String functionName)
+      throws ClassHierarchyException, CancelException, IOException {
+    ErrorReport report = this.getErrors(filename);
+    String declaringClass = "Lscript " + filename + "/" + functionName;
+    assertTrue(
+        functionName + " is analyzed",
+        StreamSupport.stream(report.callGraph().spliterator(), false)
+            .anyMatch(node -> isDeclaredBy(node, declaringClass)));
+
+    Set<String> reported = new HashSet<>();
+    report
+        .errors()
+        .forEach(
+            (key, error) -> {
+              if (key instanceof LocalPointerKey
+                  && isDeclaredBy(((LocalPointerKey) key).getNode(), declaringClass))
+                reported.add(
+                    error.position().getFirstLine() + " " + error.severity() + ": " + error);
+            });
+
+    assertEquals(
+        "The errors reported in " + functionName,
+        getExpectedErrors(filename, functionName),
+        reported);
+  }
+
+  /**
+   * Reads the {@code # expect} markers in a top-level function of a fixture.
+   *
+   * @param filename The fixture.
+   * @param functionName The function.
+   * @return Each expected error as its line, its severity and its message.
+   * @throws IOException On I/O error reading the fixture.
+   */
+  private Set<String> getExpectedErrors(String filename, String functionName) throws IOException {
+    List<String> lines;
+    try (BufferedReader reader =
+        new BufferedReader(
+            new InputStreamReader(
+                this.getScript(filename).getInputStream(), StandardCharsets.UTF_8))) {
+      lines = reader.lines().collect(toList());
+    }
+    Set<String> expected = new HashSet<>();
+    // The markers waiting for the next line that is not a comment.
+    List<String> pending = new ArrayList<>();
+    boolean inFunction = false;
+    boolean found = false;
+    for (int i = 0; i < lines.size(); i++) {
+      String line = lines.get(i);
+      Matcher definition = TOP_LEVEL_FUNCTION.matcher(line);
+      if (definition.find()) {
+        inFunction = definition.group(1).equals(functionName);
+        found |= inFunction;
+      } else if (!line.isBlank() && !Character.isWhitespace(line.charAt(0))) inFunction = false;
+      if (!inFunction) continue;
+      Matcher marker = EXPECTED_ERROR.matcher(line);
+      if (marker.find()) pending.add(marker.group(1) + ": " + marker.group(2));
+      else if (!line.isBlank() && !line.strip().startsWith("#")) {
+        for (String error : pending) expected.add((i + 1) + " " + error);
+        pending.clear();
+      }
+    }
+    assertTrue(functionName + " is a top-level function of " + filename, found);
+    return expected;
+  }
+
+  /**
+   * Whether a call-graph node is the body of the function a class name names.
+   *
+   * @param node The node.
+   * @param declaringClass The function's class name.
+   * @return {@code true} iff the node's method is declared by that class.
+   */
+  private static boolean isDeclaredBy(CGNode node, String declaringClass) {
+    return node.getMethod().getDeclaringClass().getName().toString().equals(declaringClass);
   }
 
   /** Matches the script-relative method identifiers a Python {@link Context} chain mentions. */
