@@ -3,6 +3,7 @@ package com.ibm.wala.cast.python.ml.client;
 import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyCatalogKeys;
 import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
@@ -287,7 +288,7 @@ public class DatasetMapGenerator extends DatasetGenerator {
       TypeReference reference = asin.concreteType().getReference();
       if (!reference.equals(tuple) && !reference.equals(list)) continue;
       OrdinalSet<InstanceKey> catalogPTS =
-          excludeClientOnlyKeys(
+          excludeClientOnlyCatalogKeys(
               builder
                   .getPointerAnalysis()
                   .getPointsToSet(

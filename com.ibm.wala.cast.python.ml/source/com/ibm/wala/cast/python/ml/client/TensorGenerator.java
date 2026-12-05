@@ -24,6 +24,7 @@ import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.dict;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyCatalogKeys;
 import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.findAllocationSiteInNode;
 import static com.ibm.wala.cast.python.util.Util.findDefinition;
@@ -1188,7 +1189,7 @@ public abstract class TensorGenerator implements Cloneable {
           // recurse into each value and union the results, mirroring the dict-structured dtype
           // handling (wala/ML#615). See wala/ML#673.
           OrdinalSet<InstanceKey> dictCatalogPts =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   pointerAnalysis.getPointsToSet(
                       ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                           .getPointerKeyForObjectCatalog(asin)));
@@ -1219,7 +1220,7 @@ public abstract class TensorGenerator implements Cloneable {
         if (reference.equals(list) || reference.equals(tuple)) {
           // We have a list of integers that represent the shape.
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   pointerAnalysis.getPointsToSet(
                       ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                           .getPointerKeyForObjectCatalog(asin)));
@@ -1670,7 +1671,7 @@ public abstract class TensorGenerator implements Cloneable {
   protected static boolean hasUnpositionedElements(
       PropagationCallGraphBuilder builder, AllocationSiteInNode asin) {
     OrdinalSet<InstanceKey> catalog =
-        excludeClientOnlyKeys(
+        excludeClientOnlyCatalogKeys(
             builder
                 .getPointerAnalysis()
                 .getPointsToSet(
@@ -6894,7 +6895,7 @@ public abstract class TensorGenerator implements Cloneable {
       PropagationCallGraphBuilder builder, AllocationSiteInNode container) {
     PointerAnalysis<InstanceKey> pointerAnalysis = builder.getPointerAnalysis();
     OrdinalSet<InstanceKey> catalog =
-        excludeClientOnlyKeys(
+        excludeClientOnlyCatalogKeys(
             pointerAnalysis.getPointsToSet(
                 ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                     .getPointerKeyForObjectCatalog(container)));
@@ -7524,7 +7525,7 @@ public abstract class TensorGenerator implements Cloneable {
 
         if (reference.equals(list) || reference.equals(tuple)) {
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   pointerAnalysis.getPointsToSet(
                       ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                           .getPointerKeyForObjectCatalog(asin)));
@@ -8437,7 +8438,7 @@ public abstract class TensorGenerator implements Cloneable {
         }
       } else if (typeReference.equals(tuple) || typeReference.equals(list)) {
         OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-            excludeClientOnlyKeys(
+            excludeClientOnlyCatalogKeys(
                 pointerAnalysis.getPointsToSet(
                     ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                         .getPointerKeyForObjectCatalog(asin)));
@@ -8467,7 +8468,7 @@ public abstract class TensorGenerator implements Cloneable {
         // union the results, mirroring the tuple/list handling above. See
         // https://github.com/wala/ML/issues/615.
         OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-            excludeClientOnlyKeys(
+            excludeClientOnlyCatalogKeys(
                 pointerAnalysis.getPointsToSet(
                     ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                         .getPointerKeyForObjectCatalog(asin)));
@@ -8977,7 +8978,7 @@ public abstract class TensorGenerator implements Cloneable {
 
         if (reference.equals(list) || reference.equals(tuple)) {
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   pointerAnalysis.getPointsToSet(
                       ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                           .getPointerKeyForObjectCatalog(asin)));
@@ -9775,7 +9776,7 @@ public abstract class TensorGenerator implements Cloneable {
       if (contentsField != null)
         operands.add(builder.getPointerKeyForInstanceField(asin, contentsField));
       OrdinalSet<InstanceKey> catalogPTS =
-          excludeClientOnlyKeys(
+          excludeClientOnlyCatalogKeys(
               pa.getPointsToSet(
                   ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                       .getPointerKeyForObjectCatalog(asin)));

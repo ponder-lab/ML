@@ -8,6 +8,7 @@ import static com.ibm.wala.cast.python.types.PythonTypes.INIT_METHOD_NAME;
 import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyCatalogKeys;
 import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
@@ -209,7 +210,7 @@ public class ModelCall extends TensorGenerator {
 
       if (reference != null && (reference.equals(tuple) || reference.equals(list))) {
         OrdinalSet<InstanceKey> catalogPTS =
-            excludeClientOnlyKeys(
+            excludeClientOnlyCatalogKeys(
                 builder
                     .getPointerAnalysis()
                     .getPointsToSet(
@@ -341,7 +342,7 @@ public class ModelCall extends TensorGenerator {
       // so its numeric fields, if any, are not its elements by position.
       if (isListOperationResult(asin) || hasUnpositionedElements(builder, asin)) return null;
       OrdinalSet<InstanceKey> catalogPTS =
-          excludeClientOnlyKeys(
+          excludeClientOnlyCatalogKeys(
               builder
                   .getPointerAnalysis()
                   .getPointsToSet(

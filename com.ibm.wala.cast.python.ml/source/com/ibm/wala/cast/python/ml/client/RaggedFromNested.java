@@ -2,6 +2,7 @@ package com.ibm.wala.cast.python.ml.client;
 
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyCatalogKeys;
 import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
 import static java.util.Collections.emptyList;
@@ -128,7 +129,7 @@ public abstract class RaggedFromNested extends RaggedTensorFromValues {
 
           if (reference.equals(list) || reference.equals(tuple)) {
             OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-                excludeClientOnlyKeys(
+                excludeClientOnlyCatalogKeys(
                     pointerAnalysis.getPointsToSet(
                         ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                             .getPointerKeyForObjectCatalog(asin)));

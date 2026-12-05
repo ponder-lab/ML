@@ -805,6 +805,10 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    * file the analysis cannot read, is a tensor of an unresolved depth among the locals, where it
    * read as no tensor (wala/ML#1022).
    *
+   * <p>A size read off {@code get_shape_list}'s result is a scalar {@code int32} tensor among the
+   * locals too: the helper stores {@code tf.shape(tensor)[index]} into its list at an index the
+   * analysis cannot read, and that store may replace any element (wala/ML#1394).
+   *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
    * @throws CancelException On analysis cancellation.
@@ -819,7 +823,7 @@ public class TestCorpusFixtures extends AbstractTensorTest {
         "WDEmbedding.call",
         "nlpgnn_full_proj",
         1,
-        13,
+        14,
         Map.of(
             3,
             Set.of(
