@@ -443,8 +443,18 @@ public abstract class PythonParser<T> extends AbstractParser implements Translat
       String bound = importedNames.get(root);
       if (bound != null) {
         String qualified = dot < 0 ? bound : bound + baseName.substring(dot);
-        int last = qualified.lastIndexOf('.');
-        if (last > 0) BaseDependencies.note(types, scriptName(), qualified.substring(0, last));
+        // Recorded as the class, which the loader follows through re-exports to the module that
+        // defines it once every module is parsed (wala/ML#1400).
+        if (qualified.lastIndexOf('.') > 0) {
+          CAstTypeDictionaryImpl<String> dictionary = types;
+          BaseDependencies.setResolver(
+              dictionary,
+              q -> {
+                DefinedClass d = resolveDefinedClass(dictionary, q, 0);
+                return d == null ? null : d.script();
+              });
+          BaseDependencies.noteClass(types, scriptName(), qualified);
+        }
       } else if (dot < 0) {
         for (String source : wildcardSources) BaseDependencies.note(types, scriptName(), source);
       }
@@ -518,6 +528,31 @@ public abstract class PythonParser<T> extends AbstractParser implements Translat
    *     class under the name.
    */
   private CAstType resolveQualifiedClass(String qualified, int hops) {
+    DefinedClass d = resolveDefinedClass(types, qualified, hops);
+    return d == null ? null : d.type();
+  }
+
+  /**
+   * A class a qualified name resolves to, with the script that defines it.
+   *
+   * @param script The defining script, as the parser spells it.
+   * @param type The class.
+   */
+  private record DefinedClass(String script, CAstType type) {}
+
+  /**
+   * Resolves a fully qualified class name as {@link #resolveQualifiedClass} does, in the given
+   * analysis, keeping the script that defines the class, which the loader orders translation by
+   * (wala/ML#1400).
+   *
+   * @param types The analysis's shared type dictionary.
+   * @param qualified The dotted module path and class name.
+   * @param hops The re-export hops followed so far.
+   * @return The class and its defining script, or {@code null} if no module of that path defines or
+   *     imports a class under the name.
+   */
+  private static DefinedClass resolveDefinedClass(
+      CAstTypeDictionaryImpl<String> types, String qualified, int hops) {
     int dot = qualified.lastIndexOf('.');
     if (dot <= 0) return null;
     String module = qualified.substring(0, dot).replace('.', '/');
@@ -538,7 +573,7 @@ public abstract class PythonParser<T> extends AbstractParser implements Translat
         classes = byScript.get(chosen);
       }
       CAstType t = classes == null ? null : classes.get(name);
-      if (t != null) return t;
+      if (t != null) return new DefinedClass(chosen, t);
     }
     if (hops >= MAX_REEXPORT_HOPS) return null;
     String reexported;
@@ -547,7 +582,7 @@ public abstract class PythonParser<T> extends AbstractParser implements Translat
       reexported = own == null ? null : own.get(name);
     }
     if (reexported == null || reexported.equals(qualified)) return null;
-    return resolveQualifiedClass(reexported, hops + 1);
+    return resolveDefinedClass(types, reexported, hops + 1);
   }
 
   /**
