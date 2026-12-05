@@ -463,6 +463,23 @@ public class TestShapeOps extends AbstractTensorTest {
   }
 
   /**
+   * A list of tensors that grows by {@code append}, split once along its packed axis, has a piece
+   * whose extent there is not known, rather than the literal's length (wala/ML#1404).
+   */
+  @Test
+  public void testSplitGrownList()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_split_list_grown.py",
+        "f",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(4))))));
+  }
+
+  /**
    * A {@code tf.reshape} whose input is typed only by the dataflow keeps no unknown-dtype seed
    * member beside the dtype the dataflow delivers (<a
    * href="https://github.com/wala/ML/issues/940">wala/ML#940</a>). Python {@code Stack} calls two
@@ -3039,6 +3056,21 @@ public class TestShapeOps extends AbstractTensorTest {
                         UnresolvedDim.INSTANCE,
                         UnresolvedDim.INSTANCE,
                         UnresolvedDim.INSTANCE)))));
+  }
+
+  /**
+   * An input of unresolved rank padded by {@code paddings} rows that grow by {@code append} has a
+   * rank that is not known, rather than the literal's row count (wala/ML#1404).
+   */
+  @Test
+  public void testPadUnknownRankInputGrownPaddings()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_pad_paddings_grown.py",
+        "f",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(FLOAT_32, null))));
   }
 
   /**

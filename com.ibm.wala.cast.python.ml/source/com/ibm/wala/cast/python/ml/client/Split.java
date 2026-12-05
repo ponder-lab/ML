@@ -3,10 +3,8 @@ package com.ibm.wala.cast.python.ml.client;
 import static com.ibm.wala.cast.python.ml.client.Loggables.describe;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
-import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyCatalogKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
 
-import com.ibm.wala.cast.ipa.callgraph.AstPointerKeyFactory;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
 import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
@@ -26,6 +24,7 @@ import com.ibm.wala.util.collections.Pair;
 import com.ibm.wala.util.intset.OrdinalSet;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.logging.Logger;
 
@@ -168,17 +167,11 @@ public class Split extends PassThroughUnaryTensorGenerator {
         // No element's shape is known here: the pass-through read's own resolutions (the callers'
         // arguments, a declared build contract) decide, as they did before.
         if (packed == null) return super.getDefaultShapes(builder);
-        int count =
-            integerCatalogSize(
-                excludeClientOnlyCatalogKeys(
-                    builder
-                        .getPointerAnalysis()
-                        .getPointsToSet(
-                            ((AstPointerKeyFactory) builder.getPointerKeyFactory())
-                                .getPointerKeyForObjectCatalog(asin))));
+        // A list whose length is not known packs into an extent that is not known (wala/ML#1404).
+        OptionalInt length = getSequenceLength(builder, asin);
         for (List<Dimension<?>> shape : packed) {
           List<Dimension<?>> out = new ArrayList<>(shape.size() + 1);
-          out.add(new NumericDim(count));
+          out.add(length.isPresent() ? new NumericDim(length.getAsInt()) : UnresolvedDim.INSTANCE);
           out.addAll(shape);
           ret.add(out);
         }

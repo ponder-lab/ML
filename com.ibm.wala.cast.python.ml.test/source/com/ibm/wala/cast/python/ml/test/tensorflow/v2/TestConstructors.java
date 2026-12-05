@@ -2505,4 +2505,49 @@ public class TestConstructors extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT64)));
   }
+
+  /**
+   * A list literal that grows by {@code append} has a length that is not known, rather than the
+   * literal's (wala/ML#1404).
+   */
+  @Test
+  public void testConstantOfGrownList()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_list_length_grown.py",
+        "f",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(INT_32, asList(UnresolvedDim.INSTANCE)))));
+  }
+
+  /**
+   * A list a comprehension builds has a length that is not known, rather than one (wala/ML#1404).
+   */
+  @Test
+  public void testConstantOfComprehension()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_list_length_comprehension.py",
+        "f",
+        1,
+        1,
+        Map.of(
+            2, Set.of(new TensorType(INT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(2))))));
+  }
+
+  /**
+   * A shape argument that grows by {@code append} has a rank that is not known, rather than the
+   * literal's (wala/ML#1404).
+   */
+  @Test
+  public void testZerosOfGrownShape()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_shape_argument_grown.py",
+        "f",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(FLOAT_32, null))));
+  }
 }

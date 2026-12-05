@@ -539,6 +539,17 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    * gone. The tag indices (value number 4) and sequence lengths (value number 5) are the loader's
    * {@code int64} labels per pipeline, unchanged.
    *
+   * <p>A {@code (batch, seq, ?)} member per pipeline is back, for another reason: {@code
+   * SegPosEmbedding.call} reshapes its position embeddings by {@code position_broadcast_shape}, a
+   * list it builds from {@code []} by {@code append} in a loop and an {@code extend}. The list's
+   * length, the reshape's rank, is not known (wala/ML#1404), so the embedded output that reaches
+   * here has an unknown rank where the list formerly read as a rank-0 shape, which broadcast
+   * without changing it. The reshape cannot infer its {@code -1} for the members that reach it from
+   * that output.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1245; once a list built by {@code append} in a loop
+   * over a range, and extended, has a length, the {@code (batch, seq, ?)} members go again.
+   *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
    * @throws CancelException On analysis cancellation.
@@ -556,7 +567,14 @@ public class TestCorpusFixtures extends AbstractTensorTest {
         11,
         Map.of(
             3,
-            Set.of(TensorType.of(FLOAT_32, 8, 10, 46), TensorType.of(FLOAT_32, 16, 100, 46)),
+            Set.of(
+                TensorType.of(FLOAT_32, 8, 10, 46),
+                TensorType.of(FLOAT_32, 16, 100, 46),
+                new TensorType(
+                    FLOAT_32, asList(new NumericDim(8), new NumericDim(10), new SymbolicDim("?"))),
+                new TensorType(
+                    FLOAT_32,
+                    asList(new NumericDim(16), new NumericDim(100), new SymbolicDim("?")))),
             4,
             Set.of(TensorType.of(INT_64, 8, 10), TensorType.of(INT_64, 16, 100)),
             5,
@@ -716,9 +734,18 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    * untransposed gave {@code (8, 1, F, T)}: batch-8 members from a pairing whose contracted axes,
    * {@code 1} and {@code 8}, would raise at run time.
    *
-   * <p>The four members with an unresolved leading or second extent arrive with the loaders' typed
-   * loop components (wala/ML#1010), joined with the contract members in the contexts the entry
-   * scripts share.
+   * <p>The members with an unresolved second extent arrive with the loaders' typed loop components
+   * (wala/ML#1010), joined with the contract members in the contexts the entry scripts share. The
+   * members with a sequence length of {@code 10} or {@code 100} are gone: {@code
+   * SegPosEmbedding.call} reshapes its position embeddings by {@code position_broadcast_shape}, a
+   * list it builds from {@code []} by {@code append} in a loop and an {@code extend}. The list's
+   * length, the reshape's rank, is not known (wala/ML#1404), so the embedded output that reaches
+   * here has an unknown rank where the list formerly read as a rank-0 shape, which broadcast
+   * without changing it.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1245; once a list built by {@code append} in a loop
+   * over a range, and extended, has a length, this union again holds {@code (B, 10, U, U)} and
+   * {@code (B, 100, U, U)}, with {@code B} dynamic or unresolved.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -747,37 +774,9 @@ public class TestCorpusFixtures extends AbstractTensorTest {
                         UnresolvedDim.INSTANCE)),
                 new TensorType(
                     FLOAT_32,
-                    asList(
-                        DynamicDim.INSTANCE,
-                        new NumericDim(100),
-                        UnresolvedDim.INSTANCE,
-                        UnresolvedDim.INSTANCE)),
-                new TensorType(
-                    FLOAT_32,
-                    asList(
-                        DynamicDim.INSTANCE,
-                        new NumericDim(10),
-                        UnresolvedDim.INSTANCE,
-                        UnresolvedDim.INSTANCE)),
-                new TensorType(
-                    FLOAT_32,
                     Arrays.<Dimension<?>>asList(
                         DynamicDim.INSTANCE,
                         UnresolvedDim.INSTANCE,
-                        UnresolvedDim.INSTANCE,
-                        UnresolvedDim.INSTANCE)),
-                new TensorType(
-                    FLOAT_32,
-                    Arrays.<Dimension<?>>asList(
-                        UnresolvedDim.INSTANCE,
-                        new NumericDim(10),
-                        UnresolvedDim.INSTANCE,
-                        UnresolvedDim.INSTANCE)),
-                new TensorType(
-                    FLOAT_32,
-                    Arrays.<Dimension<?>>asList(
-                        UnresolvedDim.INSTANCE,
-                        new NumericDim(100),
                         UnresolvedDim.INSTANCE,
                         UnresolvedDim.INSTANCE)))));
   }

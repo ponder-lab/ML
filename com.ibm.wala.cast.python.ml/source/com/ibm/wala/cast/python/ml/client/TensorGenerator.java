@@ -131,6 +131,7 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.WeakHashMap;
@@ -1226,8 +1227,11 @@ public abstract class TensorGenerator implements Cloneable {
                           .getPointerKeyForObjectCatalog(asin)));
 
           // We expect the object catalog to contain a list of integers. Each element in the array
-          // correspondences to the set of possible dimensions for that index.
-          int elementCount = integerCatalogSize(objectCatalogPointsToSet);
+          // correspondences to the set of possible dimensions for that index. A list whose length
+          // is not known has a rank that is not known (wala/ML#1404).
+          OptionalInt length = getSequenceLength(builder, asin);
+          if (length.isEmpty()) return null;
+          int elementCount = length.getAsInt();
           if (elementCount == 0) {
             ret.add(Collections.emptyList());
             continue;
@@ -1687,9 +1691,11 @@ public abstract class TensorGenerator implements Cloneable {
 
   /**
    * Counts the integer-indexed entries of an object catalog, ignoring non-integer attribute keys
-   * (see {@link #getFieldIndex}). This is the element count of the underlying list/tuple, used as
-   * the leading dimension; the raw catalog size would be inflated by attribute-name pollution (<a
-   * href="https://github.com/wala/ML/issues/603">wala/ML#603</a>).
+   * (see {@link #getFieldIndex}): the raw catalog size would be inflated by attribute-name
+   * pollution (<a href="https://github.com/wala/ML/issues/603">wala/ML#603</a>). The count is the
+   * underlying list or tuple's length only when {@link #getSequenceLength} knows one (<a
+   * href="https://github.com/wala/ML/issues/1404">wala/ML#1404</a>), so a reader that wants the
+   * length reads that instead.
    *
    * @param objectCatalog The object-catalog points-to set.
    * @return The number of integer-indexed (element) entries.
@@ -1699,6 +1705,52 @@ public abstract class TensorGenerator implements Cloneable {
     for (InstanceKey ik : objectCatalog)
       if (ik instanceof ConstantKey && getFieldIndex((ConstantKey<?>) ik) != null) count++;
     return count;
+  }
+
+  /**
+   * The length of a list or tuple, when the analysis knows it: the number of its constant indices
+   * ({@link #integerCatalogSize}), unless something is appended to it, as a comprehension's
+   * trampoline appends each element it builds (<a
+   * href="https://github.com/wala/ML/issues/1404">wala/ML#1404</a>). Its appended elements have no
+   * position, so the indices count only those it was written with. A list an operation or a slice
+   * makes keeps its count: the builder writes its elements at their positions.
+   *
+   * <p>A list the program may change otherwise, by {@code extend}, {@code insert}, a slice
+   * assignment or an unresolved call, keeps its count too. {@link
+   * com.ibm.wala.cast.python.util.ContainerMutations#mayRepositionUnappended} finds those, but it
+   * also finds a literal an operation reads, such as the {@code [1]} of {@code [1] + t}, which no
+   * operation changes.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose pointer analysis models the list.
+   * @param container The list or tuple.
+   * @return The length, or empty when it is not known.
+   */
+  protected static OptionalInt getSequenceLength(
+      PropagationCallGraphBuilder builder, AllocationSiteInNode container) {
+    PointerAnalysis<InstanceKey> pointerAnalysis = builder.getPointerAnalysis();
+    // The appended contents unfiltered: an appended Python scalar of unknown value is an element
+    // too.
+    IField appended =
+        builder
+            .getClassHierarchy()
+            .resolveField(
+                FieldReference.findOrCreate(
+                    Root,
+                    findOrCreateAsciiAtom(
+                        PythonSSAPropagationCallGraphBuilder.LIST_APPEND_CONTENTS_FIELD),
+                    Root));
+    if (appended != null) {
+      OrdinalSet<InstanceKey> contents =
+          pointerAnalysis.getPointsToSet(
+              builder.getPointerKeyForInstanceField(container, appended));
+      if (contents != null && !contents.isEmpty()) return OptionalInt.empty();
+    }
+    return OptionalInt.of(
+        integerCatalogSize(
+            excludeClientOnlyCatalogKeys(
+                pointerAnalysis.getPointsToSet(
+                    ((AstPointerKeyFactory) builder.getPointerKeyFactory())
+                        .getPointerKeyForObjectCatalog(container)))));
   }
 
   /**
@@ -7582,9 +7634,10 @@ public abstract class TensorGenerator implements Cloneable {
             for (List<Dimension<?>> shapeList : shapesOfField) {
               List<Dimension<?>> shape = new ArrayList<>();
 
-              // Leading dim is the element count, i.e. the integer-indexed catalog entries only;
-              // the raw catalog size is inflated by non-integer attribute keys. See wala/ML#603.
-              shape.add(new NumericDim(integerCatalogSize(objectCatalogPointsToSet)));
+              // Leading dim is the element count, when it is known (wala/ML#1404).
+              OptionalInt length = getSequenceLength(builder, asin);
+              shape.add(
+                  length.isPresent() ? new NumericDim(length.getAsInt()) : UnresolvedDim.INSTANCE);
               shape.addAll(shapeList);
 
               ret.add(shape);
