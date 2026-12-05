@@ -3348,6 +3348,42 @@ public class TestShapeOps extends AbstractTensorTest {
   }
 
   /**
+   * {@code np.concatenate} over a list built by {@code append} reads the appended elements' dtype
+   * (wala/ML#1323). It read as unknown, which a caller saw when the result's other creator, a
+   * {@code tf.cast}, made it join both producers' reads.
+   */
+  @Test
+  public void testNpConcatenateAppendedList()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_concatenate_appended.py",
+        "f",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(INT_32, 3), new TensorType(INT_32, asList(UnresolvedDim.INSTANCE)))));
+  }
+
+  /**
+   * {@code np.concatenate} over a comprehension of the arrays of a batch's picked objects, returned
+   * by two return statements, reads the arrays' dtype at the caller (wala/ML#1323).
+   */
+  @Test
+  public void testNpConcatenatePickedList()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_concatenate_picked.py",
+        "f",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(4))))));
+  }
+
+  /**
    * A tensor subscript with {@code np.newaxis} between slices, {@code b[:, np.newaxis, np.newaxis,
    * np.newaxis, :, :]} on a {@code (2, 150, 4)} input: each inserts a size-1 axis, as {@code
    * tf.newaxis} does.

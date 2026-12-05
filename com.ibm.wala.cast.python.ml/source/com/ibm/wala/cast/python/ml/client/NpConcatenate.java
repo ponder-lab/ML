@@ -6,6 +6,7 @@ import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyCatalogKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
 
 import com.ibm.wala.cast.ipa.callgraph.AstPointerKeyFactory;
+import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorOrigin;
 import com.ibm.wala.ipa.callgraph.CGNode;
@@ -15,8 +16,10 @@ import com.ibm.wala.ipa.callgraph.propagation.PointsToSetVariable;
 import com.ibm.wala.ipa.callgraph.propagation.PropagationCallGraphBuilder;
 import com.ibm.wala.types.TypeReference;
 import com.ibm.wala.util.intset.OrdinalSet;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -75,6 +78,12 @@ public class NpConcatenate extends Concat {
    * nothing, and a list holding an element that is always {@code None} is no tensor, so the dtype
    * is ⊥ when nothing else is read, the twin of the shape read's ⊥ (wala/ML#961, wala/ML#962).
    *
+   * <p>The elements whose positions are not known are elements too, as {@link NpArray} reads them:
+   * those {@code append} or a comprehension adds and those a list operation carries, in the list's
+   * order-free contents. A dtype does not depend on position. A list built by {@code append} has
+   * only those, and it read as unknown (<a
+   * href="https://github.com/wala/ML/issues/1323">wala/ML#1323</a>).
+   *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
    * @return The promoted dtypes.
    */
@@ -99,11 +108,20 @@ public class NpConcatenate extends Concat {
                       ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                           .getPointerKeyForObjectCatalog(asin)));
       int count = integerCatalogSize(catalog);
-      if (count == 0) {
+      List<OrdinalSet<InstanceKey>> unpositioned = new ArrayList<>();
+      for (String contents :
+          List.of(
+              PythonSSAPropagationCallGraphBuilder.LIST_APPEND_CONTENTS_FIELD,
+              PythonSSAPropagationCallGraphBuilder.LIST_OPERATION_CONTENTS_FIELD)) {
+        OrdinalSet<InstanceKey> contentsPts = getInstanceFieldPointsToSet(builder, asin, contents);
+        if (contentsPts != null && !contentsPts.isEmpty()) unpositioned.add(contentsPts);
+      }
+      if (count == 0 && unpositioned.isEmpty()) {
         ret.add(DType.UNKNOWN);
         continue;
       }
-      OrdinalSet<InstanceKey> firstElemPts = this.getElementPts(builder, asin, catalog, 0);
+      OrdinalSet<InstanceKey> firstElemPts =
+          count == 0 ? null : this.getElementPts(builder, asin, catalog, 0);
       if (firstElemPts != null && this.hasDeadElement(builder, asin, catalog, firstElemPts)) {
         deadElement = true;
         continue;
@@ -116,6 +134,16 @@ public class NpConcatenate extends Concat {
         DType element =
             dtypes == null || dtypes.size() != 1 ? DType.UNKNOWN : dtypes.iterator().next();
         promoted = promoted == null ? element : promote(promoted, element);
+      }
+      // The order-free contents hold every element whose position is not known, so each dtype they
+      // may have is an element's, and all of them are promoted.
+      for (OrdinalSet<InstanceKey> contentsPts : unpositioned) {
+        Set<DType> dtypes = this.getDTypesOfValue(builder, contentsPts);
+        if (dtypes == null || dtypes.isEmpty() || dtypes.contains(DType.UNKNOWN))
+          promoted = DType.UNKNOWN;
+        else
+          for (DType element : dtypes)
+            promoted = promoted == null ? element : promote(promoted, element);
       }
       ret.add(promoted);
     }
