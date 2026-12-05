@@ -4,6 +4,7 @@ import static com.ibm.wala.cast.python.ml.client.Loggables.describe;
 import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyCatalogKeys;
 import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.findAllocationSiteInNode;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
@@ -749,7 +750,7 @@ public class NpArray extends TensorGenerator {
         }
 
         OrdinalSet<InstanceKey> catalogPTS =
-            excludeClientOnlyKeys(
+            excludeClientOnlyCatalogKeys(
                 pa.getPointsToSet(
                     ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                         .getPointerKeyForObjectCatalog(asin)));

@@ -4,6 +4,7 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType.FLOAT32;
 import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyCatalogKeys;
 import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
@@ -180,7 +181,7 @@ public class RaggedConstant extends Constant {
       // A `list` or `tuple`.
       if (reference.equals(list) || reference.equals(tuple)) {
         OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-            excludeClientOnlyKeys(
+            excludeClientOnlyCatalogKeys(
                 pointerAnalysis.getPointsToSet(
                     ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                         .getPointerKeyForObjectCatalog(asin)));
@@ -239,7 +240,7 @@ public class RaggedConstant extends Constant {
       // A `list` or `tuple`.
       if (reference.equals(list) || reference.equals(tuple)) {
         OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-            excludeClientOnlyKeys(
+            excludeClientOnlyCatalogKeys(
                 pointerAnalysis.getPointsToSet(
                     ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                         .getPointerKeyForObjectCatalog(asin)));
@@ -262,7 +263,7 @@ public class RaggedConstant extends Constant {
       // A nested `list`, `tuple`, or `np.ndarray`.
       if (reference.equals(list) || reference.equals(tuple)) {
         OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-            excludeClientOnlyKeys(
+            excludeClientOnlyCatalogKeys(
                 pointerAnalysis.getPointsToSet(
                     ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                         .getPointerKeyForObjectCatalog(asin)));
@@ -303,7 +304,7 @@ public class RaggedConstant extends Constant {
     // A nested `list` or `tuple`.
     if (reference.equals(list) || reference.equals(tuple)) {
       OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-          excludeClientOnlyKeys(
+          excludeClientOnlyCatalogKeys(
               pointerAnalysis.getPointsToSet(
                   ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                       .getPointerKeyForObjectCatalog(asin)));
@@ -351,7 +352,7 @@ public class RaggedConstant extends Constant {
       // A nested `list`, `tuple`, or `np.ndarray`.
       if (reference.equals(list) || reference.equals(tuple)) {
         OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-            excludeClientOnlyKeys(
+            excludeClientOnlyCatalogKeys(
                 pointerAnalysis.getPointsToSet(
                     ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                         .getPointerKeyForObjectCatalog(asin)));

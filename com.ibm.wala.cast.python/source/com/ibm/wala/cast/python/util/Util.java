@@ -45,6 +45,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
@@ -429,20 +430,51 @@ public class Util {
    * @return The set without those keys, or {@code pointsToSet} itself when it has none.
    */
   public static OrdinalSet<InstanceKey> excludeClientOnlyKeys(OrdinalSet<InstanceKey> pointsToSet) {
-    if (pointsToSet == null || pointsToSet.isEmpty()) return pointsToSet;
+    return excludeWithClientOnlyKeys(
+        pointsToSet, ik -> isClientOnlyKey(ik) || isScalarConstant(ik));
+  }
+
+  /**
+   * Excludes from an object catalog its keys for points-to clients only ({@link
+   * #isClientOnlyKey(InstanceKey)}), keeping every constant. A catalog's members name fields rather
+   * than being values, so unlike {@link #excludeClientOnlyKeys(OrdinalSet)} this keeps the scalar
+   * constants beside such a key: a store at an index the analysis cannot read, such as {@code
+   * seqs[i] = x} with {@code i} an {@code int} of unknown value, adds an {@code int}'s key to the
+   * catalog, and the indices already in it still name the container's elements (<a
+   * href="https://github.com/wala/ML/issues/1391">wala/ML#1391</a>).
+   *
+   * @param catalog The object catalog's points-to set, possibly {@code null}.
+   * @return The catalog without those keys, or {@code catalog} itself when it has none.
+   */
+  public static OrdinalSet<InstanceKey> excludeClientOnlyCatalogKeys(
+      OrdinalSet<InstanceKey> catalog) {
+    return excludeWithClientOnlyKeys(catalog, Util::isClientOnlyKey);
+  }
+
+  /**
+   * Excludes from a set the keys a predicate drops, when the set holds a key for points-to clients
+   * only ({@link #isClientOnlyKey(InstanceKey)}); a set without one is returned as it is. The
+   * shared body of {@link #excludeClientOnlyKeys(OrdinalSet)} and {@link
+   * #excludeClientOnlyCatalogKeys(OrdinalSet)}, which differ only in what they drop.
+   *
+   * @param set The set, possibly {@code null}.
+   * @param drop Whether a key is left out.
+   * @return The set without the dropped keys, or {@code set} itself when it has no key for
+   *     points-to clients only.
+   */
+  private static OrdinalSet<InstanceKey> excludeWithClientOnlyKeys(
+      OrdinalSet<InstanceKey> set, Predicate<InstanceKey> drop) {
+    if (set == null || set.isEmpty()) return set;
     boolean any = false;
-    for (InstanceKey ik : pointsToSet)
+    for (InstanceKey ik : set)
       if (isClientOnlyKey(ik)) {
         any = true;
         break;
       }
-    if (!any) return pointsToSet;
+    if (!any) return set;
     List<InstanceKey> kept = new ArrayList<>();
-    for (InstanceKey ik : pointsToSet)
-      if (!isClientOnlyKey(ik) && !isScalarConstant(ik)) kept.add(ik);
-    return kept.isEmpty()
-        ? OrdinalSet.empty()
-        : OrdinalSet.toOrdinalSet(kept, pointsToSet.getMapping());
+    for (InstanceKey ik : set) if (!drop.test(ik)) kept.add(ik);
+    return kept.isEmpty() ? OrdinalSet.empty() : OrdinalSet.toOrdinalSet(kept, set.getMapping());
   }
 
   /**

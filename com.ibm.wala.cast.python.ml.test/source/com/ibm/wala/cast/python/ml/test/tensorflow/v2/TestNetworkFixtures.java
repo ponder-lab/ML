@@ -2089,6 +2089,14 @@ public class TestNetworkFixtures extends AbstractTensorTest {
    * kyzhouhzau/NLPGNN/nlpgnn/tools.py}, a real-world function that builds a 3D attention mask from
    * a 2D input mask, for tensor-type inference coverage. Both parameters infer concretely.
    *
+   * <p>The three sizes read off the shape lists, {@code batch_size}, {@code from_seq_length} and
+   * {@code to_seq_length}, are scalar {@code int32} tensors among the locals: {@code
+   * get_shape_list} stores {@code tf.shape(tensor)[index]} into its list at an index the analysis
+   * cannot read, and that store may replace any element (<a
+   * href="https://github.com/wala/ML/issues/1394">wala/ML#1394</a>). Here every axis is static, so
+   * the store does not run and the sizes are Python integers, but where an axis is {@code None} it
+   * does.
+   *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
    * @throws CancelException On analysis cancellation.
@@ -2101,7 +2109,7 @@ public class TestNetworkFixtures extends AbstractTensorTest {
         "tf2_test_create_attention_mask.py",
         "create_attention_mask_from_input_mask",
         2,
-        6,
+        9,
         Map.of(
             2, Set.of(TENSOR_2_3_4_FLOAT32),
             3, Set.of(TENSOR_2_5_INT32)));

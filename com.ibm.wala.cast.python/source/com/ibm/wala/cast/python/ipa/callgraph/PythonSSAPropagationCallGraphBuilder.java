@@ -160,6 +160,19 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   public static final String LIST_OPERATION_CONTENTS_FIELD = "__list_operation_contents__";
 
   /**
+   * The synthetic field of a list holding the values stored into it at an index the analysis cannot
+   * read, such as {@code xs[i] = v} with {@code i} an {@code int} of unknown value (<a
+   * href="https://github.com/wala/ML/issues/1394">wala/ML#1394</a>). Such a store replaces one of
+   * the list's elements and cannot add one, so {@code UnreadIndexStoresOperator} flows this field
+   * into every integer-named field the list's catalog names, including those it names later, and
+   * into its {@value #LIST_APPEND_CONTENTS_FIELD} and {@value #LIST_OPERATION_CONTENTS_FIELD} once
+   * the catalog names them, since the elements kept there have no known position. The type-mapped
+   * field the store also writes cannot serve a read at a constant index, since every store at a
+   * constant index writes it too.
+   */
+  public static final String LIST_UNREAD_INDEX_STORES_FIELD = "__list_unread_index_stores__";
+
+  /**
    * The synthetic field of a {@code d.items()} tuple holding the dictionaries whose items it stands
    * for (<a href="https://github.com/wala/ML/issues/1107">wala/ML#1107</a>). The one tuple holds
    * every key in its first field and every value in its second, so a copy {@code copy[k] = v} over
@@ -1480,7 +1493,49 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     @Override
     public Iterator<PointerKey> getPointerKeysForReflectedFieldWrite(InstanceKey I, InstanceKey F) {
       if (isNoneConstant(I)) return Collections.emptyIterator();
-      return super.getPointerKeysForReflectedFieldWrite(I, F);
+      Iterator<PointerKey> keys = super.getPointerKeysForReflectedFieldWrite(I, F);
+      PointerKey unread = this.getUnreadIndexStoresKey(I, F);
+      if (unread == null) return keys;
+      List<PointerKey> all = new ArrayList<>();
+      keys.forEachRemaining(all::add);
+      all.add(unread);
+      return all.iterator();
+    }
+
+    /**
+     * The field a store into a list at an index the analysis cannot read also writes
+     * (wala/ML#1394), {@value PythonSSAPropagationCallGraphBuilder#LIST_UNREAD_INDEX_STORES_FIELD},
+     * with the operator that flows it into the list's integer-named fields registered on the list's
+     * catalog. The index is unread when it is an {@code int} or a {@code bool} whose value is
+     * unknown, a scalar's type-level key; any other key, such as a slice, is not an element's
+     * index.
+     *
+     * <p>Registering the operator here is the constraint visitor's own work: this is the visitor's
+     * reflected-write lookup, which runs while the visitor adds a write's constraints, not the heap
+     * model's key factory, which a client such as ModRef reads without building anything.
+     *
+     * @param I The receiver.
+     * @param F The field name key.
+     * @return The field, or {@code null} when the receiver is no list or the index is no unread
+     *     integer.
+     */
+    private PointerKey getUnreadIndexStoresKey(InstanceKey I, InstanceKey F) {
+      if (!(F instanceof ConcreteTypeKey) || F instanceof ConstantKey) return null;
+      TypeReference index = F.concreteType().getReference();
+      if (!PYTHON_INT.equals(index) && !PythonTypes.PYTHON_BOOL.equals(index)) return null;
+      if (I.concreteType() == null || !I.concreteType().getReference().equals(PythonTypes.list))
+        return null;
+      IField field = resolveRootField(getClassHierarchy(), LIST_UNREAD_INDEX_STORES_FIELD);
+      if (field == null) return null;
+      PythonSSAPropagationCallGraphBuilder builder = getBuilder();
+      PointerKey stores = builder.getPointerKeyForInstanceField(I, field);
+      builder
+          .getSystem()
+          .newSideEffect(
+              builder.new UnreadIndexStoresOperator(I, stores),
+              ((AstPointerKeyFactory) builder.getPointerKeyFactory())
+                  .getPointerKeyForObjectCatalog(I));
+      return stores;
     }
 
     /**
@@ -5727,6 +5782,74 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       public String toString() {
         return "rebuilt fields of " + source;
       }
+    }
+  }
+
+  /**
+   * Flows the values stored into a list at an index the analysis cannot read into every
+   * integer-named field the list's catalog names, and into its appended and operation contents once
+   * it names them, as the names arrive (<a
+   * href="https://github.com/wala/ML/issues/1394">wala/ML#1394</a>); see {@link
+   * #LIST_UNREAD_INDEX_STORES_FIELD}. Equal for the same list, so the propagation system keeps one
+   * per list however many such stores it has.
+   */
+  private final class UnreadIndexStoresOperator extends UnaryOperator<PointsToSetVariable> {
+    private final InstanceKey list;
+    private final PointerKey stores;
+
+    /** The indices flowed so far. */
+    private final Set<String> indices = HashSetFactory.make();
+
+    private UnreadIndexStoresOperator(InstanceKey list, PointerKey stores) {
+      this.list = list;
+      this.stores = stores;
+    }
+
+    @Override
+    public byte evaluate(PointsToSetVariable l, PointsToSetVariable catalog) {
+      if (catalog.getValue() == null) return NOT_CHANGED;
+      IClassHierarchy cha = getClassHierarchy();
+      catalog
+          .getValue()
+          .foreach(
+              c -> {
+                if (!(getSystem().getInstanceKey(c) instanceof ConstantKey<?> name)) return;
+                // An index is named by an integer constant, or by its digits as a string. The
+                // elements a list keeps without a position, appended or from a list operation, are
+                // ones the store may replace too.
+                Object value = name.getValue();
+                String index =
+                    value instanceof Integer
+                        ? value.toString()
+                        : value instanceof String digits
+                                && (digits.matches("-?\\d+")
+                                    || LIST_APPEND_CONTENTS_FIELD.equals(digits)
+                                    || LIST_OPERATION_CONTENTS_FIELD.equals(digits))
+                            ? digits
+                            : null;
+                if (index == null || !indices.add(index)) return;
+                IField field = resolveRootField(cha, index);
+                if (field == null) return;
+                getSystem()
+                    .newConstraint(
+                        getPointerKeyForInstanceField(list, field), assignOperator, stores);
+              });
+      return NOT_CHANGED;
+    }
+
+    @Override
+    public int hashCode() {
+      return list.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof UnreadIndexStoresOperator other && list.equals(other.list);
+    }
+
+    @Override
+    public String toString() {
+      return "unread-index stores of " + list;
     }
   }
 
