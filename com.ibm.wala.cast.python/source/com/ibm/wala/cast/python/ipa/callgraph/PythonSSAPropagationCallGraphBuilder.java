@@ -1510,6 +1510,10 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
      * unknown, a scalar's type-level key; any other key, such as a slice, is not an element's
      * index.
      *
+     * <p>Registering the operator here is the constraint visitor's own work: this is the visitor's
+     * reflected-write lookup, which runs while the visitor adds a write's constraints, not the heap
+     * model's key factory, which a client such as ModRef reads without building anything.
+     *
      * @param I The receiver.
      * @param F The field name key.
      * @return The field, or {@code null} when the receiver is no list or the index is no unread

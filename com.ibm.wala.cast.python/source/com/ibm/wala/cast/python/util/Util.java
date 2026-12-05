@@ -45,6 +45,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
@@ -429,20 +430,8 @@ public class Util {
    * @return The set without those keys, or {@code pointsToSet} itself when it has none.
    */
   public static OrdinalSet<InstanceKey> excludeClientOnlyKeys(OrdinalSet<InstanceKey> pointsToSet) {
-    if (pointsToSet == null || pointsToSet.isEmpty()) return pointsToSet;
-    boolean any = false;
-    for (InstanceKey ik : pointsToSet)
-      if (isClientOnlyKey(ik)) {
-        any = true;
-        break;
-      }
-    if (!any) return pointsToSet;
-    List<InstanceKey> kept = new ArrayList<>();
-    for (InstanceKey ik : pointsToSet)
-      if (!isClientOnlyKey(ik) && !isScalarConstant(ik)) kept.add(ik);
-    return kept.isEmpty()
-        ? OrdinalSet.empty()
-        : OrdinalSet.toOrdinalSet(kept, pointsToSet.getMapping());
+    return excludeWithClientOnlyKeys(
+        pointsToSet, ik -> isClientOnlyKey(ik) || isScalarConstant(ik));
   }
 
   /**
@@ -459,19 +448,33 @@ public class Util {
    */
   public static OrdinalSet<InstanceKey> excludeClientOnlyCatalogKeys(
       OrdinalSet<InstanceKey> catalog) {
-    if (catalog == null || catalog.isEmpty()) return catalog;
+    return excludeWithClientOnlyKeys(catalog, Util::isClientOnlyKey);
+  }
+
+  /**
+   * Excludes from a set the keys a predicate drops, when the set holds a key for points-to clients
+   * only ({@link #isClientOnlyKey(InstanceKey)}); a set without one is returned as it is. The
+   * shared body of {@link #excludeClientOnlyKeys(OrdinalSet)} and {@link
+   * #excludeClientOnlyCatalogKeys(OrdinalSet)}, which differ only in what they drop.
+   *
+   * @param set The set, possibly {@code null}.
+   * @param drop Whether a key is left out.
+   * @return The set without the dropped keys, or {@code set} itself when it has no key for
+   *     points-to clients only.
+   */
+  private static OrdinalSet<InstanceKey> excludeWithClientOnlyKeys(
+      OrdinalSet<InstanceKey> set, Predicate<InstanceKey> drop) {
+    if (set == null || set.isEmpty()) return set;
     boolean any = false;
-    for (InstanceKey ik : catalog)
+    for (InstanceKey ik : set)
       if (isClientOnlyKey(ik)) {
         any = true;
         break;
       }
-    if (!any) return catalog;
+    if (!any) return set;
     List<InstanceKey> kept = new ArrayList<>();
-    for (InstanceKey ik : catalog) if (!isClientOnlyKey(ik)) kept.add(ik);
-    return kept.isEmpty()
-        ? OrdinalSet.empty()
-        : OrdinalSet.toOrdinalSet(kept, catalog.getMapping());
+    for (InstanceKey ik : set) if (!drop.test(ik)) kept.add(ik);
+    return kept.isEmpty() ? OrdinalSet.empty() : OrdinalSet.toOrdinalSet(kept, set.getMapping());
   }
 
   /**

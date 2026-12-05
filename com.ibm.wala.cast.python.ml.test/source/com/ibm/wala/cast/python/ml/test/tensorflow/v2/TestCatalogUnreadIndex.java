@@ -149,47 +149,39 @@ public class TestCatalogUnreadIndex extends AbstractTensorTest {
   }
 
   /**
-   * A read at index {@code -1} of a list of a {@code (3, 7)} and a {@code (2, 5)} tensor.
+   * A read at index {@code -1} of a list of a {@code (3, 7)} and a {@code (2, 5)} tensor reads no
+   * tensor: it reads a field no write names. The consumer is reached.
    *
-   * <p>TODO: A read at a negative constant index reads a field no write names, so it reads nothing:
-   * https://github.com/wala/ML/issues/1398.
+   * <p>TODO: https://github.com/wala/ML/issues/1398; once a read at a negative constant index reads
+   * the element it names, the consumer has one tensor parameter, {@code (2, 5)}.
    */
-  @Test(expected = AssertionError.class)
+  @Test
   public void testNegative() throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "consume_negative", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 5))));
+    test(FILE, "consume_negative", 0, 0, Map.of());
   }
 
   /**
    * A read at index {@code -1} of a list of a {@code (3, 7)} and a {@code (2, 5)} tensor, one of
-   * them replaced by a {@code (4, 4)} tensor.
+   * them replaced by a {@code (4, 4)} tensor, reads no tensor. The consumer is reached.
    *
-   * <p>TODO: A read at a negative constant index reads nothing:
-   * https://github.com/wala/ML/issues/1398.
+   * <p>TODO: https://github.com/wala/ML/issues/1398; once a read at a negative constant index reads
+   * the element it names, the consumer has one tensor parameter, {@code (2, 5)} or {@code (4, 4)}.
    */
-  @Test(expected = AssertionError.class)
+  @Test
   public void testNegativeStored() throws ClassHierarchyException, CancelException, IOException {
-    test(
-        FILE,
-        "consume_negative_stored",
-        1,
-        1,
-        Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 5), TensorType.of(FLOAT_32, 4, 4))));
+    test(FILE, "consume_negative_stored", 0, 0, Map.of());
   }
 
   /**
-   * A read at a constant key of a dictionary after a store under a key the analysis cannot read.
+   * A read at a constant key of a dictionary, after a {@code (2, 5)} tensor is stored under a key
+   * the analysis cannot read, reads only the {@code (3, 7)} tensor the key was given.
    *
-   * <p>TODO: The store reaches no constant-named field of a dictionary:
-   * https://github.com/wala/ML/issues/1397.
+   * <p>TODO: https://github.com/wala/ML/issues/1397; once such a store reaches the dictionary's
+   * constant-named fields, this reads {@code (3, 7)} and {@code (2, 5)}.
    */
-  @Test(expected = AssertionError.class)
+  @Test
   public void testKeyed() throws ClassHierarchyException, CancelException, IOException {
-    test(
-        FILE,
-        "consume_keyed",
-        1,
-        1,
-        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3, 7), TensorType.of(FLOAT_32, 2, 5))));
+    test(FILE, "consume_keyed", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 3, 7))));
   }
 
   /**
