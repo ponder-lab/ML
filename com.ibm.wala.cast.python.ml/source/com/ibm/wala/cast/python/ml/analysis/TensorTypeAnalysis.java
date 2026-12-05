@@ -142,6 +142,23 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
     }
 
     /**
+     * Whether a convolution with the given number of spatial dimensions rejects an input member:
+     * its rank is known and is not {@code dimensions + 2}. A member of unknown rank is not
+     * rejected, since nothing shows its rank is wrong (<a
+     * href="https://github.com/wala/ML/issues/1396">wala/ML#1396</a>).
+     *
+     * @param t The input member.
+     * @param dimensions The convolution's number of spatial dimensions.
+     * @return Whether the convolution rejects the member.
+     */
+    static boolean rejects(TensorType t, int dimensions) {
+      if (t.getDims() == null) return false;
+      int rank = 0;
+      for (Dimension<?> d : t) if (d != null) rank++;
+      return rank != dimensions + 2;
+    }
+
+    /**
      * The convolution's number of spatial dimensions, {@code 2} or {@code 3}; its input needs two
      * more, for the batch and the channels.
      *
@@ -1821,13 +1838,7 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
 
             @Override
             boolean transfer(TensorVariable lhs, TensorType t) {
-              int dims = 0;
-              for (Dimension<?> d : t) {
-                if (d != null) {
-                  dims++;
-                }
-              }
-              if (dims == dimensions + 2) return lhs.state.add(t);
+              if (!ConvError.rejects(t, dimensions)) return lhs.state.add(t);
               report(new ConvError(t, dimensions, position(), definer()));
               return false;
             }
@@ -2536,6 +2547,35 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
   public Set<TensorType> getOutState(PointsToSetVariable variable) {
     TensorVariable out = getOut(variable);
     return out == null ? null : out.state;
+  }
+
+  /**
+   * Reports each convolution whose input may have a rank other than the convolution's, {@code
+   * dimensions + 2}, after a solve (<a
+   * href="https://github.com/wala/ML/issues/1396">wala/ML#1396</a>). A convolution allocates its
+   * result, so no dataflow from the input reaches the result's node transfer, and the input's own
+   * solved state is what is checked, by {@link ConvError#rejects}, as {@code ConvOp} checks a
+   * member that does flow.
+   *
+   * @param inputs The input variables of each convolution call, by the call's result variable.
+   * @param dimensions The convolution's number of spatial dimensions.
+   * @param errorLog The errors, keyed by the result each is reported at.
+   */
+  public void reportConvolutionInputs(
+      Map<PointsToSetVariable, Set<PointsToSetVariable>> inputs,
+      int dimensions,
+      Map<PointerKey, AnalysisError> errorLog) {
+    for (Map.Entry<PointsToSetVariable, Set<PointsToSetVariable>> call : inputs.entrySet())
+      for (PointsToSetVariable input : call.getValue()) {
+        Set<TensorType> state = getOutState(input);
+        if (state == null) continue;
+        for (TensorType t : state)
+          if (ConvError.rejects(t, dimensions)) {
+            PointerKey result = call.getKey().getPointerKey();
+            errorLog.put(
+                result, new ConvError(t, dimensions, getTargetPos(result), getTargetDef(result)));
+          }
+      }
   }
 
   /**

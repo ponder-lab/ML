@@ -1,5 +1,6 @@
 package com.ibm.wala.cast.python.ml.test;
 
+import static com.ibm.wala.cast.python.ml.test.TestPythonMLCallGraphShape.ReportedError.conv;
 import static com.ibm.wala.cast.python.ml.test.TestPythonMLCallGraphShape.ReportedError.reshape;
 
 import com.ibm.wala.cast.python.client.PythonAnalysisEngine;
@@ -24,10 +25,9 @@ public class TestTensorflowModel extends TestPythonMLCallGraphShape {
   /**
    * The reshape of the flat MNIST images to {@code [-1, 11, 28, 1]} at line 41 of {@code
    * buggy_convolutional_network.py} is reported, naming the input and target types (<a
-   * href="https://github.com/wala/ML/issues/1392">wala/ML#1392</a>).
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1396; once the convolution check reads the input
-   * again, the {@code tf.layers.conv2d} of the same flat images at line 58 is reported too.
+   * href="https://github.com/wala/ML/issues/1392">wala/ML#1392</a>), and so is the {@code
+   * tf.layers.conv2d} of the same flat images at line 58, naming the input's type (<a
+   * href="https://github.com/wala/ML/issues/1396">wala/ML#1396</a>).
    */
   @Test
   public void testBuggyConvolutionalNetworkErrors()
@@ -45,7 +45,8 @@ public class TestTensorflowModel extends TestPythonMLCallGraphShape {
                         new SymbolicDim("?"),
                         new NumericDim(11),
                         new NumericDim(28),
-                        new NumericDim(1))))));
+                        new NumericDim(1)))),
+            conv(58, TensorType.mnistInput(), 2)));
   }
 
   @Test

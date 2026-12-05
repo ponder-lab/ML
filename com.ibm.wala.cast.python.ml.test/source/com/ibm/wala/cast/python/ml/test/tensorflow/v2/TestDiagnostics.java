@@ -1,5 +1,6 @@
 package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
 
+import static com.ibm.wala.cast.python.ml.test.TestPythonMLCallGraphShape.ReportedError.conv;
 import static com.ibm.wala.cast.python.ml.test.TestPythonMLCallGraphShape.ReportedError.reshape;
 
 import com.ibm.wala.cast.python.ml.types.TensorType;
@@ -53,14 +54,15 @@ public class TestDiagnostics extends AbstractTensorTest {
   }
 
   /**
-   * A 2D convolution of a rank-3 input fails, but nothing is reported.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1396; once the convolution check reads the input
-   * again, this reports a convolution error at line 8.
+   * A 2D convolution of a rank-3 input is reported at the convolution, naming the input's type (<a
+   * href="https://github.com/wala/ML/issues/1396">wala/ML#1396</a>).
    */
   @Test
   public void testConv2DMismatch() throws ClassHierarchyException, CancelException, IOException {
-    testErrors("tf2_test_conv2d_error.py", "conv2d_rank3", Set.of());
+    testErrors(
+        "tf2_test_conv2d_error.py",
+        "conv2d_rank3",
+        Set.of(conv(8, TensorType.of(FLOAT_32, 5, 5, 1), 2)));
   }
 
   /** A 2D convolution of a rank-4 input reports nothing. */
@@ -70,14 +72,15 @@ public class TestDiagnostics extends AbstractTensorTest {
   }
 
   /**
-   * A 3D convolution of a rank-4 input fails, but nothing is reported.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1396; once the convolution check reads the input
-   * again, this reports a convolution error at line 8.
+   * A 3D convolution of a rank-4 input is reported at the convolution's input, naming its type (<a
+   * href="https://github.com/wala/ML/issues/1396">wala/ML#1396</a>).
    */
   @Test
   public void testConv3DMismatch() throws ClassHierarchyException, CancelException, IOException {
-    testErrors("tf2_test_conv3d_error.py", "conv3d_rank4", Set.of());
+    testErrors(
+        "tf2_test_conv3d_error.py",
+        "conv3d_rank4",
+        Set.of(conv(9, TensorType.of(FLOAT_32, 4, 4, 4, 1), 3)));
   }
 
   /** A 3D convolution of a rank-5 input reports nothing. */
