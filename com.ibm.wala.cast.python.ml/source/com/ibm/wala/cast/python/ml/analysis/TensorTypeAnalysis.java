@@ -58,27 +58,58 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
   private static final Logger LOGGER = Logger.getLogger(TensorTypeAnalysis.class.getName());
 
   /**
-   * A reshape whose input has a different number of elements than its target shape. Reported
-   * through {@link com.ibm.wala.cast.python.ml.client.PythonTensorAnalysisEngine#getErrors()}.
+   * An error an operation's precondition reports for a member of its input (wala/ML#1393): the
+   * input's offending type, where the operation is, and where its input is defined. Reported
+   * through {@link com.ibm.wala.cast.python.ml.client.PythonTensorAnalysisEngine#getErrors()}. A
+   * kind of error supplies only its message, its severity and any suggested fix.
    */
-  public static class ReshapeError implements AnalysisError {
-    ReshapeError(TensorType from, TensorType to, Position pos, Position definer) {
-      this.definer = definer;
+  public abstract static class OperationError implements AnalysisError {
+    final TensorType from;
+    final Position pos, definer;
+
+    OperationError(TensorType from, Position pos, Position definer) {
       this.from = from;
-      this.to = to;
       this.pos = pos;
+      this.definer = definer;
     }
 
-    TensorType from, to;
-    Position pos, definer;
-
     /**
-     * The type of the reshaped input.
+     * The type of the input member the operation rejects.
      *
      * @return The input's type.
      */
     public TensorType from() {
       return from;
+    }
+
+    @Override
+    public Iterable<Pair<Position, String>> related() {
+      return Collections.singleton(Pair.make(definer, "definition"));
+    }
+
+    @Override
+    public Position position() {
+      return pos;
+    }
+
+    @Override
+    public String toString() {
+      return toString(false);
+    }
+
+    @Override
+    public String source() {
+      return "Ariadne";
+    }
+  }
+
+  /** A reshape whose input has a different number of elements than its target shape. */
+  public static class ReshapeError extends OperationError {
+    final TensorType to;
+
+    ReshapeError(TensorType from, TensorType to, Position pos, Position definer) {
+      super(from, pos, definer);
+      this.to = to;
     }
 
     /**
@@ -90,20 +121,6 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       return to;
     }
 
-    public Iterable<Pair<Position, String>> related() {
-      return Collections.singleton(Pair.make(definer, "definition"));
-    }
-
-    @Override
-    public Position position() {
-      return pos;
-    }
-
-    @Override
-    public String toString() {
-      return toString(false);
-    }
-
     @Override
     public String toString(boolean useMarkdown) {
       return "Cannot reshape " + from.toCString(useMarkdown) + " to " + to.toCString(useMarkdown);
@@ -113,37 +130,15 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
     public DiagnosticSeverity severity() {
       return DiagnosticSeverity.Warning;
     }
-
-    @Override
-    public String source() {
-      return "Ariadne";
-    }
   }
 
-  /**
-   * A convolution of an input whose rank is not the convolution's. Reported through {@link
-   * com.ibm.wala.cast.python.ml.client.PythonTensorAnalysisEngine#getErrors()}.
-   */
-  public static class ConvError implements AnalysisError {
+  /** A convolution of an input whose rank is not the convolution's. */
+  public static class ConvError extends OperationError {
+    final int dims;
+
     ConvError(TensorType from, int dims, Position pos, Position definer) {
-      this.definer = definer;
-      this.from = from;
+      super(from, pos, definer);
       this.dims = dims;
-      this.pos = pos;
-    }
-
-    Position definer;
-    TensorType from;
-    int dims;
-    Position pos;
-
-    /**
-     * The type of the convolved input.
-     *
-     * @return The input's type.
-     */
-    public TensorType from() {
-      return from;
     }
 
     /**
@@ -154,20 +149,6 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
      */
     public int dimensions() {
       return dims;
-    }
-
-    public Iterable<Pair<Position, String>> related() {
-      return Collections.singleton(Pair.make(definer, "definition"));
-    }
-
-    @Override
-    public String toString() {
-      return toString(false);
-    }
-
-    @Override
-    public Position position() {
-      return pos;
     }
 
     private String checkReshape() {
@@ -223,11 +204,53 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
     public DiagnosticSeverity severity() {
       return DiagnosticSeverity.Error;
     }
+  }
 
-    @Override
-    public String source() {
-      return "Ariadne";
+  /**
+   * The position of the operation that defines a value, where an error about it is reported.
+   *
+   * @param pk The value.
+   * @return The position, or {@code null} where it has none.
+   */
+  static Position getTargetPos(PointerKey pk) {
+    if (pk instanceof LocalPointerKey) {
+      LocalPointerKey lpk = (LocalPointerKey) pk;
+      DefUse du = lpk.getNode().getDU();
+      SSAInstruction inst = du.getDef(lpk.getValueNumber());
+      if (lpk.getNode().getMethod() instanceof AstMethod) {
+        return ((AstMethod) lpk.getNode().getMethod())
+            .debugInfo()
+            .getOperandPosition(inst.iIndex(), 1);
+      }
     }
+
+    return null;
+  }
+
+  /**
+   * The position of the definition of the input of the operation that defines a value.
+   *
+   * @param pk The value.
+   * @return The position, or {@code null} where it has none.
+   */
+  static Position getTargetDef(PointerKey pk) {
+    if (pk instanceof LocalPointerKey) {
+      LocalPointerKey lpk = (LocalPointerKey) pk;
+      DefUse du = lpk.getNode().getDU();
+      SSAInstruction inst = du.getDef(lpk.getValueNumber());
+      if (lpk.getNode().getMethod() instanceof AstMethod) {
+        SSAInstruction def = du.getDef(inst.getUse(1));
+        // A synthesized definition (e.g. a constructor-injected trampoline wire or a phi)
+        // has a negative instruction index and no source position.
+        if (def != null && def.iIndex() >= 0) {
+          return ((AstMethod) lpk.getNode().getMethod())
+              .debugInfo()
+              .getInstructionPosition(def.iIndex());
+        }
+      }
+    }
+
+    return null;
   }
 
   /**
@@ -1153,41 +1176,6 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
           getTransferFunctionProvider() {
         return new ITransferFunctionProvider<PointsToSetVariable, TensorVariable>() {
 
-          private Position getTargetPos(PointerKey pk) {
-            if (pk instanceof LocalPointerKey) {
-              LocalPointerKey lpk = (LocalPointerKey) pk;
-              DefUse du = lpk.getNode().getDU();
-              SSAInstruction inst = du.getDef(lpk.getValueNumber());
-              if (lpk.getNode().getMethod() instanceof AstMethod) {
-                return ((AstMethod) lpk.getNode().getMethod())
-                    .debugInfo()
-                    .getOperandPosition(inst.iIndex(), 1);
-              }
-            }
-
-            return null;
-          }
-
-          private Position getTargetDef(PointerKey pk) {
-            if (pk instanceof LocalPointerKey) {
-              LocalPointerKey lpk = (LocalPointerKey) pk;
-              DefUse du = lpk.getNode().getDU();
-              SSAInstruction inst = du.getDef(lpk.getValueNumber());
-              if (lpk.getNode().getMethod() instanceof AstMethod) {
-                SSAInstruction def = du.getDef(inst.getUse(1));
-                // A synthesized definition (e.g. a constructor-injected trampoline wire or a phi)
-                // has a negative instruction index and no source position.
-                if (def != null && def.iIndex() >= 0) {
-                  return ((AstMethod) lpk.getNode().getMethod())
-                      .debugInfo()
-                      .getInstructionPosition(def.iIndex());
-                }
-              }
-            }
-
-            return null;
-          }
-
           final class SetShapeOp extends UnaryOperator<TensorVariable> {
             private final Set<TensorType> setShapeTo;
 
@@ -1755,38 +1743,63 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
             }
           }
 
-          final class ConvOp extends UnaryOperator<TensorVariable> {
-            private final PointsToSetVariable v;
-            private final int dimensions;
+          /**
+           * The transfer of an operation whose precondition is checked on each member of its input
+           * (wala/ML#1393). A check transfers a member to the destination, or reports an error at
+           * the destination. Every operation checked here is a TensorFlow operation, so its result
+           * is TensorFlow-origin whatever produced the input (wala/ML#724), plus the input's
+           * provenance markers: the operation applied to a Keras symbolic tensor yields one
+           * (wala/ML#1101).
+           */
+          abstract class PreconditionOp extends UnaryOperator<TensorVariable> {
+            final PointsToSetVariable v;
 
-            public ConvOp(int dimensions, PointsToSetVariable v) {
+            PreconditionOp(PointsToSetVariable v) {
               this.v = v;
-              this.dimensions = dimensions;
+            }
+
+            /**
+             * Transfers one member of the input, reporting an error where it fails the operation's
+             * precondition.
+             *
+             * @param lhs The destination.
+             * @param member The input member.
+             * @return Whether the destination changed.
+             */
+            abstract boolean transfer(TensorVariable lhs, TensorType member);
+
+            /**
+             * The position of the operation, where its error is reported.
+             *
+             * @return The position, or {@code null} where it has none.
+             */
+            Position position() {
+              return getTargetPos(v.getPointerKey());
+            }
+
+            /**
+             * The position of the definition of the operation's input.
+             *
+             * @return The position, or {@code null} where it has none.
+             */
+            Position definer() {
+              return getTargetDef(v.getPointerKey());
+            }
+
+            /**
+             * Reports an error at the destination.
+             *
+             * @param error The error.
+             */
+            void report(AnalysisError error) {
+              errorLog.put(v.getPointerKey(), error);
             }
 
             @Override
             public byte evaluate(TensorVariable lhs, TensorVariable rhs) {
               boolean changed = false;
               if (rhs != null && rhs.state != null) {
-                for (TensorType t : rhs.state) {
-                  int dims = 0;
-                  for (Dimension<?> d : t) {
-                    if (d != null) {
-                      dims++;
-                    }
-                  }
-                  if (dims == dimensions + 2) {
-                    changed |= lhs.state.add(t);
-                  } else {
-                    Position pos = getTargetPos(v.getPointerKey());
-                    errorLog.put(
-                        v.getPointerKey(),
-                        new ConvError(t, dimensions, pos, getTargetDef(v.getPointerKey())));
-                  }
-                }
-                // A convolution is a TensorFlow operation; its result is TensorFlow-origin
-                // whatever produced the input (wala/ML#724), plus the input's provenance markers:
-                // the operation applied to a Keras symbolic tensor yields one (wala/ML#1101).
+                for (TensorType t : rhs.state) changed |= transfer(lhs, t);
                 changed |= lhs.origins.add(TensorOrigin.TENSORFLOW);
                 changed |= crossMarkers(lhs, rhs);
               }
@@ -1795,6 +1808,28 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
               // wala/ML#758) would hold the pin's output stale at whatever the predecessor carried
               // first. The transfer only adds members, so re-evaluation is monotone.
               return changed ? CHANGED : NOT_CHANGED;
+            }
+          }
+
+          final class ConvOp extends PreconditionOp {
+            private final int dimensions;
+
+            public ConvOp(int dimensions, PointsToSetVariable v) {
+              super(v);
+              this.dimensions = dimensions;
+            }
+
+            @Override
+            boolean transfer(TensorVariable lhs, TensorType t) {
+              int dims = 0;
+              for (Dimension<?> d : t) {
+                if (d != null) {
+                  dims++;
+                }
+              }
+              if (dims == dimensions + 2) return lhs.state.add(t);
+              report(new ConvError(t, dimensions, position(), definer()));
+              return false;
             }
 
             @Override
@@ -1813,93 +1848,76 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
             }
           }
 
-          final class ReshapeOp extends UnaryOperator<TensorVariable> {
+          final class ReshapeOp extends PreconditionOp {
             private final Set<TensorType> reshapeTos;
-            private final PointsToSetVariable v;
 
             public ReshapeOp(Set<TensorType> reshapeTos, PointsToSetVariable v) {
-              this.v = v;
+              super(v);
               this.reshapeTos = reshapeTos;
             }
 
             @Override
-            public byte evaluate(TensorVariable lhs, TensorVariable rhs) {
+            boolean transfer(TensorVariable lhs, TensorType t) {
               boolean changed = false;
-              if (rhs != null && rhs.state != null) {
-                for (TensorType t : rhs.state) {
-                  // The target carries one pinned member per resolved shape possibility
-                  // (wala/ML#748); each incoming member is reshaped against every one, and a
-                  // mismatch is only an error when no target agrees.
-                  boolean anyTargetAgrees = false;
+              // The target carries one pinned member per resolved shape possibility
+              // (wala/ML#748); each incoming member is reshaped against every one, and a
+              // mismatch is only an error when no target agrees.
+              boolean anyTargetAgrees = false;
 
-                  for (TensorType reshapeTo : reshapeTos) {
-                    int ssz = reshapeTo.symbolicDims();
-                    int csz = reshapeTo.concreteSize();
-                    TensorType newType = reshapeTo;
-                    // If there is exactly one dynamic dimension (symbolic), try to resolve it by
-                    // comparing the total size of the input tensor with the concrete size of the
-                    // target shape.
-                    if (ssz == 1 && t.symbolicDims() == 0 && t.concreteSize() != -1) {
-                      int totalSize = t.concreteSize();
-                      int partialSize = 1;
-                      for (Dimension<?> d : reshapeTo.getDims()) {
-                        if (d instanceof NumericDim) {
-                          partialSize *= ((NumericDim) d).value();
-                        }
-                      }
+              for (TensorType reshapeTo : reshapeTos) {
+                int ssz = reshapeTo.symbolicDims();
+                int csz = reshapeTo.concreteSize();
+                TensorType newType = reshapeTo;
+                // If there is exactly one dynamic dimension (symbolic), try to resolve it by
+                // comparing the total size of the input tensor with the concrete size of the
+                // target shape.
+                if (ssz == 1 && t.symbolicDims() == 0 && t.concreteSize() != -1) {
+                  int totalSize = t.concreteSize();
+                  int partialSize = 1;
+                  for (Dimension<?> d : reshapeTo.getDims()) {
+                    if (d instanceof NumericDim) {
+                      partialSize *= ((NumericDim) d).value();
+                    }
+                  }
 
-                      if (partialSize > 0 && totalSize % partialSize == 0) {
-                        int missingDim = totalSize / partialSize;
-                        List<Dimension<?>> newDims = new ArrayList<>();
-                        for (Dimension<?> d : reshapeTo.getDims()) {
-                          if (d instanceof SymbolicDim) {
-                            newDims.add(new NumericDim(missingDim));
-                          } else {
-                            newDims.add(d);
-                          }
-                        }
-                        // Use the source tensor's cell type to ensure precision in the reshaped
-                        // type.
-                        newType = new TensorType(t.getCellType(), newDims);
+                  if (partialSize > 0 && totalSize % partialSize == 0) {
+                    int missingDim = totalSize / partialSize;
+                    List<Dimension<?>> newDims = new ArrayList<>();
+                    for (Dimension<?> d : reshapeTo.getDims()) {
+                      if (d instanceof SymbolicDim) {
+                        newDims.add(new NumericDim(missingDim));
                       } else {
-                        newType = new TensorType(t.getCellType(), reshapeTo.getDims());
+                        newDims.add(d);
                       }
-                    } else {
-                      newType = new TensorType(t.getCellType(), reshapeTo.getDims());
                     }
-
-                    // Process the reshape normally regardless of whether there is a shape mismatch
-                    // so that tensor type propagation continues. The shape may be inaccurate, but
-                    // users can inspect the error messages to find out about it. See
-                    // https://github.com/wala/ML/issues/195.
-                    if (lhs.state == null) {
-                      lhs.state = HashSetFactory.make();
-                    }
-                    changed |= lhs.state.add(newType);
-
-                    if (t.symbolicDims() == ssz && t.concreteSize() == csz) anyTargetAgrees = true;
+                    // Use the source tensor's cell type to ensure precision in the reshaped
+                    // type.
+                    newType = new TensorType(t.getCellType(), newDims);
+                  } else {
+                    newType = new TensorType(t.getCellType(), reshapeTo.getDims());
                   }
-
-                  if (!anyTargetAgrees && !reshapeTos.isEmpty()) {
-                    Position pos = getTargetPos(v.getPointerKey());
-                    assert pos != null;
-                    errorLog.put(
-                        v.getPointerKey(),
-                        new ReshapeError(
-                            t, reshapeTos.iterator().next(), pos, getTargetDef(v.getPointerKey())));
-                  }
+                } else {
+                  newType = new TensorType(t.getCellType(), reshapeTo.getDims());
                 }
-                // `tf.reshape` is a TensorFlow operation; its result is TensorFlow-origin
-                // whatever produced the input (wala/ML#724), plus the input's provenance markers:
-                // the operation applied to a Keras symbolic tensor yields one (wala/ML#1101).
-                changed |= lhs.origins.add(TensorOrigin.TENSORFLOW);
-                changed |= crossMarkers(lhs, rhs);
+
+                // Process the reshape normally regardless of whether there is a shape mismatch
+                // so that tensor type propagation continues. The shape may be inaccurate, but
+                // users can inspect the error messages to find out about it. See
+                // https://github.com/wala/ML/issues/195.
+                if (lhs.state == null) {
+                  lhs.state = HashSetFactory.make();
+                }
+                changed |= lhs.state.add(newType);
+
+                if (t.symbolicDims() == ssz && t.concreteSize() == csz) anyTargetAgrees = true;
               }
-              // Never FIXED: the composition consumes the predecessor's members, so an edge fixed
-              // on an early evaluation (e.g. against a suppressed seed whose feed delivers later,
-              // wala/ML#758) would hold the pin's output stale at whatever the predecessor carried
-              // first. The transfer only adds members, so re-evaluation is monotone.
-              return changed ? CHANGED : NOT_CHANGED;
+
+              if (!anyTargetAgrees && !reshapeTos.isEmpty()) {
+                Position pos = position();
+                assert pos != null;
+                report(new ReshapeError(t, reshapeTos.iterator().next(), pos, definer()));
+              }
+              return changed;
             }
 
             @Override
