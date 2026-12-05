@@ -3896,6 +3896,47 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     }
   }
 
+  /**
+   * The input argument of each call of a convolution, by the call's result (<a
+   * href="https://github.com/wala/ML/issues/1396">wala/ML#1396</a>): the first positional argument,
+   * or the keyword {@code input} ({@code tf.nn}) or {@code inputs} ({@code tf.layers}). A call
+   * whose input cannot be located, behind a starred argument, is left out.
+   *
+   * @param op The convolution's summary.
+   * @param builder The {@link PropagationCallGraphBuilder} whose call graph resolves the calls.
+   * @return The input variables of each call, by the call's result variable.
+   */
+  private Map<PointsToSetVariable, Set<PointsToSetVariable>> getConvolutionInputs(
+      MethodReference op, PropagationCallGraphBuilder builder) {
+    Map<PointsToSetVariable, Set<PointsToSetVariable>> inputs = HashMapFactory.make();
+    HeapModel heapModel = builder.getPointerAnalysis().getHeapModel();
+    PropagationSystem system = builder.getPropagationSystem();
+    getSourceCalls(
+        op,
+        builder,
+        (CGNode src, SSAAbstractInvokeInstruction call) -> {
+          if (!(call instanceof PythonInvokeInstruction invoke)) return;
+          int input = -1;
+          if (invoke.isPositionalSlotStarred(1)) return;
+          if (invoke.getNumberOfPositionalParameters() > 1) input = invoke.getUse(1);
+          else
+            for (String name : List.of("input", "inputs"))
+              if (invoke.getKeywords().contains(name)) {
+                input = invoke.getUse(name);
+                break;
+              }
+          if (input < 0) return;
+          PointerKey result = heapModel.getPointerKeyForLocal(src, call.getDef());
+          PointerKey argument = heapModel.getPointerKeyForLocal(src, input);
+          // An implicit key has no explicit dataflow variable (wala/ML#573).
+          if (system.isImplicit(result) || system.isImplicit(argument)) return;
+          inputs
+              .computeIfAbsent(system.findOrCreatePointsToSet(result), k -> HashSetFactory.make())
+              .add(system.findOrCreatePointsToSet(argument));
+        });
+    return inputs;
+  }
+
   private Set<PointsToSetVariable> getKeysDefinedByCall(
       MethodReference op, PropagationCallGraphBuilder builder) {
     Set<PointsToSetVariable> lvals = HashSetFactory.make();
@@ -5663,6 +5704,12 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
 
       Set<PointsToSetVariable> conv3ds = getKeysDefinedByCall(conv3d, builder);
 
+      Map<PointsToSetVariable, Set<PointsToSetVariable>> conv2dInputs =
+          getConvolutionInputs(conv2d, builder);
+
+      Map<PointsToSetVariable, Set<PointsToSetVariable>> conv3dInputs =
+          getConvolutionInputs(conv3d, builder);
+
       // Detect enumerate-first-field reads (the `step` slot of `for step, x in enumerate(...)`) and
       // pin their tensor-type state to empty via a `DropOp` edge transfer. Without this, the
       // PA assignment graph leaks the underlying dataset's field-0 tensor type into the integer
@@ -6178,6 +6225,11 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       // and continue the (monotone) fixpoint so the restored members propagate (wala/ML#736).
       if (tt.restoreUnfedSeeds(suppressedSeeds, suppressedOrigins))
         tt.solve(new NullProgressMonitor());
+
+      // A convolution allocates its result, so its input's rank is checked on the input's solved
+      // state, before any None member is added (wala/ML#1396).
+      tt.reportConvolutionInputs(conv2dInputs, 2, errorLog);
+      tt.reportConvolutionInputs(conv3dInputs, 3, errorLog);
 
       // A parameter's types are all the parameter receives only when a None that reaches it is
       // among them (wala/ML#1040).

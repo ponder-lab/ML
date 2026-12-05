@@ -1,5 +1,6 @@
 package com.ibm.wala.cast.python.ml.test;
 
+import static org.eclipse.lsp4j.DiagnosticSeverity.Error;
 import static org.eclipse.lsp4j.DiagnosticSeverity.Warning;
 
 import com.ibm.wala.cast.python.client.PythonAnalysisEngine;
@@ -20,10 +21,9 @@ public class TestTensorflowModel extends TestPythonMLCallGraphShape {
   /**
    * The reshape of the flat MNIST images to {@code [-1, 11, 28, 1]} at line 41 of {@code
    * buggy_convolutional_network.py} is reported, as a warning (<a
-   * href="https://github.com/wala/ML/issues/1392">wala/ML#1392</a>).
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1396; once the convolution check reads the input
-   * again, the {@code tf.layers.conv2d} of the same flat images at line 58 is reported too.
+   * href="https://github.com/wala/ML/issues/1392">wala/ML#1392</a>), and so is the {@code
+   * tf.layers.conv2d} of the same flat images at line 58, as an error (<a
+   * href="https://github.com/wala/ML/issues/1396">wala/ML#1396</a>).
    */
   @Test
   public void testBuggyConvolutionalNetworkErrors()
@@ -33,7 +33,12 @@ public class TestTensorflowModel extends TestPythonMLCallGraphShape {
         "conv_net",
         Set.of(
             new ExpectedError(
-                41, Warning, "Cannot reshape float32[n][28 * 28] to float32[?][11][28][1]")));
+                41, Warning, "Cannot reshape float32[n][28 * 28] to float32[?][11][28][1]"),
+            new ExpectedError(
+                58,
+                Error,
+                "Bad type to convolve float32[n][28 * 28], needs 4 dimensions (possible fix:"
+                    + " tf.reshape(xxx, [-1, 28, 28, 1]))")));
   }
 
   @Test

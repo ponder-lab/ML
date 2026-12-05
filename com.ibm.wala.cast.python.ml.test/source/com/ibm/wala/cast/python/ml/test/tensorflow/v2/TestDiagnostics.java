@@ -1,5 +1,6 @@
 package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
 
+import static org.eclipse.lsp4j.DiagnosticSeverity.Error;
 import static org.eclipse.lsp4j.DiagnosticSeverity.Warning;
 
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
@@ -52,14 +53,20 @@ public class TestDiagnostics extends AbstractTensorTest {
   }
 
   /**
-   * A 2D convolution of a rank-3 input fails, but nothing is reported.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1396; once the convolution check reads the input
-   * again, this reports a convolution error at line 8.
+   * A 2D convolution of a rank-3 input is reported, as an error at its input (<a
+   * href="https://github.com/wala/ML/issues/1396">wala/ML#1396</a>).
    */
   @Test
   public void testConv2DMismatch() throws ClassHierarchyException, CancelException, IOException {
-    testErrors("tf2_test_conv2d_error.py", "conv2d_rank3", Set.of());
+    testErrors(
+        "tf2_test_conv2d_error.py",
+        "conv2d_rank3",
+        Set.of(
+            new ExpectedError(
+                8,
+                Error,
+                "Bad type to convolve float32[5][5][1], needs 4 dimensions (possible fix:"
+                    + " tf.reshape(tf.ones([5, 5, 1]), [5, 5, 1, 1]))")));
   }
 
   /** A 2D convolution of a rank-4 input reports nothing. */
@@ -69,14 +76,20 @@ public class TestDiagnostics extends AbstractTensorTest {
   }
 
   /**
-   * A 3D convolution of a rank-4 input fails, but nothing is reported.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1396; once the convolution check reads the input
-   * again, this reports a convolution error at line 8.
+   * A 3D convolution of a rank-4 input is reported, as an error at its input, on the call's second
+   * line (<a href="https://github.com/wala/ML/issues/1396">wala/ML#1396</a>).
    */
   @Test
   public void testConv3DMismatch() throws ClassHierarchyException, CancelException, IOException {
-    testErrors("tf2_test_conv3d_error.py", "conv3d_rank4", Set.of());
+    testErrors(
+        "tf2_test_conv3d_error.py",
+        "conv3d_rank4",
+        Set.of(
+            new ExpectedError(
+                9,
+                Error,
+                "Bad type to convolve float32[4][4][4][1], needs 5 dimensions (possible fix:"
+                    + " tf.reshape(tf.ones([4, 4, 4, 1]), [4, 4, 4, 1, 1]))")));
   }
 
   /** A 3D convolution of a rank-5 input reports nothing. */

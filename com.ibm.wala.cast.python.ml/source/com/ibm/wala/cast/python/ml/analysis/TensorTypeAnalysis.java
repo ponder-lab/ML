@@ -1073,6 +1073,54 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
     }
   }
 
+  /**
+   * The position of the first operand of the instruction defining a local, such as a call's first
+   * argument.
+   *
+   * @param pk The local's pointer key.
+   * @return The position, or {@code null} for a key that is no local of a source method.
+   */
+  private static Position getTargetPos(PointerKey pk) {
+    if (pk instanceof LocalPointerKey) {
+      LocalPointerKey lpk = (LocalPointerKey) pk;
+      DefUse du = lpk.getNode().getDU();
+      SSAInstruction inst = du.getDef(lpk.getValueNumber());
+      if (lpk.getNode().getMethod() instanceof AstMethod) {
+        return ((AstMethod) lpk.getNode().getMethod())
+            .debugInfo()
+            .getOperandPosition(inst.iIndex(), 1);
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * The position of the definition of the first operand of the instruction defining a local.
+   *
+   * @param pk The local's pointer key.
+   * @return The position, or {@code null} when it has none.
+   */
+  private static Position getTargetDef(PointerKey pk) {
+    if (pk instanceof LocalPointerKey) {
+      LocalPointerKey lpk = (LocalPointerKey) pk;
+      DefUse du = lpk.getNode().getDU();
+      SSAInstruction inst = du.getDef(lpk.getValueNumber());
+      if (lpk.getNode().getMethod() instanceof AstMethod) {
+        SSAInstruction def = du.getDef(inst.getUse(1));
+        // A synthesized definition (e.g. a constructor-injected trampoline wire or a phi)
+        // has a negative instruction index and no source position.
+        if (def != null && def.iIndex() >= 0) {
+          return ((AstMethod) lpk.getNode().getMethod())
+              .debugInfo()
+              .getInstructionPosition(def.iIndex());
+        }
+      }
+    }
+
+    return null;
+  }
+
   private static IKilldallFramework<PointsToSetVariable, TensorVariable> createProblem(
       Graph<PointsToSetVariable> G,
       Map<PointsToSetVariable, Set<TensorType>> reshapeNodes,
@@ -1107,41 +1155,6 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       public ITransferFunctionProvider<PointsToSetVariable, TensorVariable>
           getTransferFunctionProvider() {
         return new ITransferFunctionProvider<PointsToSetVariable, TensorVariable>() {
-
-          private Position getTargetPos(PointerKey pk) {
-            if (pk instanceof LocalPointerKey) {
-              LocalPointerKey lpk = (LocalPointerKey) pk;
-              DefUse du = lpk.getNode().getDU();
-              SSAInstruction inst = du.getDef(lpk.getValueNumber());
-              if (lpk.getNode().getMethod() instanceof AstMethod) {
-                return ((AstMethod) lpk.getNode().getMethod())
-                    .debugInfo()
-                    .getOperandPosition(inst.iIndex(), 1);
-              }
-            }
-
-            return null;
-          }
-
-          private Position getTargetDef(PointerKey pk) {
-            if (pk instanceof LocalPointerKey) {
-              LocalPointerKey lpk = (LocalPointerKey) pk;
-              DefUse du = lpk.getNode().getDU();
-              SSAInstruction inst = du.getDef(lpk.getValueNumber());
-              if (lpk.getNode().getMethod() instanceof AstMethod) {
-                SSAInstruction def = du.getDef(inst.getUse(1));
-                // A synthesized definition (e.g. a constructor-injected trampoline wire or a phi)
-                // has a negative instruction index and no source position.
-                if (def != null && def.iIndex() >= 0) {
-                  return ((AstMethod) lpk.getNode().getMethod())
-                      .debugInfo()
-                      .getInstructionPosition(def.iIndex());
-                }
-              }
-            }
-
-            return null;
-          }
 
           final class SetShapeOp extends UnaryOperator<TensorVariable> {
             private final Set<TensorType> setShapeTo;
@@ -2473,6 +2486,37 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
   public Set<TensorType> getOutState(PointsToSetVariable variable) {
     TensorVariable out = getOut(variable);
     return out == null ? null : out.state;
+  }
+
+  /**
+   * Reports each convolution whose input may have a rank other than the convolution's, {@code
+   * dimensions + 2}, after a solve (<a
+   * href="https://github.com/wala/ML/issues/1396">wala/ML#1396</a>). A convolution allocates its
+   * result, so no dataflow from the input reaches the result's node transfer, and the input's own
+   * solved state is what is checked. A member of unknown rank is not reported.
+   *
+   * @param inputs The input variables of each convolution call, by the call's result variable.
+   * @param dimensions The convolution's number of spatial dimensions.
+   * @param errorLog The errors, keyed by the result each is reported at.
+   */
+  public void reportConvolutionInputs(
+      Map<PointsToSetVariable, Set<PointsToSetVariable>> inputs,
+      int dimensions,
+      Map<PointerKey, AnalysisError> errorLog) {
+    for (Map.Entry<PointsToSetVariable, Set<PointsToSetVariable>> call : inputs.entrySet())
+      for (PointsToSetVariable input : call.getValue()) {
+        Set<TensorType> state = getOutState(input);
+        if (state == null) continue;
+        for (TensorType t : state) {
+          if (t.getDims() == null) continue;
+          int rank = 0;
+          for (Dimension<?> d : t) if (d != null) rank++;
+          if (rank == dimensions + 2) continue;
+          PointerKey result = call.getKey().getPointerKey();
+          errorLog.put(
+              result, new ConvError(t, dimensions, getTargetPos(result), getTargetDef(result)));
+        }
+      }
   }
 
   /**
