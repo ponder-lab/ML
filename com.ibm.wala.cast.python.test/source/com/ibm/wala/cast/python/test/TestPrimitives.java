@@ -197,16 +197,108 @@ public class TestPrimitives extends TestJythonCallGraphShape {
     expected.put("max_parameters", Set.of("4", "7"));
     // The loop's initial `0` and each list's length.
     expected.put("max_accumulated", Set.of("0", "1", "2"));
-    // TODO: https://github.com/wala/ML/issues/1129; a call with one positional argument still
-    // returns nothing, where it returns one of the argument's elements or the `default`.
-    expected.put("max_list", Set.of());
-    expected.put("min_tuple", Set.of());
+    // TODO: https://github.com/wala/ML/issues/1129; a call with one positional argument returns one
+    // of the argument's elements, but not the `default`.
+    expected.put("max_list", Set.of("1", "6"));
+    expected.put("min_tuple", Set.of("10", "12"));
     expected.put("max_default", Set.of());
-    expected.put("max_key", Set.of());
+    expected.put("max_key", Set.of("-11", "1"));
     // TODO: https://github.com/wala/ML/issues/1129; a call with a starred argument still returns
     // nothing, where it returns `1`, `8` or `2`. Joined by slot, it read `1` and `8` alone.
     expected.put("max_starred", Set.of());
     assertEquals(expected, pointees);
+  }
+
+  /**
+   * A call to {@code tuple} points to a tuple of its argument's elements: a list's elements, a
+   * dict's keys, and what a class's iteration protocol yields. The builtin had no summary, so the
+   * call reached nothing and its result pointed to nothing (<a
+   * href="https://github.com/wala/ML/issues/1129">wala/ML#1129</a>). Each {@code sink_*} function
+   * in {@code tuple1.py} is read for what its parameter points to, as in {@link #testMinMax}.
+   */
+  @Test
+  public void testTuple()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    PythonAnalysisEngine<?> engine = makeEngine("tuple1.py");
+    SSAPropagationCallGraphBuilder builder =
+        (SSAPropagationCallGraphBuilder) engine.defaultCallGraphBuilder();
+    CallGraph CG = builder.makeCallGraph(builder.getOptions());
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    Map<String, Set<String>> pointees = new TreeMap<>();
+    for (String sink : List.of("tuple_list", "tuple_dict", "tuple_iterated")) {
+      Set<String> values = new TreeSet<>();
+      Collection<CGNode> nodes = getNodes(CG, "script tuple1.py/sink_" + sink);
+      // An unreached sink would read as an empty set, so its presence is asserted.
+      assertFalse("sink_" + sink + " is unreached", nodes.isEmpty());
+      for (CGNode node : nodes)
+        // The parameter is value number 2; value number 1 is the function object.
+        for (InstanceKey ik : pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, 2)))
+          values.add(
+              ik instanceof ConstantKey
+                  ? String.valueOf(((ConstantKey<?>) ik).getValue())
+                  : ik.concreteType().getName().toString());
+      pointees.put(sink, values);
+    }
+    Map<String, Set<String>> expected = new TreeMap<>();
+    expected.put("tuple_list", Set.of("3", "4"));
+    expected.put("tuple_dict", Set.of("a"));
+    // The counter `__next__` decrements, which has no literal value.
+    expected.put("tuple_iterated", Set.of("Lint"));
+    assertEquals(expected, pointees);
+  }
+
+  /**
+   * A call to {@code any} iterates its argument and points to a Boolean. The builtin had no
+   * summary, so the call reached nothing, iterated nothing and pointed to nothing (<a
+   * href="https://github.com/wala/ML/issues/1129">wala/ML#1129</a>). The iteration is read off the
+   * call graph: {@code any1.py} calls {@code Flags.__next__} only through {@code any}.
+   */
+  @Test
+  public void testAny()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    testIteratingBuiltin("any");
+  }
+
+  /**
+   * A call to {@code all} iterates its argument and points to a Boolean, as {@link #testAny}
+   * describes for {@code any} (<a href="https://github.com/wala/ML/issues/1129">wala/ML#1129</a>).
+   */
+  @Test
+  public void testAll()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    testIteratingBuiltin("all");
+  }
+
+  /**
+   * Checks a builtin that iterates its argument and returns a Boolean, over the fixture {@code
+   * <name>1.py}: its {@code sink_<name>} parameter points to a Boolean, and {@code Flags.__next__},
+   * which only the builtin's call iterates, is reached.
+   *
+   * @param name The builtin's name.
+   */
+  private void testIteratingBuiltin(String name)
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    String file = name + "1.py";
+    PythonAnalysisEngine<?> engine = makeEngine(file);
+    SSAPropagationCallGraphBuilder builder =
+        (SSAPropagationCallGraphBuilder) engine.defaultCallGraphBuilder();
+    CallGraph CG = builder.makeCallGraph(builder.getOptions());
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    Set<String> values = new TreeSet<>();
+    Collection<CGNode> nodes = getNodes(CG, "script " + file + "/sink_" + name);
+    // An unreached sink would read as an empty set, so its presence is asserted.
+    assertFalse("sink_" + name + " is unreached", nodes.isEmpty());
+    for (CGNode node : nodes)
+      // The parameter is value number 2; value number 1 is the function object.
+      for (InstanceKey ik : pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, 2)))
+        values.add(
+            ik instanceof ConstantKey
+                ? String.valueOf(((ConstantKey<?>) ik).getValue())
+                : ik.concreteType().getName().toString());
+    assertEquals(Set.of("Lbool"), values);
+    assertFalse(
+        "Flags.__next__ is unreached",
+        getNodes(CG, "script " + file + "/Flags/__next__").isEmpty());
   }
 
   /**

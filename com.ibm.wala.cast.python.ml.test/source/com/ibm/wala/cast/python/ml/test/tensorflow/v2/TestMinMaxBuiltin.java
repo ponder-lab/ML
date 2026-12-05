@@ -24,13 +24,8 @@ public class TestMinMaxBuiltin extends AbstractTensorTest {
     test(FILE, "scale_candidate", 1, 2, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
   }
 
-  /**
-   * Given a list of tensors, the result is one of the list's tensors.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1129; the call with one positional argument still
-   * returns nothing.
-   */
-  @Test(expected = AssertionError.class)
+  /** Given a list of tensors, the result is one of the list's tensors. */
+  @Test
   public void testListed() throws ClassHierarchyException, CancelException, IOException {
     test(FILE, "scale_listed", 1, 2, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
   }
@@ -38,9 +33,8 @@ public class TestMinMaxBuiltin extends AbstractTensorTest {
   /**
    * Over a rank-1 tensor, the result is a scalar of the tensor's dtype.
    *
-   * <p>TODO: https://github.com/wala/ML/issues/1129; the call with one positional argument still
-   * returns nothing. Reading the argument's elements in the summary is not enough: an element read
-   * off a tensor reads as the tensor itself, so the result would have the tensor's shape.
+   * <p>TODO: https://github.com/wala/ML/issues/1129; the call still returns nothing: the summary
+   * reads no element off a tensor, whose rows are not modeled as its elements.
    */
   @Test(expected = AssertionError.class)
   public void testElement() throws ClassHierarchyException, CancelException, IOException {

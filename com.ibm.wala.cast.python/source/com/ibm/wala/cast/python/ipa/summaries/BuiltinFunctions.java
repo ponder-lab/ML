@@ -264,48 +264,146 @@ public class BuiltinFunctions {
   }
 
   /**
-   * Builds the summary for {@code list}: a freshly-allocated list whose elements are the elements
-   * of the argument, read the way {@link #reversedSummary} reads them. Iterating or subscripting
-   * the result then reads the argument's elements, so {@code list(zip(xs, ys))[0]} is a tuple
-   * {@code zip} built and {@code list(t)} over a tuple {@code t} holds {@code t}'s fields. Before,
-   * {@code list} returned a fresh, empty list and every value flowing through it was lost (<a
-   * href="https://github.com/wala/ML/issues/1102">wala/ML#1102</a>).
+   * Builds the summary for {@code list} or {@code tuple}: a freshly-allocated container of the
+   * given type whose elements are the elements of the argument, read by {@link #copyElements}.
+   * Iterating or subscripting the result then reads the argument's elements, so {@code list(zip(xs,
+   * ys))[0]} is a tuple {@code zip} built and {@code list(t)} over a tuple {@code t} holds {@code
+   * t}'s fields. Before, {@code list} returned a fresh, empty list and every value flowing through
+   * it was lost (<a href="https://github.com/wala/ML/issues/1102">wala/ML#1102</a>), and {@code
+   * tuple} had no summary, so its call reached nothing (<a
+   * href="https://github.com/wala/ML/issues/1129">wala/ML#1129</a>).
    *
    * <p>The elements are written under {@link
    * PythonSSAPropagationCallGraphBuilder#LIST_APPEND_CONTENTS_FIELD}, the order-free property an
    * appended or comprehension-built list keeps its elements in (wala/ML#773), rather than under the
    * index 0 the {@code reversed} summary uses: the copy's length is not known here, and a numbered
-   * element would let a shape reader count it as a one-element list. Under the append property, the
-   * readers that know a list of unknown length read it as one, so {@code tf.concat(list(t), axis)}
-   * keeps its elements' dtype, rank and other extents. A {@code list()} call with no argument reads
-   * nothing and returns an empty list, as before.
-   *
-   * <p>What is copied depends on the argument's kind, which the summary tells apart by filtering
-   * the argument through a cast to each kind. A list, tuple or set gives its elements. A dict gives
-   * its keys, as {@code list(d)} does at run time: the key the element iteration yields is copied
-   * itself, not the value read under it, so a dict of tensors does not make its copy a list of
-   * tensors. Any other argument gives what the iteration protocol yields, if its class declares
-   * {@code __iter__}, and nothing otherwise; in particular a tensor's rows are not copied (see
-   * wala/ML#1102), nor a string's characters.
+   * element would let a shape reader count it as a one-element container. Under the append
+   * property, the readers that know a list or tuple of unknown length read it as one, so {@code
+   * tf.concat(list(t), axis)} keeps its elements' dtype, rank and other extents. A call with no
+   * argument reads nothing and returns an empty container, as before.
    *
    * @param cls The builtin function class whose summary this is.
-   * @param name The builtin's name ({@code list}).
+   * @param name The builtin's name ({@code list} or {@code tuple}).
+   * @param containerType The type of the returned container.
    * @return The populated summary.
    */
-  private static IMethod listSummary(IClass cls, String name) {
+  private static IMethod copySummary(IClass cls, String name, TypeReference containerType) {
     TypeReference type = builtinFunction(name);
     MethodReference ref = MethodReference.findOrCreate(type, AstMethodReference.fnSelector);
     PythonSummary x = new PythonSummary(ref, 10);
 
     AstInstructionFactory factory = PythonLanguage.Python.instructionFactory();
     int container = 11;
-    int nullKey = 12;
-    int contentsKey = 13;
-    int v = 14;
+    int contentsKey = 12;
     int idx = 0;
 
     x.addStatement(
-        factory.NewInstruction(idx++, container, NewSiteReference.make(0, PythonTypes.list)));
+        factory.NewInstruction(idx++, container, NewSiteReference.make(0, containerType)));
+    idx = copyElements(x, factory, idx, container, contentsKey, 13);
+    x.addStatement(factory.ReturnInstruction(idx++, container, false));
+
+    return new PythonSummarizedFunction(ref, x, cls);
+  }
+
+  /**
+   * Builds the summary for {@code any} or {@code all}: the argument's elements are read by {@link
+   * #copyElements} into a list the summary keeps to itself, so the summary iterates its argument,
+   * as these builtins do at run time, and a fresh Boolean is returned (<a
+   * href="https://github.com/wala/ML/issues/1129">wala/ML#1129</a>). No element reaches the result.
+   *
+   * @param cls The builtin function class whose summary this is.
+   * @param name The builtin's name ({@code any} or {@code all}).
+   * @return The populated summary.
+   */
+  private static IMethod iteratingSummary(IClass cls, String name) {
+    TypeReference type = builtinFunction(name);
+    MethodReference ref = MethodReference.findOrCreate(type, AstMethodReference.fnSelector);
+    PythonSummary x = new PythonSummary(ref, 10);
+
+    AstInstructionFactory factory = PythonLanguage.Python.instructionFactory();
+    int elements = 11;
+    int contentsKey = 12;
+    int result = 13;
+    int idx = 0;
+
+    x.addStatement(
+        factory.NewInstruction(idx++, elements, NewSiteReference.make(0, PythonTypes.list)));
+    idx = copyElements(x, factory, idx, elements, contentsKey, 14);
+    x.addStatement(
+        factory.NewInstruction(idx++, result, NewSiteReference.make(1, PythonTypes.PYTHON_BOOL)));
+    x.addStatement(factory.ReturnInstruction(idx++, result, false));
+
+    return new PythonSummarizedFunction(ref, x, cls);
+  }
+
+  /**
+   * Builds the summary for {@code min} or {@code max} called with one positional argument, an
+   * iterable: its elements are read by {@link #copyElements} into a list the summary keeps to
+   * itself, and the result is any of them (<a
+   * href="https://github.com/wala/ML/issues/1129">wala/ML#1129</a>). A call with several positional
+   * arguments takes {@link #minMaxArgumentsSummary} instead; see {@link
+   * #builtinMethodTargetSelector}.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1129; a tensor argument gives no element, since
+   * {@link #copyElements} reads none off a tensor, so {@code max(t)} over a tensor {@code t} still
+   * returns nothing rather than a row of {@code t}. The {@code default} keyword argument is not
+   * read either.
+   *
+   * @param cls The builtin function class whose summary this is.
+   * @param name The builtin's name ({@code min} or {@code max}).
+   * @return The populated summary.
+   */
+  private static IMethod elementSummary(IClass cls, String name) {
+    TypeReference type = builtinFunction(name);
+    MethodReference ref = MethodReference.findOrCreate(type, AstMethodReference.fnSelector);
+    PythonSummary x = new PythonSummary(ref, 10);
+
+    AstInstructionFactory factory = PythonLanguage.Python.instructionFactory();
+    int elements = 11;
+    int contentsKey = 12;
+    int result = 13;
+    int idx = 0;
+
+    x.addStatement(
+        factory.NewInstruction(idx++, elements, NewSiteReference.make(0, PythonTypes.list)));
+    idx = copyElements(x, factory, idx, elements, contentsKey, 14);
+    x.addStatement(factory.PropertyRead(idx++, result, elements, contentsKey));
+    x.addStatement(factory.ReturnInstruction(idx++, result, false));
+
+    return new PythonSummarizedFunction(ref, x, cls);
+  }
+
+  /**
+   * Adds to a summary the reads of the first argument's elements, each written into the given
+   * container under {@link PythonSSAPropagationCallGraphBuilder#LIST_APPEND_CONTENTS_FIELD}. The
+   * elements are read the way {@link #reversedSummary} reads them, so the summary iterates the
+   * argument.
+   *
+   * <p>What is read depends on the argument's kind, which the summary tells apart by filtering the
+   * argument through a cast to each kind. A list, tuple or set gives its elements. A dict gives its
+   * keys, as iterating it does at run time: the key the element iteration yields is written itself,
+   * not the value read under it, so a dict of tensors does not give tensors. Any other argument
+   * gives what the iteration protocol yields, if its class declares {@code __iter__}, and nothing
+   * otherwise; in particular a tensor's rows are not read (see wala/ML#1102), nor a string's
+   * characters.
+   *
+   * @param x The summary.
+   * @param factory The instruction factory.
+   * @param idx The next instruction index.
+   * @param container The value number of the container the elements are written into.
+   * @param contentsKey The value number this defines as the constant key of the elements' field.
+   * @param firstValue The first of nineteen free value numbers.
+   * @return The next instruction index.
+   */
+  private static int copyElements(
+      PythonSummary x,
+      AstInstructionFactory factory,
+      int idx,
+      int container,
+      int contentsKey,
+      int firstValue) {
+    int v = firstValue;
+    int nullKey = v++;
     x.addConstant(nullKey, new ConstantValue(null));
     x.addConstant(
         contentsKey,
@@ -328,10 +426,7 @@ public class BuiltinFunctions {
     x.addStatement(factory.EachElementGetInstruction(idx++, dictionaryKey, dictionary, nullKey));
     x.addStatement(factory.PropertyWrite(idx++, container, contentsKey, dictionaryKey));
     // The iteration protocol (wala/ML#1010); see `zipSummary`.
-    idx = protocolElement(x, factory, idx, 2, container, contentsKey, v);
-    x.addStatement(factory.ReturnInstruction(idx++, container, false));
-
-    return new PythonSummarizedFunction(ref, x, cls);
+    return protocolElement(x, factory, idx, 2, container, contentsKey, v);
   }
 
   /**
@@ -551,6 +646,9 @@ public class BuiltinFunctions {
   /** The builtins whose call with several positional arguments returns one of the arguments. */
   private static final Set<String> MIN_MAX = Set.of("min", "max");
 
+  /** The builtins that iterate their argument and return a Boolean. */
+  private static final Set<String> ANY_ALL = Set.of("any", "all");
+
   /**
    * Builds the summary for {@code min} or {@code max} called with {@code positional - 1} positional
    * arguments, two or more, which returns one of them (<a
@@ -592,18 +690,37 @@ public class BuiltinFunctions {
   }
 
   /**
+   * Builds the summary for a {@code min} or {@code max} call with a starred argument, which returns
+   * nothing; see {@link #builtinMethodTargetSelector}.
+   *
+   * @param cls The builtin function class whose summary this is.
+   * @return The summary.
+   */
+  private static IMethod minMaxStarredSummary(IClass cls) {
+    MethodReference ref =
+        MethodReference.findOrCreate(
+            cls.getReference(),
+            new Selector(
+                Atom.findOrCreateUnicodeAtom("__starred"),
+                AstMethodReference.fnSelector.descriptor()));
+    PythonSummary x = new PythonSummary(ref, 10);
+    x.addStatement(PythonLanguage.Python.instructionFactory().ReturnInstruction(0));
+    return new PythonSummarizedFunction(ref, x, cls);
+  }
+
+  /**
    * Selects the summary of a {@code min} or {@code max} call by its positional argument count (<a
    * href="https://github.com/wala/ML/issues/1129">wala/ML#1129</a>). Several positional arguments
    * are the candidates themselves, which {@link #minMaxArgumentsSummary} joins; one is an iterable,
-   * whose call keeps the builtin's own summary. A summary that took both forms would read a
-   * candidate's elements, or return the iterable, as a member of the result. The builtin's own
-   * summary returns nothing yet: an element read off a tensor reads as the tensor itself, so a
-   * result read through the iterable's elements would have a tensor's shape rather than its
-   * element's.
+   * whose call keeps the builtin's own summary, {@link #elementSummary}, returning one of its
+   * elements. A summary that took both forms would read a candidate's elements, or return the
+   * iterable, as a member of the result.
    *
-   * <p>TODO: https://github.com/wala/ML/issues/1129; a call with a starred argument keeps the
-   * builtin's own summary too. Its slots do not line up with its candidates: joined by slot, {@code
-   * max(1, *[8, 2])} read {@code 1} and {@code 8}, without {@code 2}.
+   * <p>TODO: https://github.com/wala/ML/issues/1129; a call with a starred argument gets a summary
+   * that returns nothing. Its slots do not line up with its candidates: joined by slot, {@code
+   * max(1, *[8, 2])} read {@code 1} and {@code 8}, without {@code 2}; and read as one iterable,
+   * {@code max(*[xs, ys])} would return an element of {@code xs} rather than {@code xs} or {@code
+   * ys}.
    *
    * @param current The selector for every other call.
    * @return The selector.
@@ -621,7 +738,10 @@ public class BuiltinFunctions {
             PythonInvokeInstruction call = (PythonInvokeInstruction) calls[0];
             int positional = call.getNumberOfPositionalParameters();
             int[] starred = call.getStarredPositions();
-            if (positional > 2 && (starred == null || starred.length == 0))
+            if (starred != null && starred.length > 0)
+              return summaries.computeIfAbsent(
+                  Pair.make(receiver, 0), k -> minMaxStarredSummary(receiver));
+            if (positional > 2)
               return summaries.computeIfAbsent(
                   Pair.make(receiver, positional),
                   k -> minMaxArgumentsSummary(receiver, positional));
@@ -689,10 +809,10 @@ public class BuiltinFunctions {
                           // elements; see `reversedSummary` (wala/ML#1099).
                           : name.equals("reversed")
                               ? reversedSummary(this, name)
-                              // `list` must copy its argument's elements into the list it
-                              // returns; see `listSummary`.
-                              : name.equals("list")
-                                  ? listSummary(this, name)
+                              // `list` and `tuple` must copy their argument's elements into
+                              // the container they return; see `copySummary`.
+                              : name.equals("list") || name.equals("tuple")
+                                  ? copySummary(this, name, returnedType)
                                   // `next` must read the yields accumulated on a generator
                                   // object; see `nextSummary` (wala/ML#696).
                                   : name.equals("next")
@@ -702,12 +822,17 @@ public class BuiltinFunctions {
                                       // recovers the yields; see `iterSummary` (wala/ML#698).
                                       : name.equals("iter")
                                           ? iterSummary(this, name)
-                                          // `min` and `max` over one iterable return
-                                          // nothing yet; see `builtinMethodTargetSelector` for
-                                          // their calls with several arguments (wala/ML#1129).
+                                          // `min` and `max` over one iterable return one
+                                          // of its elements; see `builtinMethodTargetSelector`
+                                          // for their calls with several arguments
+                                          // (wala/ML#1129).
                                           : MIN_MAX.contains(name)
-                                              ? noopSummary(this, name)
-                                              : typeSummary(this, name, returnedType);
+                                              ? elementSummary(this, name)
+                                              // `any` and `all` iterate their argument; see
+                                              // `iteratingSummary` (wala/ML#1129).
+                                              : ANY_ALL.contains(name)
+                                                  ? iteratingSummary(this, name)
+                                                  : typeSummary(this, name, returnedType);
     }
 
     private BuiltinFunction(IClassHierarchy cha, String name, int arg) {
@@ -934,6 +1059,14 @@ public class BuiltinFunctions {
     builtinFunctions.put("max", Either.forLeft(PythonTypes.object));
     // https://docs.python.org/3/library/functions.html#min
     builtinFunctions.put("min", Either.forLeft(PythonTypes.object));
+    // https://docs.python.org/3/library/functions.html#func-tuple
+    // A tuple of the argument's elements; see `copySummary` (wala/ML#1129).
+    builtinFunctions.put("tuple", Either.forLeft(PythonTypes.tuple));
+    // https://docs.python.org/3/library/functions.html#any
+    // A Boolean, after iterating the argument; see `iteratingSummary` (wala/ML#1129).
+    builtinFunctions.put("any", Either.forLeft(PythonTypes.PYTHON_BOOL));
+    // https://docs.python.org/3/library/functions.html#all
+    builtinFunctions.put("all", Either.forLeft(PythonTypes.PYTHON_BOOL));
   }
 
   public static Set<String> builtins() {
