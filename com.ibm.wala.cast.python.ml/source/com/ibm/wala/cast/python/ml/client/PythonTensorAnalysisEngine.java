@@ -5710,6 +5710,20 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       Map<PointsToSetVariable, Set<PointsToSetVariable>> conv3dInputs =
           getOperands(conv3d, 1, List.of("input", "inputs"), builder);
 
+      // A convolution is a TensorFlow operation, so its result is TensorFlow-origin whatever its
+      // input (wala/ML#724). The call allocates its result, so no transfer from the input stamps
+      // it there.
+      for (MethodReference convolution : List.of(conv2d, conv3d))
+        for (PointsToSetVariable result : getKeysDefinedByCall(convolution, builder))
+          initOrigins.merge(
+              result,
+              EnumSet.of(TensorOrigin.TENSORFLOW),
+              (earlier, later) -> {
+                EnumSet<TensorOrigin> joined = EnumSet.copyOf(earlier);
+                joined.addAll(later);
+                return joined;
+              });
+
       // Detect enumerate-first-field reads (the `step` slot of `for step, x in enumerate(...)`) and
       // pin their tensor-type state to empty via a `DropOp` edge transfer. Without this, the
       // PA assignment graph leaks the underlying dataset's field-0 tensor type into the integer
