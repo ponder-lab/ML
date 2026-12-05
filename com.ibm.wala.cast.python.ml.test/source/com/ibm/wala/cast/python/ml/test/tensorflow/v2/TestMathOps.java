@@ -1399,8 +1399,9 @@ public class TestMathOps extends AbstractTensorTest {
    * href="https://github.com/wala/ML/issues/584">wala/ML#584</a>. Resolving such an {@code images}
    * operand throws inside the generator; before the fix that aborted the whole type computation and
    * the result dropped its tensor classification entirely. The result must still be recognized as a
-   * tensor — here ⊤ shape and ⊤ dtype, since a comprehension's computed elements (unlike a
-   * literal's constants) yield no statically inferable dtype.
+   * tensor. Its shape is ⊤, since the comprehensions' lengths are not known (wala/ML#1404), and its
+   * dtype is {@code int32}, since their elements, {@code x * n + y + 1}, are ints of unknown value
+   * (wala/ML#780).
    */
   @Test
   public void testExtractPatchesComprehension()
@@ -1410,7 +1411,7 @@ public class TestMathOps extends AbstractTensorTest {
         "f",
         1,
         1,
-        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE)));
+        Map.of(2, Set.of(new TensorType(INT_32, null))));
   }
 
   /** Pure-passthrough generator test for {@code tf.math.tan} (wala/ML#422). */

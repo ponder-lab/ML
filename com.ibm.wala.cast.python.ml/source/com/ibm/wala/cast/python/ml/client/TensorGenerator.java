@@ -4212,11 +4212,11 @@ public abstract class TensorGenerator implements Cloneable {
       }
     }
 
-    // A Python number or bool built by a builtin, `float(n)`, is a scalar; the builtin's summary
-    // allocates nothing the points-to set can hold, so the call is read structurally. So is a
+    // A Python number or bool of unknown value, `float(n)` or an `enumerate` index, is a scalar;
+    // a value reader leaves out what its points-to set holds, so it is read by its type. So is a
     // `str` of unknown value, as a string literal is (wala/ML#1242).
     if (partial == null
-        && (pythonScalarBuiltinDType(builder, node, valueNumber) != null
+        && (pythonScalarDType(builder, node, valueNumber) != null
             || isPythonStringOfUnknownValue(builder, node, valueNumber)))
       return ShapeResult.of(Set.of(emptyList()));
 
@@ -7304,6 +7304,19 @@ public abstract class TensorGenerator implements Cloneable {
           "Lwala/builtin/float", FLOAT32, "Lwala/builtin/int", INT32, "Lwala/builtin/bool", BOOL);
 
   /**
+   * The dtypes TensorFlow converts a Python scalar to, keyed by the scalar's type: the dtypes
+   * {@link #PYTHON_SCALAR_BUILTIN_DTYPES} gives the builtin that builds one.
+   */
+  private static final Map<TypeReference, DType> PYTHON_SCALAR_TYPE_DTYPES =
+      Map.of(
+          PythonTypes.PYTHON_FLOAT,
+          FLOAT32,
+          PythonTypes.PYTHON_INT,
+          INT32,
+          PythonTypes.PYTHON_BOOL,
+          BOOL);
+
+  /**
    * The dtype NumPy converts a Python scalar to, given the dtype TensorFlow converts it to: NumPy
    * promotes a Python {@code float} to float64 and an {@code int} to int64 on 64-bit platforms, and
    * a {@code bool} is the boolean dtype in both.
@@ -7360,50 +7373,117 @@ public abstract class TensorGenerator implements Cloneable {
   }
 
   /**
-   * The dtype TensorFlow converts a value to when the value is the result of a call to the {@code
-   * float}, {@code int} or {@code bool} builtin. The builtins' summaries allocate a primitive type,
-   * for which the heap model makes no instance key, so the result's points-to set is empty and the
-   * call is read structurally instead.
+   * The dtype TensorFlow converts a value to when the value is a Python number or bool of unknown
+   * value, which a value reader reads as having no points-to set. It is one in either of two cases:
+   *
+   * <ul>
+   *   <li>The value is the result of a call to the {@code float}, {@code int} or {@code bool}
+   *       builtin. The builtins' summaries allocate a primitive type, for which the heap model
+   *       makes no instance key, so the result's points-to set is empty and the call is read
+   *       structurally instead.
+   *   <li>The value's points-to set holds the type-level key of one of those types (<a
+   *       href="https://github.com/wala/ML/issues/1148">wala/ML#1148</a>), and otherwise only
+   *       constants of that type (see {@link #pythonNumberOfUnknownValueDType}).
+   * </ul>
    *
    * @param builder The {@link PropagationCallGraphBuilder} whose call graph holds the call's
    *     targets.
    * @param node The node whose IR defines the value.
    * @param vn The value number.
-   * @return The dtype, or {@code null} when the value is not defined by such a call, or when the
-   *     call's targets are not all one such builtin.
+   * @return The dtype, or {@code null} when the value is neither, or when the call's targets are
+   *     not all one such builtin.
    */
-  protected static DType pythonScalarBuiltinDType(
+  protected static DType pythonScalarDType(
       PropagationCallGraphBuilder builder, CGNode node, int vn) {
-    if (vn <= 0 || node.getDU() == null) return null;
-    if (!(node.getDU().getDef(vn) instanceof SSAAbstractInvokeInstruction call)) return null;
-    Set<CGNode> targets = builder.getCallGraph().getPossibleTargets(node, call.getCallSite());
-    DType ret = null;
-    for (CGNode target : targets) {
-      DType dtype =
-          PYTHON_SCALAR_BUILTIN_DTYPES.get(
-              target.getMethod().getDeclaringClass().getName().toString());
-      if (dtype == null || (ret != null && ret != dtype)) return null;
-      ret = dtype;
+    if (vn <= 0) return null;
+    if (node.getDU() != null
+        && node.getDU().getDef(vn) instanceof SSAAbstractInvokeInstruction call) {
+      Set<CGNode> targets = builder.getCallGraph().getPossibleTargets(node, call.getCallSite());
+      DType ret = null;
+      for (CGNode target : targets) {
+        DType dtype =
+            PYTHON_SCALAR_BUILTIN_DTYPES.get(
+                target.getMethod().getDeclaringClass().getName().toString());
+        if (dtype == null || (ret != null && ret != dtype)) {
+          ret = null;
+          break;
+        }
+        ret = dtype;
+      }
+      if (ret != null) return ret;
     }
-    return ret;
+    return pythonNumberOfUnknownValueDType(builder, node, vn);
   }
 
   /**
-   * The dtype TensorFlow converts an argument to when the argument is the result of a call to the
-   * {@code float}, {@code int} or {@code bool} builtin, whose points-to set is empty (see {@link
-   * #pythonScalarBuiltinDType}). The argument is read off this generator's own invocation when it
-   * has one, and otherwise off each invocation of its node, all of which must agree.
+   * The dtype TensorFlow converts a value to when the value's points-to set holds the type-level
+   * key of a Python {@code int}, {@code float} or {@code bool} (<a
+   * href="https://github.com/wala/ML/issues/1148">wala/ML#1148</a>), and otherwise only constants
+   * of that type. Such a value is a number or bool whose value is unknown, an {@code enumerate}
+   * index over a list that may grow among them (<a
+   * href="https://github.com/wala/ML/issues/780">wala/ML#780</a>). Its value is unknown, but its
+   * type is not, and TensorFlow converts it as a literal of that type. A value reader leaves the
+   * key out, with the constants beside it, so without this the value reads as having no points-to
+   * set.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose pointer analysis holds the value.
+   * @param node The node whose IR defines the value.
+   * @param vn The value number.
+   * @return The dtype, or {@code null} when the points-to set holds no such key, holds keys of more
+   *     than one type, or holds anything but such keys and constants of their type.
+   */
+  private static DType pythonNumberOfUnknownValueDType(
+      PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    PointerAnalysis<InstanceKey> pointerAnalysis = builder.getPointerAnalysis();
+    OrdinalSet<InstanceKey> pointsToSet =
+        pointerAnalysis.getPointsToSet(
+            pointerAnalysis.getHeapModel().getPointerKeyForLocal(node, vn));
+    if (pointsToSet == null) return null;
+    DType ret = null;
+    boolean key = false;
+    for (InstanceKey ik : pointsToSet) {
+      DType dtype;
+      if (isPythonScalarKey(ik)) {
+        dtype = PYTHON_SCALAR_TYPE_DTYPES.get(ik.concreteType().getReference());
+        key = true;
+      } else if (ik instanceof ConstantKey<?> constant) dtype = constantDType(constant.getValue());
+      else return null;
+      if (dtype == null || (ret != null && ret != dtype)) return null;
+      ret = dtype;
+    }
+    return key ? ret : null;
+  }
+
+  /**
+   * The dtype TensorFlow converts a Python number or bool constant to, as {@link
+   * #getDTypesOfValue(PropagationCallGraphBuilder, OrdinalSet)} reads a literal.
+   *
+   * @param value The constant's value.
+   * @return The dtype, or {@code null} when the value is not a number or bool.
+   */
+  private static DType constantDType(Object value) {
+    if (value instanceof Boolean) return BOOL;
+    if (value instanceof Integer || value instanceof Long) return INT32;
+    if (value instanceof Float || value instanceof Double) return FLOAT32;
+    return null;
+  }
+
+  /**
+   * The dtype TensorFlow converts an argument to when the argument is a Python number or bool of
+   * unknown value, which a value reader reads as having no points-to set (see {@link
+   * #pythonScalarDType}). The argument is read off this generator's own invocation when it has one,
+   * and otherwise off each invocation of its node, all of which must agree.
    *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
    * @param position The argument's position.
    * @param name The argument's keyword name, or {@code null}.
-   * @return The dtype, or {@code null} when the argument is not such a call.
+   * @return The dtype, or {@code null} when the argument is not such a value.
    */
-  protected DType getArgumentScalarBuiltinDType(
+  protected DType getArgumentScalarDType(
       PropagationCallGraphBuilder builder, int position, String name) {
     if (this.getInvokeInstruction() != null) {
       int vn = this.getArgumentValueNumber(builder, position, name, true);
-      return vn > 0 ? pythonScalarBuiltinDType(builder, this.getNode(), vn) : null;
+      return vn > 0 ? pythonScalarDType(builder, this.getNode(), vn) : null;
     }
     DType ret = null;
     for (Pair<CGNode, SSAAbstractInvokeInstruction> callerInvoke :
@@ -7412,7 +7492,7 @@ public abstract class TensorGenerator implements Cloneable {
       int vn = name != null ? call.getUse(name) : -1;
       if (vn == -1 && position >= 0 && position < call.getNumberOfPositionalParameters() - 1)
         vn = call.getUse(position + 1);
-      DType dtype = vn > 0 ? pythonScalarBuiltinDType(builder, callerInvoke.fst, vn) : null;
+      DType dtype = vn > 0 ? pythonScalarDType(builder, callerInvoke.fst, vn) : null;
       if (dtype == null || (ret != null && ret != dtype)) return null;
       ret = dtype;
     }
@@ -7421,8 +7501,8 @@ public abstract class TensorGenerator implements Cloneable {
 
   /**
    * The dtype TensorFlow converts a list or tuple literal's element at an index to, when every
-   * write of that element in the literal's own method stores the result of one of the {@code
-   * float}, {@code int} or {@code bool} builtins, as {@link #pythonScalarBuiltinDType} reads it.
+   * write of that element in the literal's own method stores a Python number or bool of unknown
+   * value of one type, as {@link #pythonScalarDType} reads it.
    *
    * @param builder The {@link PropagationCallGraphBuilder} whose call graph holds the calls'
    *     targets.
@@ -7431,7 +7511,7 @@ public abstract class TensorGenerator implements Cloneable {
    * @return The dtype, or {@code null} when there is no such write, some write stores anything
    *     else, or the writes disagree.
    */
-  protected static DType pythonScalarBuiltinElementDType(
+  protected static DType pythonScalarElementDType(
       PropagationCallGraphBuilder builder, AllocationSiteInNode literal, int index) {
     CGNode node = literal.getNode();
     IR ir = node.getIR();
@@ -7449,7 +7529,7 @@ public abstract class TensorGenerator implements Cloneable {
       if (!symtab.isConstant(member)
           || !(symtab.getConstantValue(member) instanceof Number number)
           || number.intValue() != index) continue;
-      DType dtype = pythonScalarBuiltinDType(builder, node, write.getValue());
+      DType dtype = pythonScalarDType(builder, node, write.getValue());
       if (dtype == null || (ret != null && ret != dtype)) return null;
       ret = dtype;
     }
@@ -7622,7 +7702,7 @@ public abstract class TensorGenerator implements Cloneable {
             Set<List<Dimension<?>>> shapesOfField =
                 (instanceFieldPointsToSet == null || instanceFieldPointsToSet.isEmpty())
                         && (isStaticShapeElementWrite(builder, asin, fieldIndex)
-                            || pythonScalarBuiltinElementDType(builder, asin, fieldIndex) != null)
+                            || pythonScalarElementDType(builder, asin, fieldIndex) != null)
                     ? Set.of(emptyList())
                     : this.readElementShapes(
                             builder, pointerKeyForInstanceField, instanceFieldPointsToSet, exact)
@@ -8768,9 +8848,9 @@ public abstract class TensorGenerator implements Cloneable {
       }
     }
 
-    // A Python number or bool built by a builtin converts as a literal of its type does (the shape
-    // read's twin).
-    DType scalarBuiltin = pythonScalarBuiltinDType(builder, node, valueNumber);
+    // A Python number or bool of unknown value, such as one built by a builtin, converts as a
+    // literal of its type does (the shape read's twin).
+    DType scalarBuiltin = pythonScalarDType(builder, node, valueNumber);
     if (scalarBuiltin != null) return EnumSet.of(scalarBuiltin);
     // So does a `str` of unknown value, as a string literal does (wala/ML#1242).
     if (isPythonStringOfUnknownValue(builder, node, valueNumber)) return EnumSet.of(STRING);
@@ -9070,11 +9150,11 @@ public abstract class TensorGenerator implements Cloneable {
                 "Points-to set for instance field: " + describe(instanceFieldPointsToSet) + ".");
 
             // A static shape element, `t.shape[k]`, is a Python int, which converts to int32; a
-            // Python number or bool built by a builtin converts as a literal of its type does.
+            // Python number or bool of unknown value converts as a literal of its type does.
             boolean emptyField =
                 instanceFieldPointsToSet == null || instanceFieldPointsToSet.isEmpty();
             DType scalarElement =
-                emptyField ? pythonScalarBuiltinElementDType(builder, asin, fieldIndex) : null;
+                emptyField ? pythonScalarElementDType(builder, asin, fieldIndex) : null;
             Set<DType> fieldDTypes =
                 emptyField && isStaticShapeElementWrite(builder, asin, fieldIndex)
                     ? EnumSet.of(DType.INT32)

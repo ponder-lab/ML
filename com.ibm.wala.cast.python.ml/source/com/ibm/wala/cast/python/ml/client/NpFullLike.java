@@ -97,11 +97,11 @@ public class NpFullLike extends ValueExtractingTensorGenerator {
     OrdinalSet<InstanceKey> prototype =
         this.getArgumentPointsToSet(
             builder, this.getValueParameterPosition(), this.getValueParameterName());
-    // A Python scalar built by the `float`, `int` or `bool` builtin has an empty points-to set;
-    // NumPy converts it as a literal of its type.
+    // A Python number or bool of unknown value, such as one built by the `float`, `int` or `bool`
+    // builtin, has an empty points-to set; NumPy converts it as a literal of its type.
     DType scalarBuiltin =
         prototype == null || prototype.isEmpty()
-            ? this.getArgumentScalarBuiltinDType(
+            ? this.getArgumentScalarDType(
                 builder, this.getValueParameterPosition(), this.getValueParameterName())
             : null;
     Set<DType> ret =

@@ -25,14 +25,10 @@ public class TestConstantFolding extends AbstractTensorTest {
   }
 
   /**
-   * The comparison {@code 1 < 2} is a bool, so its tensor is bool. It isn't folded, so its tensor
-   * reads as unknown.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/805; the comparison's result has no instance key, so
-   * {@code tf.constant} reads no value from it. Flip to a plain {@code @Test} once a binary
-   * operation's result has one.
+   * The comparison {@code 1 < 2} is a bool, so its tensor is bool. It isn't folded, but its result
+   * is a bool of unknown value, which {@code tf.constant} reads as a bool scalar (wala/ML#780).
    */
-  @Test(expected = AssertionError.class)
+  @Test
   public void testComparison() throws Exception {
     test(FILE, "consume_comparison", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_BOOL)));
   }
