@@ -488,12 +488,10 @@ public class TestContainerElements extends TestPythonMLCallGraphShape {
     assertArity(MUTATORS, "sink_map_lambda", OptionalInt.empty());
   }
 
-  /**
-   * {@code tuple(l)} of an appended list: no container reaches the sink, so none reports a length.
-   */
+  /** {@code tuple(l)} of an appended list: a summary's allocation (wala/ML#1129). */
   @Test
   public void testTupleOfAppended() {
-    assertNoContainer(MUTATORS, "sink_tuple_of_appended");
+    assertArity(MUTATORS, "sink_tuple_of_appended", OptionalInt.empty());
   }
 
   /** {@code list(l)} of an appended list: a summary's allocation. */

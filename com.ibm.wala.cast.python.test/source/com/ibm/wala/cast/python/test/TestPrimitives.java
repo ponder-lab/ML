@@ -177,7 +177,9 @@ public class TestPrimitives extends TestJythonCallGraphShape {
             "min_tuple",
             "max_default",
             "max_key",
-            "max_starred")) {
+            "max_starred",
+            "max_generator_expression",
+            "max_generator")) {
       Set<String> values = new TreeSet<>();
       Collection<CGNode> nodes = getNodes(CG, "script min_max1.py/sink_" + sink);
       // An unreached sink would read as an empty set, so its presence is asserted.
@@ -206,6 +208,10 @@ public class TestPrimitives extends TestJythonCallGraphShape {
     // TODO: https://github.com/wala/ML/issues/1129; a call with a starred argument still returns
     // nothing, where it returns `1`, `8` or `2`. Joined by slot, it read `1` and `8` alone.
     expected.put("max_starred", Set.of());
+    // Each list's length, folded.
+    expected.put("max_generator_expression", Set.of("1", "2"));
+    // The generator's yields, each list's length, folded.
+    expected.put("max_generator", Set.of("1", "3"));
     assertEquals(expected, pointees);
   }
 
@@ -225,7 +231,8 @@ public class TestPrimitives extends TestJythonCallGraphShape {
     CallGraph CG = builder.makeCallGraph(builder.getOptions());
     PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
     Map<String, Set<String>> pointees = new TreeMap<>();
-    for (String sink : List.of("tuple_list", "tuple_dict", "tuple_iterated")) {
+    for (String sink :
+        List.of("tuple_list", "tuple_dict", "tuple_iterated", "tuple_unpacked", "tuple_loop")) {
       Set<String> values = new TreeSet<>();
       Collection<CGNode> nodes = getNodes(CG, "script tuple1.py/sink_" + sink);
       // An unreached sink would read as an empty set, so its presence is asserted.
@@ -244,6 +251,9 @@ public class TestPrimitives extends TestJythonCallGraphShape {
     expected.put("tuple_dict", Set.of("a"));
     // The counter `__next__` decrements, which has no literal value.
     expected.put("tuple_iterated", Set.of("Lint"));
+    // The elements are held without their positions, so each unpacked name reads both.
+    expected.put("tuple_unpacked", Set.of("6", "7"));
+    expected.put("tuple_loop", Set.of("8", "9"));
     assertEquals(expected, pointees);
   }
 

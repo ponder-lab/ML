@@ -29,4 +29,10 @@ public class TestTupleBuiltin extends AbstractTensorTest {
   public void testSubscripted() throws ClassHierarchyException, CancelException, IOException {
     test(FILE, "scale_subscripted", 1, 2, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
   }
+
+  /** Unpacking the tuple binds each name to the list's tensors. */
+  @Test
+  public void testUnpacked() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "scale_unpacked", 1, 2, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
 }

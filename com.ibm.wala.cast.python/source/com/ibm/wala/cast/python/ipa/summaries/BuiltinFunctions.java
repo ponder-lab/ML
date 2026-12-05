@@ -288,21 +288,12 @@ public class BuiltinFunctions {
    * @return The populated summary.
    */
   private static IMethod copySummary(IClass cls, String name, TypeReference containerType) {
-    TypeReference type = builtinFunction(name);
-    MethodReference ref = MethodReference.findOrCreate(type, AstMethodReference.fnSelector);
-    PythonSummary x = new PythonSummary(ref, 10);
-
-    AstInstructionFactory factory = PythonLanguage.Python.instructionFactory();
-    int container = 11;
-    int contentsKey = 12;
-    int idx = 0;
-
-    x.addStatement(
-        factory.NewInstruction(idx++, container, NewSiteReference.make(0, containerType)));
-    idx = copyElements(x, factory, idx, container, contentsKey, 13);
-    x.addStatement(factory.ReturnInstruction(idx++, container, false));
-
-    return new PythonSummarizedFunction(ref, x, cls);
+    return elementsSummary(
+        cls,
+        name,
+        containerType,
+        (x, factory, idx, elements, contentsKey, result) ->
+            x.addStatement(factory.ReturnInstruction(idx, elements, false)));
   }
 
   /**
@@ -316,24 +307,16 @@ public class BuiltinFunctions {
    * @return The populated summary.
    */
   private static IMethod iteratingSummary(IClass cls, String name) {
-    TypeReference type = builtinFunction(name);
-    MethodReference ref = MethodReference.findOrCreate(type, AstMethodReference.fnSelector);
-    PythonSummary x = new PythonSummary(ref, 10);
-
-    AstInstructionFactory factory = PythonLanguage.Python.instructionFactory();
-    int elements = 11;
-    int contentsKey = 12;
-    int result = 13;
-    int idx = 0;
-
-    x.addStatement(
-        factory.NewInstruction(idx++, elements, NewSiteReference.make(0, PythonTypes.list)));
-    idx = copyElements(x, factory, idx, elements, contentsKey, 14);
-    x.addStatement(
-        factory.NewInstruction(idx++, result, NewSiteReference.make(1, PythonTypes.PYTHON_BOOL)));
-    x.addStatement(factory.ReturnInstruction(idx++, result, false));
-
-    return new PythonSummarizedFunction(ref, x, cls);
+    return elementsSummary(
+        cls,
+        name,
+        PythonTypes.list,
+        (x, factory, idx, elements, contentsKey, result) -> {
+          x.addStatement(
+              factory.NewInstruction(
+                  idx, result, NewSiteReference.make(1, PythonTypes.PYTHON_BOOL)));
+          x.addStatement(factory.ReturnInstruction(idx + 1, result, false));
+        });
   }
 
   /**
@@ -354,6 +337,52 @@ public class BuiltinFunctions {
    * @return The populated summary.
    */
   private static IMethod elementSummary(IClass cls, String name) {
+    return elementsSummary(
+        cls,
+        name,
+        PythonTypes.list,
+        (x, factory, idx, elements, contentsKey, result) -> {
+          x.addStatement(factory.PropertyRead(idx, result, elements, contentsKey));
+          x.addStatement(factory.ReturnInstruction(idx + 1, result, false));
+        });
+  }
+
+  /** The statements that end a summary built by {@link #elementsSummary}, its return included. */
+  @FunctionalInterface
+  private interface ElementsTail {
+
+    /**
+     * Adds the statements.
+     *
+     * @param x The summary.
+     * @param factory The instruction factory.
+     * @param idx The next instruction index.
+     * @param elements The value number of the container holding the argument's elements.
+     * @param contentsKey The value number of the constant key of the elements' field.
+     * @param result A free value number for the result.
+     */
+    void add(
+        PythonSummary x,
+        AstInstructionFactory factory,
+        int idx,
+        int elements,
+        int contentsKey,
+        int result);
+  }
+
+  /**
+   * Builds the summary of a builtin that iterates its argument: a fresh container of the given type
+   * receives the argument's elements, read by {@link #copyElements}, and the given tail ends the
+   * summary.
+   *
+   * @param cls The builtin function class whose summary this is.
+   * @param name The builtin's name.
+   * @param containerType The type of the container the elements are read into.
+   * @param tail The statements that end the summary.
+   * @return The populated summary.
+   */
+  private static IMethod elementsSummary(
+      IClass cls, String name, TypeReference containerType, ElementsTail tail) {
     TypeReference type = builtinFunction(name);
     MethodReference ref = MethodReference.findOrCreate(type, AstMethodReference.fnSelector);
     PythonSummary x = new PythonSummary(ref, 10);
@@ -365,10 +394,9 @@ public class BuiltinFunctions {
     int idx = 0;
 
     x.addStatement(
-        factory.NewInstruction(idx++, elements, NewSiteReference.make(0, PythonTypes.list)));
+        factory.NewInstruction(idx++, elements, NewSiteReference.make(0, containerType)));
     idx = copyElements(x, factory, idx, elements, contentsKey, 14);
-    x.addStatement(factory.PropertyRead(idx++, result, elements, contentsKey));
-    x.addStatement(factory.ReturnInstruction(idx++, result, false));
+    tail.add(x, factory, idx, elements, contentsKey, result);
 
     return new PythonSummarizedFunction(ref, x, cls);
   }
@@ -382,17 +410,17 @@ public class BuiltinFunctions {
    * <p>What is read depends on the argument's kind, which the summary tells apart by filtering the
    * argument through a cast to each kind. A list, tuple or set gives its elements. A dict gives its
    * keys, as iterating it does at run time: the key the element iteration yields is written itself,
-   * not the value read under it, so a dict of tensors does not give tensors. Any other argument
-   * gives what the iteration protocol yields, if its class declares {@code __iter__}, and nothing
-   * otherwise; in particular a tensor's rows are not read (see wala/ML#1102), nor a string's
-   * characters.
+   * not the value read under it, so a dict of tensors does not give tensors. A generator gives its
+   * yields, read the way {@link #nextSummary} reads them. Any other argument gives what the
+   * iteration protocol yields, if its class declares {@code __iter__}, and nothing otherwise; in
+   * particular a tensor's rows are not read (see wala/ML#1102), nor a string's characters.
    *
    * @param x The summary.
    * @param factory The instruction factory.
    * @param idx The next instruction index.
    * @param container The value number of the container the elements are written into.
    * @param contentsKey The value number this defines as the constant key of the elements' field.
-   * @param firstValue The first of nineteen free value numbers.
+   * @param firstValue The first of twenty-two free value numbers.
    * @return The next instruction index.
    */
   private static int copyElements(
@@ -425,6 +453,12 @@ public class BuiltinFunctions {
     x.addStatement(factory.CheckCastInstruction(idx++, dictionary, 2, PythonTypes.dict, true));
     x.addStatement(factory.EachElementGetInstruction(idx++, dictionaryKey, dictionary, nullKey));
     x.addStatement(factory.PropertyWrite(idx++, container, contentsKey, dictionaryKey));
+    // A generator's yields, read the way `next` reads them.
+    int generatorKey = v++;
+    int yielded = v++;
+    x.addConstant(generatorKey, new ConstantValue(PythonTypes.GENERATOR_CONTENT_FIELD_NAME));
+    x.addStatement(factory.PropertyRead(idx++, yielded, 2, generatorKey));
+    x.addStatement(factory.PropertyWrite(idx++, container, contentsKey, yielded));
     // The iteration protocol (wala/ML#1010); see `zipSummary`.
     return protocolElement(x, factory, idx, 2, container, contentsKey, v);
   }
