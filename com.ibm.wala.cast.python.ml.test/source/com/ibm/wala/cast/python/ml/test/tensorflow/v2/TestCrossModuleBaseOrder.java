@@ -88,17 +88,7 @@ public class TestCrossModuleBaseOrder extends AbstractTensorTest {
     // the packaged copy lives; only the insertion order of the modules differs between the arms.
     List<String> names = new ArrayList<>(List.of(FILES));
     if (descending) Collections.reverse(names);
-    Set<Module> modules = new LinkedHashSet<>();
-    for (String name : names) modules.add(getScript(name));
-    PythonTensorAnalysisEngine engine =
-        new PythonTensorAnalysisEngine(
-            this.getPathFiles(PROJECT),
-            PythonTensorAnalysisEngine.TENSORFLOW,
-            PythonTensorAnalysisEngine.DEFAULT_TARGETED_CFA_DEPTH);
-    engine.setModuleFiles(modules);
-    PythonSSAPropagationCallGraphBuilder builder = engine.defaultCallGraphBuilder();
-    addPytestEntrypoints(builder);
-    CallGraph CG = builder.makeCallGraph(builder.getOptions());
+    CallGraph CG = this.makeCallGraph(PROJECT, names);
     IClassHierarchy cha = CG.getClassHierarchy();
     String order = descending ? "descending" : "ascending";
     for (String sub : SUBCLASSES) {
@@ -149,18 +139,7 @@ public class TestCrossModuleBaseOrder extends AbstractTensorTest {
       List<String> names =
           new ArrayList<>(List.of("cyc_proj/a.py", "cyc_proj/b.py", "cyc_proj/driver.py"));
       if (descending) Collections.reverse(names);
-      Set<Module> modules = new LinkedHashSet<>();
-      for (String name : names) modules.add(getScript(name));
-      PythonTensorAnalysisEngine engine =
-          new PythonTensorAnalysisEngine(
-              this.getPathFiles("cyc_proj"),
-              PythonTensorAnalysisEngine.TENSORFLOW,
-              PythonTensorAnalysisEngine.DEFAULT_TARGETED_CFA_DEPTH);
-      engine.setModuleFiles(modules);
-      PythonSSAPropagationCallGraphBuilder builder = engine.defaultCallGraphBuilder();
-      addPytestEntrypoints(builder);
-      CallGraph CG = builder.makeCallGraph(builder.getOptions());
-      IClassHierarchy cha = CG.getClassHierarchy();
+      IClassHierarchy cha = this.makeCallGraph("cyc_proj", names).getClassHierarchy();
       assertEquals(
           "Lscript b.py/B",
           cha.lookupClass(TypeReference.findOrCreate(PythonTypes.pythonLoader, "Lscript a.py/A"))
@@ -175,5 +154,103 @@ public class TestCrossModuleBaseOrder extends AbstractTensorTest {
               .getName()
               .toString());
     }
+  }
+
+  /**
+   * Builds the call graph of a fixture project's modules in the given order. The fixture is read
+   * from the class path, as the harness reads it, and only the insertion order of the modules
+   * differs between arms that call this with the same modules.
+   *
+   * @param project The project root, the Python path.
+   * @param names The modules, in the order they are given to the engine.
+   * @return The call graph.
+   */
+  private CallGraph makeCallGraph(String project, List<String> names)
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    Set<Module> modules = new LinkedHashSet<>();
+    for (String name : names) modules.add(getScript(name));
+    PythonTensorAnalysisEngine engine =
+        new PythonTensorAnalysisEngine(
+            this.getPathFiles(project),
+            PythonTensorAnalysisEngine.TENSORFLOW,
+            PythonTensorAnalysisEngine.DEFAULT_TARGETED_CFA_DEPTH);
+    engine.setModuleFiles(modules);
+    PythonSSAPropagationCallGraphBuilder builder = engine.defaultCallGraphBuilder();
+    addPytestEntrypoints(builder);
+    return builder.makeCallGraph(builder.getOptions());
+  }
+
+  private static final String REEXPORT_PROJECT = "reexport_proj";
+
+  /**
+   * The modules of a project whose subclass takes its base through the package's {@code __init__},
+   * whose base's module imports from that package too, so the package and the base's module import
+   * each other (wala/ML#1400). The subclass's module comes before the base's, the order that left
+   * the base unresolved.
+   */
+  private static final List<String> REEXPORT_FILES =
+      List.of(
+          "reexport_proj/pkg/__init__.py",
+          "reexport_proj/pkg/configs/__init__.py",
+          "reexport_proj/pkg/configs/forwarding.py",
+          "reexport_proj/pkg/configs/base.py",
+          "reexport_proj/pkg/configs/root.py",
+          "reexport_proj/main.py");
+
+  private static final String REEXPORTED_BASE = "Lscript pkg/configs/base.py/Config";
+
+  private static final String REEXPORTING_SUBCLASS =
+      "Lscript pkg/configs/forwarding.py/ForwardingConfig";
+
+  /**
+   * A base re-exported by its package resolves when the subclass's module comes first, though the
+   * package and the base's module import each other (wala/ML#1400).
+   */
+  @Test
+  public void testReexportedBaseResolvesSubclassModuleFirst()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    assertSuperclass(REEXPORT_FILES);
+  }
+
+  /** The same base resolves when its own module comes first. */
+  @Test
+  public void testReexportedBaseResolvesBaseModuleFirst()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    List<String> names = new ArrayList<>(REEXPORT_FILES);
+    Collections.swap(
+        names,
+        names.indexOf("reexport_proj/pkg/configs/forwarding.py"),
+        names.indexOf("reexport_proj/pkg/configs/base.py"));
+    assertSuperclass(names);
+  }
+
+  private void assertSuperclass(List<String> names)
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    IClassHierarchy cha = this.makeCallGraph(REEXPORT_PROJECT, names).getClassHierarchy();
+    assertEquals(
+        REEXPORTING_SUBCLASS + " must extend the base its package re-exports (wala/ML#1400).",
+        REEXPORTED_BASE,
+        cha.lookupClass(TypeReference.findOrCreate(PythonTypes.pythonLoader, REEXPORTING_SUBCLASS))
+            .getSuperclass()
+            .getName()
+            .toString());
+  }
+
+  /**
+   * A {@code min} of int arithmetic over the config's values reads no tensor. With the base
+   * unresolved, the config's attributes pointed to nothing, the product was seeded as a possible
+   * tensor, and {@code min} returned it (wala/ML#1400, wala/ML#1129).
+   */
+  @Test
+  public void testMinOverReexportedBaseConfig()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        REEXPORT_FILES.toArray(new String[0]),
+        "main.py",
+        "consume",
+        REEXPORT_PROJECT,
+        0,
+        0,
+        Map.of());
   }
 }
