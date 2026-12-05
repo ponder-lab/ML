@@ -223,7 +223,7 @@ When the PA assignment graph propagates a tensor type into a destination that se
 
 ### Testing Diagnostics
 
-The errors the analysis reports, the ones `PythonTensorAnalysisEngine.getErrors()` gives to the linter and the language server, are tested with `testErrors`, which every test class extending `TestPythonMLCallGraphShape` has (wala/ML#1392). TensorFlow 2 cases go in `tensorflow/v2/TestDiagnostics`, and TensorFlow 1 programs beside the other TensorFlow 1 tests, as `buggy_convolutional_network.py` is in `TestTensorflowModel`. A test calls `testErrors` with its fixture, the function under test and the errors expected in that function, each as its line, severity and message:
+The errors the analysis reports, the ones `PythonTensorAnalysisEngine.getErrors()` gives to the linter and the language server, are tested with `testErrors`, which every test class extending `TestPythonMLCallGraphShape` has (wala/ML#1392). TensorFlow 2 cases go in `tensorflow/v2/TestDiagnostics`, and TensorFlow 1 programs beside the other TensorFlow 1 tests, as `buggy_convolutional_network.py` is in `TestTensorflowModel`. A test calls `testErrors` with its fixture, the function under test and the errors expected in that function, each a `ReportedError` of its line, its kind and the types it names:
 
 ```java
 @Test
@@ -231,10 +231,10 @@ public void testReshapeMismatch() throws ClassHierarchyException, CancelExceptio
 	testErrors(
 			"tf2_test_reshape_error.py",
 			"reshape_mismatch",
-			Set.of(new ExpectedError(8, Warning, "Cannot reshape float32[2][3] to float32[4][2]")));
+			Set.of(reshape(8, TensorType.of(FLOAT_32, 2, 3), TensorType.of(FLOAT_32, 4, 2))));
 }
 ```
 
-`testErrors` checks that the analysis reached the function, then that the errors reported in it are exactly the expected ones. A case that must report nothing expects `Set.of()`. As with any fixture, the function must run under TensorFlow: assert a valid operation's shape and dtype, and wrap an operation that must fail in a `try` that asserts the exception TensorFlow raises.
+`testErrors` checks that the analysis reached the function, then that the errors reported in it are exactly the expected ones. A reshape error names its input and target types, `ReportedError.reshape`, and a convolution error its input type and spatial dimensions, `ReportedError.conv`; an error of another kind is compared by its message until it has a factory of its own. A case that must report nothing expects `Set.of()`. As with any fixture, the function must run under TensorFlow: assert a valid operation's shape and dtype, and wrap an operation that must fail in a `try` that asserts the exception TensorFlow raises.
 
 [SO post]: https://stackoverflow.com/questions/4955635/how-to-add-local-jar-files-to-a-maven-project#answer-4955635

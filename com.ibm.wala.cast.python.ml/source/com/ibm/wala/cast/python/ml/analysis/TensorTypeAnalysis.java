@@ -57,7 +57,11 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
 
   private static final Logger LOGGER = Logger.getLogger(TensorTypeAnalysis.class.getName());
 
-  static class ReshapeError implements AnalysisError {
+  /**
+   * A reshape whose input has a different number of elements than its target shape. Reported
+   * through {@link com.ibm.wala.cast.python.ml.client.PythonTensorAnalysisEngine#getErrors()}.
+   */
+  public static class ReshapeError implements AnalysisError {
     ReshapeError(TensorType from, TensorType to, Position pos, Position definer) {
       this.definer = definer;
       this.from = from;
@@ -67,6 +71,24 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
 
     TensorType from, to;
     Position pos, definer;
+
+    /**
+     * The type of the reshaped input.
+     *
+     * @return The input's type.
+     */
+    public TensorType from() {
+      return from;
+    }
+
+    /**
+     * The type the reshape targets.
+     *
+     * @return The target type.
+     */
+    public TensorType to() {
+      return to;
+    }
 
     public Iterable<Pair<Position, String>> related() {
       return Collections.singleton(Pair.make(definer, "definition"));
@@ -98,7 +120,11 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
     }
   }
 
-  static class ConvError implements AnalysisError {
+  /**
+   * A convolution of an input whose rank is not the convolution's. Reported through {@link
+   * com.ibm.wala.cast.python.ml.client.PythonTensorAnalysisEngine#getErrors()}.
+   */
+  public static class ConvError implements AnalysisError {
     ConvError(TensorType from, int dims, Position pos, Position definer) {
       this.definer = definer;
       this.from = from;
@@ -110,6 +136,25 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
     TensorType from;
     int dims;
     Position pos;
+
+    /**
+     * The type of the convolved input.
+     *
+     * @return The input's type.
+     */
+    public TensorType from() {
+      return from;
+    }
+
+    /**
+     * The convolution's number of spatial dimensions, {@code 2} or {@code 3}; its input needs two
+     * more, for the batch and the channels.
+     *
+     * @return The spatial dimensions.
+     */
+    public int dimensions() {
+      return dims;
+    }
 
     public Iterable<Pair<Position, String>> related() {
       return Collections.singleton(Pair.make(definer, "definition"));

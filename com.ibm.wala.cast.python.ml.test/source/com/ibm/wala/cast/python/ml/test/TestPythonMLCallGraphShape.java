@@ -9,8 +9,11 @@ import com.ibm.wala.cast.lsp.AnalysisError;
 import com.ibm.wala.cast.python.client.PythonAnalysisEngine;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.ml.analysis.TensorTypeAnalysis;
+import com.ibm.wala.cast.python.ml.analysis.TensorTypeAnalysis.ConvError;
+import com.ibm.wala.cast.python.ml.analysis.TensorTypeAnalysis.ReshapeError;
 import com.ibm.wala.cast.python.ml.analysis.TensorVariable;
 import com.ibm.wala.cast.python.ml.client.PythonTensorAnalysisEngine;
+import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.cast.python.test.TestJythonCallGraphShape;
 import com.ibm.wala.cast.python.types.PythonTypes;
 import com.ibm.wala.cast.python.util.Util;
@@ -44,7 +47,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.StreamSupport;
-import org.eclipse.lsp4j.DiagnosticSeverity;
 
 public abstract class TestPythonMLCallGraphShape extends TestJythonCallGraphShape {
 
@@ -196,13 +198,53 @@ public abstract class TestPythonMLCallGraphShape extends TestJythonCallGraphShap
   }
 
   /**
-   * An error a test expects the analysis to report.
+   * An error the analysis reports, as its line, its kind and the types it names, so a test compares
+   * what the error says rather than how its message is written.
    *
    * @param line The line it is reported on.
-   * @param severity Its severity.
-   * @param message Its message.
+   * @param kind Its class.
+   * @param details The types and values it names: a reshape's input and target types, a
+   *     convolution's input type and spatial dimensions, else its message.
    */
-  public record ExpectedError(int line, DiagnosticSeverity severity, String message) {}
+  public record ReportedError(int line, Class<? extends AnalysisError> kind, List<Object> details) {
+
+    /**
+     * A reshape of an input whose number of elements is not its target's.
+     *
+     * @param line The line it is reported on.
+     * @param from The input's type.
+     * @param to The target type.
+     * @return The error.
+     */
+    public static ReportedError reshape(int line, TensorType from, TensorType to) {
+      return new ReportedError(line, ReshapeError.class, List.of(from, to));
+    }
+
+    /**
+     * A convolution of an input whose rank is not the convolution's.
+     *
+     * @param line The line it is reported on.
+     * @param from The input's type.
+     * @param dimensions The convolution's spatial dimensions.
+     * @return The error.
+     */
+    public static ReportedError conv(int line, TensorType from, int dimensions) {
+      return new ReportedError(line, ConvError.class, List.of(from, dimensions));
+    }
+
+    /**
+     * Describes an error the analysis reported.
+     *
+     * @param error The error.
+     * @return The error as its line, its kind and the types it names.
+     */
+    static ReportedError of(AnalysisError error) {
+      int line = error.position().getFirstLine();
+      if (error instanceof ReshapeError r) return reshape(line, r.from(), r.to());
+      if (error instanceof ConvError c) return conv(line, c.from(), c.dimensions());
+      return new ReportedError(line, error.getClass(), List.of(error.toString()));
+    }
+  }
 
   /**
    * Tests the errors the analysis reports in a function of a fixture (<a
@@ -218,7 +260,7 @@ public abstract class TestPythonMLCallGraphShape extends TestJythonCallGraphShap
    * @throws CancelException On analysis cancellation.
    * @throws IOException On I/O error reading the fixture.
    */
-  protected void testErrors(String filename, String functionName, Set<ExpectedError> expectedErrors)
+  protected void testErrors(String filename, String functionName, Set<ReportedError> expectedErrors)
       throws ClassHierarchyException, CancelException, IOException {
     ErrorReport report = this.getErrors(filename);
     String declaringClass = "Lscript " + filename + "/" + functionName;
@@ -227,16 +269,14 @@ public abstract class TestPythonMLCallGraphShape extends TestJythonCallGraphShap
         StreamSupport.stream(report.callGraph().spliterator(), false)
             .anyMatch(node -> isDeclaredBy(node, declaringClass)));
 
-    Set<ExpectedError> reported = new HashSet<>();
+    Set<ReportedError> reported = new HashSet<>();
     report
         .errors()
         .forEach(
             (key, error) -> {
               if (key instanceof LocalPointerKey
                   && isDeclaredBy(((LocalPointerKey) key).getNode(), declaringClass))
-                reported.add(
-                    new ExpectedError(
-                        error.position().getFirstLine(), error.severity(), error.toString()));
+                reported.add(ReportedError.of(error));
             });
 
     assertEquals("The errors reported in " + functionName, expectedErrors, reported);

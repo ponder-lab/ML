@@ -1,7 +1,8 @@
 package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
 
-import static org.eclipse.lsp4j.DiagnosticSeverity.Warning;
+import static com.ibm.wala.cast.python.ml.test.TestPythonMLCallGraphShape.ReportedError.reshape;
 
+import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
 import com.ibm.wala.util.CancelException;
 import java.io.IOException;
@@ -16,13 +17,13 @@ import org.junit.Test;
  */
 public class TestDiagnostics extends AbstractTensorTest {
 
-  /** Reshaping 6 values to 8 is reported, as a warning at the reshape. */
+  /** Reshaping 6 values to 8 is reported at the reshape, naming the input and target types. */
   @Test
   public void testReshapeMismatch() throws ClassHierarchyException, CancelException, IOException {
     testErrors(
         "tf2_test_reshape_error.py",
         "reshape_mismatch",
-        Set.of(new ExpectedError(8, Warning, "Cannot reshape float32[2][3] to float32[4][2]")));
+        Set.of(reshape(8, TensorType.of(FLOAT_32, 2, 3), TensorType.of(FLOAT_32, 4, 2))));
   }
 
   /** Reshaping 6 values to a shape of 6 reports nothing. */
@@ -48,7 +49,7 @@ public class TestDiagnostics extends AbstractTensorTest {
     testErrors(
         "tf2_test_reshape_scalar_error.py",
         "reshape_scalar",
-        Set.of(new ExpectedError(7, Warning, "Cannot reshape int32 to int32[1]")));
+        Set.of(reshape(7, TensorType.of(INT_32), TensorType.of(INT_32, 1))));
   }
 
   /**

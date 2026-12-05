@@ -1,10 +1,13 @@
 package com.ibm.wala.cast.python.ml.test;
 
-import static org.eclipse.lsp4j.DiagnosticSeverity.Warning;
+import static com.ibm.wala.cast.python.ml.test.TestPythonMLCallGraphShape.ReportedError.reshape;
 
 import com.ibm.wala.cast.python.client.PythonAnalysisEngine;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.ml.analysis.TensorTypeAnalysis;
+import com.ibm.wala.cast.python.ml.types.TensorType;
+import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
+import com.ibm.wala.cast.python.ml.types.TensorType.SymbolicDim;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
@@ -12,6 +15,7 @@ import com.ibm.wala.util.CancelException;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Set;
 import org.junit.Test;
 
@@ -19,7 +23,7 @@ public class TestTensorflowModel extends TestPythonMLCallGraphShape {
 
   /**
    * The reshape of the flat MNIST images to {@code [-1, 11, 28, 1]} at line 41 of {@code
-   * buggy_convolutional_network.py} is reported, as a warning (<a
+   * buggy_convolutional_network.py} is reported, naming the input and target types (<a
    * href="https://github.com/wala/ML/issues/1392">wala/ML#1392</a>).
    *
    * <p>TODO: https://github.com/wala/ML/issues/1396; once the convolution check reads the input
@@ -32,8 +36,16 @@ public class TestTensorflowModel extends TestPythonMLCallGraphShape {
         "buggy_convolutional_network.py",
         "conv_net",
         Set.of(
-            new ExpectedError(
-                41, Warning, "Cannot reshape float32[n][28 * 28] to float32[?][11][28][1]")));
+            reshape(
+                41,
+                TensorType.mnistInput(),
+                new TensorType(
+                    "float32",
+                    List.of(
+                        new SymbolicDim("?"),
+                        new NumericDim(11),
+                        new NumericDim(28),
+                        new NumericDim(1))))));
   }
 
   @Test
