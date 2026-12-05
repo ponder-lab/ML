@@ -325,6 +325,27 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
   }
 
   /**
+   * Adds an origin to a variable's seed origins, beside any a seed made by another path.
+   *
+   * @param initOrigins The initial origin seeding map.
+   * @param var The variable.
+   * @param origin The origin.
+   */
+  private static void addSeedOrigin(
+      Map<PointsToSetVariable, Set<TensorOrigin>> initOrigins,
+      PointsToSetVariable var,
+      TensorOrigin origin) {
+    initOrigins.merge(
+        var,
+        EnumSet.of(origin),
+        (earlier, later) -> {
+          EnumSet<TensorOrigin> joined = EnumSet.copyOf(earlier);
+          joined.addAll(later);
+          return joined;
+        });
+  }
+
+  /**
    * Seeds each field a mirrored dataset element's leaf is stored in (wala/ML#1190): a field of a
    * mirrored structure, or the {@code mirrored_element} field of a dataset whose element is itself
    * a leaf. A leaf is typed by the generator of the dataset the mirror built it for, at each path
@@ -389,14 +410,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
             joined.addAll(later);
             return joined;
           });
-      initOrigins.merge(
-          var,
-          EnumSet.of(TensorOrigin.TENSORFLOW),
-          (earlier, later) -> {
-            EnumSet<TensorOrigin> joined = EnumSet.copyOf(earlier);
-            joined.addAll(later);
-            return joined;
-          });
+      addSeedOrigin(initOrigins, var, TensorOrigin.TENSORFLOW);
     }
   }
 
@@ -5715,14 +5729,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       // it there.
       for (MethodReference convolution : List.of(conv2d, conv3d))
         for (PointsToSetVariable result : getKeysDefinedByCall(convolution, builder))
-          initOrigins.merge(
-              result,
-              EnumSet.of(TensorOrigin.TENSORFLOW),
-              (earlier, later) -> {
-                EnumSet<TensorOrigin> joined = EnumSet.copyOf(earlier);
-                joined.addAll(later);
-                return joined;
-              });
+          addSeedOrigin(initOrigins, result, TensorOrigin.TENSORFLOW);
 
       // Detect enumerate-first-field reads (the `step` slot of `for step, x in enumerate(...)`) and
       // pin their tensor-type state to empty via a `DropOp` edge transfer. Without this, the
