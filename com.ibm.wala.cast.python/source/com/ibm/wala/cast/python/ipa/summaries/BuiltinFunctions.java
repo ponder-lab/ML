@@ -411,16 +411,18 @@ public class BuiltinFunctions {
    * argument through a cast to each kind. A list, tuple or set gives its elements. A dict gives its
    * keys, as iterating it does at run time: the key the element iteration yields is written itself,
    * not the value read under it, so a dict of tensors does not give tensors. A generator gives its
-   * yields, read the way {@link #nextSummary} reads them. Any other argument gives what the
-   * iteration protocol yields, if its class declares {@code __iter__}, and nothing otherwise; in
-   * particular a tensor's rows are not read (see wala/ML#1102), nor a string's characters.
+   * yields, read the way {@link #nextSummary} reads them, if it is a code body or an iterator, the
+   * types a generator function's object and a generator expression have. Any other argument gives
+   * what the iteration protocol yields, if its class declares {@code __iter__}, and nothing
+   * otherwise; in particular a tensor's rows are not read (see wala/ML#1102), nor a string's
+   * characters.
    *
    * @param x The summary.
    * @param factory The instruction factory.
    * @param idx The next instruction index.
    * @param container The value number of the container the elements are written into.
    * @param contentsKey The value number this defines as the constant key of the elements' field.
-   * @param firstValue The first of twenty-two free value numbers.
+   * @param firstValue The first of twenty-five free value numbers.
    * @return The next instruction index.
    */
   private static int copyElements(
@@ -453,12 +455,18 @@ public class BuiltinFunctions {
     x.addStatement(factory.CheckCastInstruction(idx++, dictionary, 2, PythonTypes.dict, true));
     x.addStatement(factory.EachElementGetInstruction(idx++, dictionaryKey, dictionary, nullKey));
     x.addStatement(factory.PropertyWrite(idx++, container, contentsKey, dictionaryKey));
-    // A generator's yields, read the way `next` reads them.
+    // A generator's yields, read the way `next` reads them. A generator function's object is a
+    // code body, and a generator expression's an iterator; no other argument is read, so a
+    // dataset or any other object contributes no read of the field.
     int generatorKey = v++;
-    int yielded = v++;
     x.addConstant(generatorKey, new ConstantValue(PythonTypes.GENERATOR_CONTENT_FIELD_NAME));
-    x.addStatement(factory.PropertyRead(idx++, yielded, 2, generatorKey));
-    x.addStatement(factory.PropertyWrite(idx++, container, contentsKey, yielded));
+    for (TypeReference kind : List.of(PythonTypes.CodeBody, PythonTypes.iterator)) {
+      int generator = v++;
+      int yielded = v++;
+      x.addStatement(factory.CheckCastInstruction(idx++, generator, 2, kind, true));
+      x.addStatement(factory.PropertyRead(idx++, yielded, generator, generatorKey));
+      x.addStatement(factory.PropertyWrite(idx++, container, contentsKey, yielded));
+    }
     // The iteration protocol (wala/ML#1010); see `zipSummary`.
     return protocolElement(x, factory, idx, 2, container, contentsKey, v);
   }

@@ -232,7 +232,13 @@ public class TestPrimitives extends TestJythonCallGraphShape {
     PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
     Map<String, Set<String>> pointees = new TreeMap<>();
     for (String sink :
-        List.of("tuple_list", "tuple_dict", "tuple_iterated", "tuple_unpacked", "tuple_loop")) {
+        List.of(
+            "tuple_list",
+            "tuple_dict",
+            "tuple_iterated",
+            "tuple_unpacked",
+            "tuple_loop",
+            "tuple_attribute")) {
       Set<String> values = new TreeSet<>();
       Collection<CGNode> nodes = getNodes(CG, "script tuple1.py/sink_" + sink);
       // An unreached sink would read as an empty set, so its presence is asserted.
@@ -254,6 +260,8 @@ public class TestPrimitives extends TestJythonCallGraphShape {
     // The elements are held without their positions, so each unpacked name reads both.
     expected.put("tuple_unpacked", Set.of("6", "7"));
     expected.put("tuple_loop", Set.of("8", "9"));
+    // An attribute named like a generator's yields is not read off an object that is no generator.
+    expected.put("tuple_attribute", Set.of("8"));
     assertEquals(expected, pointees);
   }
 
