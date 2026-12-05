@@ -2550,4 +2550,50 @@ public class TestConstructors extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(new TensorType(FLOAT_32, null))));
   }
+
+  /**
+   * A shape argument appended a value whose points-to set is empty, {@code json.loads("3")}, has a
+   * rank that is not known, rather than the literal's (wala/ML#1404): the append adds nothing to
+   * the list's appended contents, but the list grew.
+   */
+  @Test
+  public void testZerosOfShapeAppendedUnmodeledValue()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_shape_argument_unmodeled_append.py",
+        "f",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(FLOAT_32, null))));
+  }
+
+  /**
+   * A shape argument built from {@code []} by appending values whose points-to sets are empty has a
+   * rank that is not known, rather than rank 0 (wala/ML#1404).
+   */
+  @Test
+  public void testZerosOfShapeBuiltFromUnmodeledAppends()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_shape_argument_unmodeled_appends.py",
+        "f",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(FLOAT_32, null))));
+  }
+
+  /**
+   * A list literal appended a value whose points-to set is empty has a length that is not known,
+   * rather than the literal's (wala/ML#1404).
+   */
+  @Test
+  public void testConstantOfListAppendedUnmodeledValue()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_list_length_unmodeled_append.py",
+        "f",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(INT_32, asList(UnresolvedDim.INSTANCE)))));
+  }
 }

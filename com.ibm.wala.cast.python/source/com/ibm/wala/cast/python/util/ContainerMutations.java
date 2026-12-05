@@ -73,6 +73,9 @@ import java.util.stream.Collectors;
  *     may so change other than by a call of {@code append} on the list, which the analysis records
  *     in the list's appended contents as it solves.
  * @param allUnappended Whether it may so change any list's at all other than by such a call.
+ * @param appended The instance keys, by the same index, of the lists a call of {@code append} is
+ *     made on, whatever it appends: an appended value whose points-to set is empty adds nothing to
+ *     the list's appended contents, but the list grew (wala/ML#1404).
  * @param open The instance keys, by the same index, of the lists, dicts and sets it may add an
  *     element to under a key the analysis does not record.
  * @param allOpen Whether it may so add an element to any list, dict or set at all.
@@ -84,6 +87,7 @@ public record ContainerMutations(
     boolean allLists,
     IntSet unappended,
     boolean allUnappended,
+    IntSet appended,
     IntSet open,
     boolean allOpen,
     boolean allDictsAndSetsOpen) {
@@ -214,6 +218,9 @@ public record ContainerMutations(
     /** See {@link #allUnappended}. */
     boolean allUnappended;
 
+    /** See {@link #appended}. */
+    final MutableIntSet appended = IntSetUtil.make();
+
     /** See {@link #allOpen}. */
     boolean allOpen;
 
@@ -261,8 +268,11 @@ public record ContainerMutations(
      */
     void markAppended(PointerAnalysis<InstanceKey> pa, CGNode node, int vn) {
       for (InstanceKey ik : pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, vn)))
-        if (ik.concreteType().getReference().equals(list))
-          this.lists.add(pa.getInstanceKeyMapping().getMappedIndex(ik));
+        if (ik.concreteType().getReference().equals(list)) {
+          int index = pa.getInstanceKeyMapping().getMappedIndex(ik);
+          this.lists.add(index);
+          this.appended.add(index);
+        }
     }
 
     /**
@@ -408,6 +418,18 @@ public record ContainerMutations(
   }
 
   /**
+   * Whether a call of {@code append} is made on a list, whatever it appends; see {@link #of}.
+   *
+   * @param builder The builder whose pointer analysis maps the list to its index.
+   * @param list A list's instance key.
+   * @return {@code true} iff an {@code append} call's receiver may be the list.
+   */
+  public boolean isAppended(PropagationCallGraphBuilder builder, InstanceKey list) {
+    return appended.contains(
+        builder.getPointerAnalysis().getInstanceKeyMapping().getMappedIndex(list));
+  }
+
+  /**
    * Computes the mutations {@link #of} describes from the pointer analysis and the call graph as
    * they stand, without recording them: the builder computes them between solves, while the
    * analysis may still grow (wala/ML#1250).
@@ -486,6 +508,7 @@ public record ContainerMutations(
         marks.allLists,
         marks.unappended,
         marks.allUnappended,
+        marks.appended,
         marks.open,
         marks.allOpen,
         marks.allDictsAndSetsOpen);

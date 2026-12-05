@@ -68,6 +68,7 @@ import com.ibm.wala.cast.python.ssa.PythonInvokeInstruction;
 import com.ibm.wala.cast.python.ssa.PythonPropertyRead;
 import com.ibm.wala.cast.python.ssa.PythonPropertyWrite;
 import com.ibm.wala.cast.python.types.PythonTypes;
+import com.ibm.wala.cast.python.util.ContainerMutations;
 import com.ibm.wala.classLoader.CallSiteReference;
 import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.classLoader.IField;
@@ -1709,11 +1710,14 @@ public abstract class TensorGenerator implements Cloneable {
 
   /**
    * The length of a list or tuple, when the analysis knows it: the number of its constant indices
-   * ({@link #integerCatalogSize}), unless something is appended to it, as a comprehension's
-   * trampoline appends each element it builds (<a
+   * ({@link #integerCatalogSize}), unless something is appended to it (<a
    * href="https://github.com/wala/ML/issues/1404">wala/ML#1404</a>). Its appended elements have no
-   * position, so the indices count only those it was written with. A list an operation or a slice
-   * makes keeps its count: the builder writes its elements at their positions.
+   * position, so the indices count only those it was written with. Something is appended when the
+   * list's appended contents are not empty, as a comprehension's trampoline and a copy such as
+   * {@code list(x)} fill them, or when a call of {@code append} is made on it ({@link
+   * com.ibm.wala.cast.python.util.ContainerMutations#isAppended}), even of a value whose points-to
+   * set is empty, which adds nothing to those contents. A list an operation or a slice makes keeps
+   * its count: the builder writes its elements at their positions.
    *
    * <p>A list the program may change otherwise, by {@code extend}, {@code insert}, a slice
    * assignment or an unresolved call, keeps its count too. {@link
@@ -1745,6 +1749,7 @@ public abstract class TensorGenerator implements Cloneable {
               builder.getPointerKeyForInstanceField(container, appended));
       if (contents != null && !contents.isEmpty()) return OptionalInt.empty();
     }
+    if (ContainerMutations.of(builder).isAppended(builder, container)) return OptionalInt.empty();
     return OptionalInt.of(
         integerCatalogSize(
             excludeClientOnlyCatalogKeys(
