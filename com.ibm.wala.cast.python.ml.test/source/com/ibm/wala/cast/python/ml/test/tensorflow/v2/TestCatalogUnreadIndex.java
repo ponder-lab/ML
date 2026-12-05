@@ -191,4 +191,35 @@ public class TestCatalogUnreadIndex extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TensorType.of(FLOAT_32, 3, 7), TensorType.of(FLOAT_32, 2, 5))));
   }
+
+  /**
+   * The consumer at the end of a {@code Sequential} chain whose layer list a weight-normalization
+   * helper rewrites in place, {@code layers[i] = WeightNorm(layers[i])} with {@code i} an unread
+   * index, built on a {@code (1, 100, 80)} input through a reflection pad and a {@code Conv1D} of
+   * 128 filters and kernel 7. The run has {@code (1, 100, 128)}. The store reaches every position,
+   * and its value wraps a read of the list at the same unread index, so every position may be a
+   * wrapper of any layer and the chain composes every layer at every position.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1402; once an in-place rewrite keeps each element at
+   * its own position, this reads {@code (1, 100, 128)} alone. A convolution behind such a wrapper
+   * can also read as unknown: https://github.com/wala/ML/issues/1401.
+   */
+  @Test
+  public void testSequentialWeightNorm()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_sequential_weight_norm.py",
+        "Consumer.call",
+        1,
+        2,
+        Map.of(
+            3,
+            Set.of(
+                TensorType.of(FLOAT_32, 1, 100, 128),
+                TensorType.of(FLOAT_32, 1, 94, 128),
+                TensorType.of(FLOAT_32, 1, 88, 128),
+                TensorType.of(FLOAT_32, 1, 100, 80),
+                TensorType.of(FLOAT_32, 1, 106, 80),
+                TensorType.of(FLOAT_32, 1, 112, 80))));
+  }
 }
