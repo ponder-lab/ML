@@ -6,7 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
-import java.util.function.Function;
+import java.util.function.BiFunction;
 
 /**
  * The modules each script's classes take their bases from, recorded by the parser at parse time and
@@ -33,8 +33,12 @@ public final class BaseDependencies {
   private static final Map<Object, Map<String, Set<String>>> CLASSES =
       Collections.synchronizedMap(new WeakHashMap<>());
 
-  private static final Map<Object, Function<String, String>> RESOLVERS =
-      Collections.synchronizedMap(new WeakHashMap<>());
+  /**
+   * Finds the script that defines a qualified class in an analysis, given the analysis's type
+   * dictionary. One function for every analysis, taking the dictionary as an argument: a function
+   * kept per dictionary in a weak map would hold its own key and keep every analysis alive.
+   */
+  private static volatile BiFunction<Object, String, String> resolver;
 
   private BaseDependencies() {}
 
@@ -65,14 +69,14 @@ public final class BaseDependencies {
   }
 
   /**
-   * Sets how the given analysis finds the script that defines a qualified class, following
-   * re-exports. The parser sets it, since it holds every module's classes and import bindings.
+   * Sets how an analysis finds the script that defines a qualified class, following re-exports. The
+   * parser sets it, since it holds every module's classes and import bindings.
    *
-   * @param key The analysis's shared type dictionary.
-   * @param resolver From a qualified class name to the script defining it, or {@code null}.
+   * @param resolver From an analysis's type dictionary and a qualified class name to the script
+   *     defining the class, or {@code null}.
    */
-  public static void setResolver(Object key, Function<String, String> resolver) {
-    RESOLVERS.putIfAbsent(key, resolver);
+  public static void setResolver(BiFunction<Object, String, String> resolver) {
+    BaseDependencies.resolver = resolver;
   }
 
   /**
@@ -84,8 +88,8 @@ public final class BaseDependencies {
    *     defines it or no resolver is set.
    */
   public static String resolve(Object key, String qualifiedClass) {
-    Function<String, String> resolver = RESOLVERS.get(key);
-    return resolver == null ? null : resolver.apply(qualifiedClass);
+    BiFunction<Object, String, String> r = resolver;
+    return r == null ? null : r.apply(key, qualifiedClass);
   }
 
   /**

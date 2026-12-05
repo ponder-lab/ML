@@ -445,16 +445,8 @@ public abstract class PythonParser<T> extends AbstractParser implements Translat
         String qualified = dot < 0 ? bound : bound + baseName.substring(dot);
         // Recorded as the class, which the loader follows through re-exports to the module that
         // defines it once every module is parsed (wala/ML#1400).
-        if (qualified.lastIndexOf('.') > 0) {
-          CAstTypeDictionaryImpl<String> dictionary = types;
-          BaseDependencies.setResolver(
-              dictionary,
-              q -> {
-                DefinedClass d = resolveDefinedClass(dictionary, q, 0);
-                return d == null ? null : d.script();
-              });
+        if (qualified.lastIndexOf('.') > 0)
           BaseDependencies.noteClass(types, scriptName(), qualified);
-        }
       } else if (dot < 0) {
         for (String source : wildcardSources) BaseDependencies.note(types, scriptName(), source);
       }
@@ -530,6 +522,25 @@ public abstract class PythonParser<T> extends AbstractParser implements Translat
   private CAstType resolveQualifiedClass(String qualified, int hops) {
     DefinedClass d = resolveDefinedClass(types, qualified, hops);
     return d == null ? null : d.type();
+  }
+
+  static {
+    BaseDependencies.setResolver(PythonParser::definingScript);
+  }
+
+  /**
+   * Finds the script that defines a qualified class in an analysis, the loader's view of {@link
+   * #resolveDefinedClass} (wala/ML#1400).
+   *
+   * @param key The analysis's shared type dictionary.
+   * @param qualified The dotted module path and class name.
+   * @return The defining script, or {@code null} if no module in scope defines or imports it.
+   */
+  @SuppressWarnings("unchecked")
+  private static String definingScript(Object key, String qualified) {
+    if (!(key instanceof CAstTypeDictionaryImpl)) return null;
+    DefinedClass d = resolveDefinedClass((CAstTypeDictionaryImpl<String>) key, qualified, 0);
+    return d == null ? null : d.script();
   }
 
   /**
