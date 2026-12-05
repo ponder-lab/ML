@@ -1,0 +1,88 @@
+package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
+
+import static com.ibm.wala.cast.python.ml.test.TestPythonMLCallGraphShape.ReportedError.reshape;
+
+import com.ibm.wala.cast.python.ml.types.TensorType;
+import com.ibm.wala.ipa.cha.ClassHierarchyException;
+import com.ibm.wala.util.CancelException;
+import java.io.IOException;
+import java.util.Set;
+import org.junit.Test;
+
+/**
+ * Tests the errors the analysis reports (<a
+ * href="https://github.com/wala/ML/issues/1392">wala/ML#1392</a>), as {@link
+ * com.ibm.wala.cast.python.ml.client.PythonTensorAnalysisEngine#getErrors()} gives them to the
+ * linter and the language server.
+ */
+public class TestDiagnostics extends AbstractTensorTest {
+
+  /** Reshaping 6 values to 8 is reported at the reshape, naming the input and target types. */
+  @Test
+  public void testReshapeMismatch() throws ClassHierarchyException, CancelException, IOException {
+    testErrors(
+        "tf2_test_reshape_error.py",
+        "reshape_mismatch",
+        Set.of(reshape(8, TensorType.of(FLOAT_32, 2, 3), TensorType.of(FLOAT_32, 4, 2))));
+  }
+
+  /** Reshaping 6 values to a shape of 6 reports nothing. */
+  @Test
+  public void testReshapeValid() throws ClassHierarchyException, CancelException, IOException {
+    testErrors("tf2_test_reshape_no_error.py", "reshape_valid", Set.of());
+  }
+
+  /** Reshaping to a shape whose size is inferred, {@code [-1]}, reports nothing. */
+  @Test
+  public void testReshapeInferred() throws ClassHierarchyException, CancelException, IOException {
+    testErrors("tf2_test_reshape_inferred_no_error.py", "reshape_inferred", Set.of());
+  }
+
+  /**
+   * Reshaping a scalar to {@code [1]} is valid but is reported.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1184; once the check compares element counts, this
+   * reports nothing.
+   */
+  @Test
+  public void testReshapeScalar() throws ClassHierarchyException, CancelException, IOException {
+    testErrors(
+        "tf2_test_reshape_scalar_error.py",
+        "reshape_scalar",
+        Set.of(reshape(7, TensorType.of(INT_32), TensorType.of(INT_32, 1))));
+  }
+
+  /**
+   * A 2D convolution of a rank-3 input fails, but nothing is reported.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1396; once the convolution check reads the input
+   * again, this reports a convolution error at line 8.
+   */
+  @Test
+  public void testConv2DMismatch() throws ClassHierarchyException, CancelException, IOException {
+    testErrors("tf2_test_conv2d_error.py", "conv2d_rank3", Set.of());
+  }
+
+  /** A 2D convolution of a rank-4 input reports nothing. */
+  @Test
+  public void testConv2DValid() throws ClassHierarchyException, CancelException, IOException {
+    testErrors("tf2_test_conv2d_no_error.py", "conv2d_valid", Set.of());
+  }
+
+  /**
+   * A 3D convolution of a rank-4 input fails, but nothing is reported.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1396; once the convolution check reads the input
+   * again, this reports a convolution error at line 8.
+   */
+  @Test
+  public void testConv3DMismatch() throws ClassHierarchyException, CancelException, IOException {
+    testErrors("tf2_test_conv3d_error.py", "conv3d_rank4", Set.of());
+  }
+
+  /** A 3D convolution of a rank-5 input reports nothing. */
+  @Test
+  public void testConv3DValid() throws ClassHierarchyException, CancelException, IOException {
+    testErrors("tf2_test_conv3d_no_error.py", "conv3d_valid", Set.of());
+  }
+}
