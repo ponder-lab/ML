@@ -1,8 +1,5 @@
 package com.ibm.wala.cast.python.ml.client;
 
-import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyCatalogKeys;
-
-import com.ibm.wala.cast.ipa.callgraph.AstPointerKeyFactory;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
 import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
@@ -18,6 +15,7 @@ import com.ibm.wala.util.intset.OrdinalSet;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.Set;
 
 /**
@@ -109,17 +107,11 @@ public class Pad extends PassThroughUnaryTensorGenerator {
     Set<List<Dimension<?>>> ret = HashSetFactory.make();
     for (InstanceKey outer : paddingsPts) {
       if (!(outer instanceof AllocationSiteInNode outerSite)) return null;
-      int rows =
-          integerCatalogSize(
-              excludeClientOnlyCatalogKeys(
-                  builder
-                      .getPointerAnalysis()
-                      .getPointsToSet(
-                          ((AstPointerKeyFactory) builder.getPointerKeyFactory())
-                              .getPointerKeyForObjectCatalog(outerSite))));
-      // A `paddings` with no indexed row is a tensor or an unread container, whose row count is
-      // not known here.
-      if (rows == 0) return null;
+      // A `paddings` with no indexed row is a tensor or an unread container, and one whose length
+      // is not known has a row count that is not known (wala/ML#1404).
+      OptionalInt length = getSequenceLength(builder, outerSite);
+      if (length.isEmpty() || length.getAsInt() == 0) return null;
+      int rows = length.getAsInt();
       ret.add(new ArrayList<>(Collections.nCopies(rows, UnresolvedDim.INSTANCE)));
     }
     return ret.isEmpty() ? null : ret;
