@@ -1,0 +1,43 @@
+package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
+
+import com.ibm.wala.ipa.cha.ClassHierarchyException;
+import com.ibm.wala.util.CancelException;
+import java.io.IOException;
+import java.util.Map;
+import java.util.Set;
+import org.junit.Test;
+
+/**
+ * A {@code dim is None} guard over the elements of a static shape's {@code as_list()} (<a
+ * href="https://github.com/wala/ML/issues/1399">wala/ML#1399</a>), on {@code
+ * tf2_test_dim_is_none.py}. A {@code get_shape_list} utility collects the indexes of the axes whose
+ * size is {@code None} and stores {@code tf.shape(tensor)[index]} into the list at each, an index
+ * the analysis cannot read, so the store may replace any element (<a
+ * href="https://github.com/wala/ML/issues/1394">wala/ML#1394</a>). Where every axis is known, the
+ * guard is never taken, no index is collected, and the store does not run.
+ */
+public class TestDimIsNone extends AbstractTensorTest {
+
+  private static final String FILE = "tf2_test_dim_is_none.py";
+
+  /** A size of a shape whose every axis is known is a Python integer. */
+  @Test
+  public void testStatic() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_static", 0, 0);
+  }
+
+  /**
+   * Control: a size of a shape whose every axis is known, but into whose list the program stores
+   * {@code None} before the test, may be a scalar {@code int32} tensor.
+   */
+  @Test
+  public void testCleared() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_cleared", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
+  }
+
+  /** A size of a shape with an axis of unknown size may be a scalar {@code int32} tensor. */
+  @Test
+  public void testDynamic() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_dynamic", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
+  }
+}
