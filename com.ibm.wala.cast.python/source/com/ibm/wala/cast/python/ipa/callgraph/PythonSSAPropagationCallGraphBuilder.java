@@ -11827,6 +11827,23 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   }
 
   /**
+   * Whether an edge of a node is in an arm its guards rule out, so that the φs of its target took
+   * no operand from it (<a href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>). An edge
+   * out of a block that runs can be ruled out, as the edge of {@code if flag: y = a} straight into
+   * the merge where {@code flag} is decided true, so a reader of a φ's operand {@code i} asks about
+   * the edge from the {@code i}th predecessor of the φ's block, not about that block alone.
+   *
+   * @param node The node.
+   * @param from The edge's source, a block of the node's IR.
+   * @param to The edge's target, a block of the node's IR.
+   * @return {@code true} iff the edge is deferred.
+   */
+  public boolean isDeferred(CGNode node, ISSABasicBlock from, ISSABasicBlock to) {
+    ArmPruning pruning = armPrunings.get(node);
+    return pruning != null && !pruning.edges.contains(Pair.make(from.getNumber(), to.getNumber()));
+  }
+
+  /**
    * The indices of the instructions of a node that are in deferred blocks ({@link #isDeferred}).
    *
    * @param node The node.
@@ -11904,10 +11921,15 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       this.node = node;
     }
 
-    /** Forgets what was visited, as the builder visits the node again from the start. */
+    /**
+     * Forgets what was visited and watched, as the builder visits the node again from the start,
+     * possibly over a changed IR, whose value numbers may name other values. A watch registered
+     * again is the same operator, so the system keeps one.
+     */
     private void restart() {
       visited.clear();
       edges.clear();
+      watched.clear();
     }
 
     /**

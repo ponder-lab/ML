@@ -1,6 +1,21 @@
 package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
+import com.ibm.wala.cast.python.ml.client.PythonTensorAnalysisEngine;
+import com.ibm.wala.ipa.callgraph.CGNode;
+import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
+import com.ibm.wala.ssa.ISSABasicBlock;
+import com.ibm.wala.ssa.SSACFG;
+import com.ibm.wala.ssa.SSAConditionalBranchInstruction;
+import com.ibm.wala.ssa.SSAInstruction;
+import com.ibm.wala.ssa.SSANewInstruction;
+import com.ibm.wala.ssa.SSAReturnInstruction;
 import com.ibm.wala.util.CancelException;
 import java.io.IOException;
 import java.util.Map;
@@ -16,6 +31,58 @@ import org.junit.Test;
 public class TestDeadArmReturn extends AbstractTensorTest {
 
   private static final String FILE = "tf2_test_dead_arm_return.py";
+
+  /**
+   * The builder reports the arm it cut to a reader of the IR (wala/ML#1256): in {@code pool}'s one
+   * context, the block of {@code return outputs} is deferred and that of {@code return outputs,
+   * loss_func} is not, the branch's edge into the first is deferred and its other edge is not, and
+   * the deferred instructions hold the first return's.
+   */
+  @Test
+  public void testDeferredBlocksAndEdges()
+      throws ClassHierarchyException, CancelException, IOException {
+    PythonTensorAnalysisEngine engine =
+        makeEngine(
+            PythonTensorAnalysisEngine.DEFAULT_TARGETED_CFA_DEPTH,
+            this.getPathFiles(""),
+            new String[] {FILE});
+    PythonSSAPropagationCallGraphBuilder builder = engine.defaultCallGraphBuilder();
+    CallGraph callGraph = builder.makeCallGraph(builder.getOptions());
+    int pools = 0;
+    for (CGNode node : callGraph) {
+      if (!node.getMethod().getSignature().contains(".pool.do(")) continue;
+      pools++;
+      SSACFG cfg = node.getIR().getControlFlowGraph();
+      ISSABasicBlock live = null, dead = null, branch = null;
+      for (ISSABasicBlock block : cfg) {
+        for (SSAInstruction instruction : block)
+          // `return outputs, loss_func` returns a tuple its own block builds; `return outputs`
+          // returns the one built above the branch.
+          if (instruction instanceof SSAReturnInstruction ret && ret.getResult() > 0) {
+            SSAInstruction def = node.getDU().getDef(ret.getResult());
+            if (def instanceof SSANewInstruction
+                && cfg.getBlockForInstruction(def.iIndex()).equals(block)) live = block;
+            else dead = block;
+          }
+        if (block.getLastInstructionIndex() >= 0
+            && block.getLastInstruction() instanceof SSAConditionalBranchInstruction)
+          branch = block;
+      }
+      assertNotNull(live);
+      assertNotNull(dead);
+      assertNotNull(branch);
+      assertFalse(builder.isDeferred(node, live));
+      assertTrue(builder.isDeferred(node, dead));
+      assertTrue(builder.isDeferred(node, branch, dead));
+      ISSABasicBlock taken = null;
+      for (ISSABasicBlock successor : cfg.getNormalSuccessors(branch))
+        if (!successor.equals(dead)) taken = successor;
+      assertNotNull(taken);
+      assertFalse(builder.isDeferred(node, branch, taken));
+      assertTrue(builder.deferredInstructions(node).get(dead.getLastInstructionIndex()));
+    }
+    assertEquals(1, pools);
+  }
 
   /** The unpacked loss function is no tensor. */
   @Test
