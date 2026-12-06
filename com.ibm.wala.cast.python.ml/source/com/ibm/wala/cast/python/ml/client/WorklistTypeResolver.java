@@ -1954,15 +1954,20 @@ final class WorklistTypeResolver {
             if (!region.contains(key) && targets.contains(key))
               throw new AssertionError("A settlement target lies outside the region: " + key + ".");
         if (targets.isEmpty()) continue;
-        Set<Object> replacedHere = this.recomputeTargets(targets, causes, changed, probeFilter);
+        Set<Object> replacedHere =
+            this.recomputeTargets(targets, causes, changed, probeFilter, false);
         replaced += replacedHere.size();
         // A round recomputes a component's targets against the values settled before it, so a
         // replacement in a cyclic component has not reached the component's members that read it,
         // as it reaches later components through the changed set. Where the replacement is the arm
         // a transfer deferred until its observation was final, such as a floor on a read that was
         // empty while the cycle converged, the members reading it are recomputed again until a
-        // round replaces nothing, so the arm reaches the rest of its cycle (wala/ML#1414). Other
-        // replacements reach their cyclic readers in the next pass, as before.
+        // round changes nothing, so the arm reaches the rest of its cycle (wala/ML#1414). Each of
+        // those rounds joins its recomputation into the value settled before it rather than
+        // replacing it: every input is already a settled value, so there is no interim artifact
+        // to drop, and the join makes the rounds ascend, so a component whose members would trade
+        // values settles on their union instead of on whichever value the last round left. Other
+        // replacements reach their cyclic readers in a later pass, if one runs, as before.
         if (full) replacedHere.retainAll(this.settlementRequested);
         else replacedHere.clear();
         for (int round = 1; cyclic && !replacedHere.isEmpty(); round++) {
@@ -1983,7 +1988,7 @@ final class WorklistTypeResolver {
               causes.put(key, RecomputationCause.CHANGED_READ);
             }
           if (again.isEmpty()) break;
-          replacedHere = this.recomputeTargets(again, causes, changed, probeFilter);
+          replacedHere = this.recomputeTargets(again, causes, changed, probeFilter, true);
           replaced += replacedHere.size();
         }
       }
@@ -2001,13 +2006,16 @@ final class WorklistTypeResolver {
    * @param causes The cause of each target, for the census.
    * @param changed The keys whose settled values changed; grown by the write-back.
    * @param probeFilter The canonicalization probe's key filter, or {@code null}.
+   * @param joining Whether each recomputation joins into the settled value rather than replacing
+   *     it, as in a cyclic component's repeated rounds (wala/ML#1414).
    * @return The keys whose settled values were replaced.
    */
   private Set<Object> recomputeTargets(
       List<Object> targets,
       Map<Object, RecomputationCause> causes,
       Set<Object> changed,
-      String probeFilter) {
+      String probeFilter,
+      boolean joining) {
     Set<Object> replacedKeys = HashSetFactory.make();
     Map<Object, Object> replacements = HashMapFactory.make();
     long recomputeStart = System.nanoTime();
@@ -2032,8 +2040,11 @@ final class WorklistTypeResolver {
     this.sweepRecomputeNanos += System.nanoTime() - recomputeStart;
     for (Map.Entry<Object, Object> replacement : replacements.entrySet()) {
       Object key = replacement.getKey();
-      Object value = replacement.getValue();
       Object settled = this.state.get(key);
+      Object value =
+          joining && replacement.getValue() != null
+              ? this.widen(key, join(settled, replacement.getValue()))
+              : replacement.getValue();
       if (probeFilter != null && String.valueOf(key).contains(probeFilter))
         LOGGER.fine(() -> "CANON-PROBE recompute " + brief(key) + " := " + brief(value));
       int cause = causes.get(key).ordinal();
