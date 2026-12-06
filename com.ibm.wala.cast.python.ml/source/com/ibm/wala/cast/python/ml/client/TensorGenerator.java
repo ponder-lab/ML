@@ -4929,11 +4929,16 @@ public abstract class TensorGenerator implements Cloneable {
     // against, and every NumPy and TensorFlow dtype is true. The front end compares a condition's
     // value with zero alone, so no branch compares two dtypes.
     if (!(branch.getOperator() instanceof IConditionalBranchInstruction.Operator)) return null;
+    // The branch tests its condition's truth against zero, and `None` is false, as zero is
+    // (wala/ML#1416). A comparison in the program, `x == 0`, is folded with the binops below,
+    // where `None` equals no number.
+    Object condition = left == NONE ? Integer.valueOf(0) : left;
+    Object zero = right == NONE ? Integer.valueOf(0) : right;
     switch ((IConditionalBranchInstruction.Operator) branch.getOperator()) {
       case EQ:
-        return constantsEqual(left, right);
+        return constantsEqual(condition, zero);
       case NE:
-        return !constantsEqual(left, right);
+        return !constantsEqual(condition, zero);
       default:
         return null;
     }
@@ -5106,7 +5111,7 @@ public abstract class TensorGenerator implements Cloneable {
     if (vn <= 0 || node.getIR() == null || !visited.add(vn)) return null;
     if (env.containsKey(vn)) return env.get(vn);
     SymbolTable st = node.getIR().getSymbolTable();
-    if (st.isConstant(vn)) return st.getConstantValue(vn);
+    if (st.isConstant(vn)) return constantValueOf(st.getConstantValue(vn));
 
     SSAInstruction def = node.getDU().getDef(vn);
 
@@ -5156,6 +5161,7 @@ public abstract class TensorGenerator implements Cloneable {
     if (def instanceof SSABinaryOpInstruction) {
       SSABinaryOpInstruction binop = (SSABinaryOpInstruction) def;
       if (!(binop.getOperator() instanceof CAstBinaryOp)) return null;
+      if (isLoweredLoopTest(node, binop)) return null;
       // A size read off a static shape whose every axis is known is never `None` (wala/ML#1399).
       Integer noneTest = resolveNoneTestOfKnownSize(builder, node, binop);
       if (noneTest != null) return noneTest;
@@ -5242,16 +5248,18 @@ public abstract class TensorGenerator implements Cloneable {
     }
 
     PointerKey pk = builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, vn);
-    InstanceKey only =
-        onlyKeyWithoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
+    OrdinalSet<InstanceKey> pts = builder.getPointerAnalysis().getPointsToSet(pk);
+    InstanceKey only = onlyKeyWithoutClientOnlyKeys(pts);
     if (only == null) return null;
     // A `@click.option` default decides no guard (wala/ML#971): it is the value of the one
     // invocation that passes no option, not the only binding the command line admits.
     if (PythonSSAPropagationCallGraphBuilder.isClickDefault(only)) return null;
     // The operand's value: a constant's, or the dtype a token names (wala/ML#1053).
     Object value;
-    if (only instanceof ConstantKey) value = ((ConstantKey<?>) only).getValue();
-    else {
+    if (only instanceof ConstantKey) {
+      value = pointsToConstantValue(pts, (ConstantKey<?>) only);
+      if (value == null) return null;
+    } else {
       DType token = dtypeOfToken(builder, only);
       if (token == null) return null;
       value = new DTypeConstant(token);
@@ -7005,10 +7013,10 @@ public abstract class TensorGenerator implements Cloneable {
       PropagationCallGraphBuilder builder, CGNode caller, int vn) {
     if (vn <= 0 || caller.getIR() == null) return null;
     SymbolTable st = caller.getIR().getSymbolTable();
-    if (st.isConstant(vn)) return st.getConstantValue(vn);
+    if (st.isConstant(vn)) return constantValueOf(st.getConstantValue(vn));
     PointerKey pk = builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(caller, vn);
-    InstanceKey only =
-        onlyKeyWithoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
+    OrdinalSet<InstanceKey> pts = builder.getPointerAnalysis().getPointsToSet(pk);
+    InstanceKey only = onlyKeyWithoutClientOnlyKeys(pts);
     if (only == null) return null;
     // A `@click.option` default decides no guard (wala/ML#971): it is the value of the one
     // invocation that passes no option, not the only binding the command line admits.
@@ -7016,7 +7024,7 @@ public abstract class TensorGenerator implements Cloneable {
     if (!(only instanceof ConstantKey)) return null;
     // As in the guard fold: the one constant does not stand for a value no points-to set holds.
     if (mayTakeUnseenValue(builder, caller, vn, HashSetFactory.make())) return null;
-    return ((ConstantKey<?>) only).getValue();
+    return pointsToConstantValue(pts, (ConstantKey<?>) only);
   }
 
   /**
@@ -7037,16 +7045,16 @@ public abstract class TensorGenerator implements Cloneable {
         FieldReference.findOrCreate(Root, Atom.findOrCreateUnicodeAtom("global " + name), Root);
     IField f = builder.getClassHierarchy().resolveField(global);
     if (f == null) return null;
-    InstanceKey only =
-        onlyKeyWithoutClientOnlyKeys(
-            builder.getPointerAnalysis().getPointsToSet(new StaticFieldKey(f)));
+    OrdinalSet<InstanceKey> pts =
+        builder.getPointerAnalysis().getPointsToSet(new StaticFieldKey(f));
+    InstanceKey only = onlyKeyWithoutClientOnlyKeys(pts);
     if (only == null) return null;
     // A `@click.option` default is written under a global of its own, but it reaches this one
     // when a nested function's Python default IS the click parameter (`def pick(flag=wide)`):
     // the parameter's marker key flows into the nested function's defaults global through an
     // ordinary assignment, so the refusal is needed here as well (wala/ML#971).
     if (PythonSSAPropagationCallGraphBuilder.isClickDefault(only)) return null;
-    return only instanceof ConstantKey ? ((ConstantKey<?>) only).getValue() : null;
+    return only instanceof ConstantKey ? pointsToConstantValue(pts, (ConstantKey<?>) only) : null;
   }
 
   /**
@@ -7191,6 +7199,68 @@ public abstract class TensorGenerator implements Cloneable {
     for (SSAInstruction instruction : ir.getInstructions())
       if (instruction instanceof SSAReturnInstruction) ret++;
     return ret;
+  }
+
+  /**
+   * The value the guard folds read for Python's {@code None}: the folds answer {@code null} for a
+   * value that does not fold, and {@code None}'s constant value is {@code null}, so without a
+   * stand-in a comparison with {@code None} never folds, whatever the other side holds
+   * (wala/ML#1416). The comparison a {@code for} loop's lowering makes is excluded where it is read
+   * ({@link #isLoweredLoopTest}).
+   */
+  static final Object NONE =
+      new Object() {
+        @Override
+        public String toString() {
+          return "None";
+        }
+      };
+
+  /**
+   * A constant's value as the guard folds read it: {@link #NONE} for {@code None}, the value itself
+   * otherwise.
+   *
+   * @param value A symbol-table constant or a {@link ConstantKey}'s value.
+   * @return The value to compare.
+   */
+  private static Object constantValueOf(Object value) {
+    return value == null ? NONE : value;
+  }
+
+  /**
+   * The value of the one constant a points-to set holds beside its keys for clients only, as the
+   * guard folds read it. A {@code None} reads as {@link #NONE} only when it is the set's one key: a
+   * scalar's type-level key beside it, which {@link
+   * com.ibm.wala.cast.python.util.Util#onlyKeyWithoutClientOnlyKeys} leaves out, says the value may
+   * also be a number, bool or string of unknown value, so the set does not decide a test of {@code
+   * None} (wala/ML#1416).
+   *
+   * @param pts The points-to set.
+   * @param only Its one constant beside its keys for clients only.
+   * @return The value, or {@code null} for a {@code None} that is not the set's one key.
+   */
+  private static Object pointsToConstantValue(OrdinalSet<InstanceKey> pts, ConstantKey<?> only) {
+    if (only.getValue() != null) return only.getValue();
+    return pts.size() == 1 ? NONE : null;
+  }
+
+  /**
+   * Whether a comparison is the test a {@code for} loop's lowering makes: the key the loop reads
+   * off its collection ({@code a property name of}) compared with {@code None}, which ends the loop
+   * when the collection has no more keys. The key's points-to set holds the collection's keys, not
+   * that {@code None}, so the comparison does not fold (wala/ML#1416).
+   *
+   * @param node The {@link CGNode} whose IR holds the comparison.
+   * @param binop The comparison.
+   * @return Whether it compares a loop's key with {@code None}.
+   */
+  private static boolean isLoweredLoopTest(CGNode node, SSABinaryOpInstruction binop) {
+    SymbolTable st = node.getIR().getSymbolTable();
+    for (int i = 0; i < 2; i++)
+      if (st.isNullConstant(binop.getUse(i))
+          && node.getDU().getDef(binop.getUse(1 - i)) instanceof EachElementGetInstruction)
+        return true;
+    return false;
   }
 
   /**
