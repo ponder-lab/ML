@@ -3091,6 +3091,31 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
         }
       }
     }
+    String locals = System.getenv("TFG_PROBE_LOCALS");
+    if (locals != null)
+      for (CGNode n : cg) {
+        String name = n.getMethod().getDeclaringClass().getName().toString();
+        boolean wanted = false;
+        for (String l : locals.split(",")) wanted |= name.endsWith("/" + l);
+        if (!wanted || n.getIR() == null) continue;
+        sb.append("LOCALS ").append(n).append("\n");
+        SSAInstruction[] insts = n.getIR().getInstructions();
+        for (int i = 0; i < insts.length; i++) {
+          SSAInstruction inst = insts[i];
+          if (inst == null) continue;
+          sb.append("  ").append(i).append(": ").append(inst.toString(n.getIR().getSymbolTable()));
+          sb.append("\n");
+          for (int d = 0; d < inst.getNumberOfDefs(); d++)
+            sb.append("    def v")
+                .append(inst.getDef(d))
+                .append(": ")
+                .append(show.apply(heapModel.getPointerKeyForLocal(n, inst.getDef(d))))
+                .append("\n");
+          if (inst instanceof SSAAbstractInvokeInstruction call)
+            for (CGNode t : cg.getPossibleTargets(n, call.getCallSite()))
+              sb.append("    target ").append(t.getMethod().getSignature()).append("\n");
+        }
+      }
     sb.append("TFG-PROBE-END\n");
     try {
       java.nio.file.Files.writeString(
