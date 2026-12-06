@@ -4922,11 +4922,16 @@ public abstract class TensorGenerator implements Cloneable {
     // against, and every NumPy and TensorFlow dtype is true. The front end compares a condition's
     // value with zero alone, so no branch compares two dtypes.
     if (!(branch.getOperator() instanceof IConditionalBranchInstruction.Operator)) return null;
+    // The branch tests its condition's truth against zero, and `None` is false, as zero is
+    // (wala/ML#1416). A comparison in the program, `x == 0`, is folded with the binops below,
+    // where `None` equals no number.
+    Object condition = left == NONE ? Integer.valueOf(0) : left;
+    Object zero = right == NONE ? Integer.valueOf(0) : right;
     switch ((IConditionalBranchInstruction.Operator) branch.getOperator()) {
       case EQ:
-        return constantsEqual(left, right);
+        return constantsEqual(condition, zero);
       case NE:
-        return !constantsEqual(left, right);
+        return !constantsEqual(condition, zero);
       default:
         return null;
     }
@@ -5099,7 +5104,7 @@ public abstract class TensorGenerator implements Cloneable {
     if (vn <= 0 || node.getIR() == null || !visited.add(vn)) return null;
     if (env.containsKey(vn)) return env.get(vn);
     SymbolTable st = node.getIR().getSymbolTable();
-    if (st.isConstant(vn)) return st.getConstantValue(vn);
+    if (st.isConstant(vn)) return constantValueOf(st.getConstantValue(vn));
 
     SSAInstruction def = node.getDU().getDef(vn);
 
@@ -5234,7 +5239,7 @@ public abstract class TensorGenerator implements Cloneable {
     if (PythonSSAPropagationCallGraphBuilder.isClickDefault(only)) return null;
     // The operand's value: a constant's, or the dtype a token names (wala/ML#1053).
     Object value;
-    if (only instanceof ConstantKey) value = ((ConstantKey<?>) only).getValue();
+    if (only instanceof ConstantKey) value = constantValueOf(((ConstantKey<?>) only).getValue());
     else {
       DType token = dtypeOfToken(builder, only);
       if (token == null) return null;
@@ -6493,7 +6498,7 @@ public abstract class TensorGenerator implements Cloneable {
       PropagationCallGraphBuilder builder, CGNode caller, int vn) {
     if (vn <= 0 || caller.getIR() == null) return null;
     SymbolTable st = caller.getIR().getSymbolTable();
-    if (st.isConstant(vn)) return st.getConstantValue(vn);
+    if (st.isConstant(vn)) return constantValueOf(st.getConstantValue(vn));
     PointerKey pk = builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(caller, vn);
     InstanceKey only =
         onlyKeyWithoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
@@ -6504,7 +6509,7 @@ public abstract class TensorGenerator implements Cloneable {
     if (!(only instanceof ConstantKey)) return null;
     // As in the guard fold: the one constant does not stand for a value no points-to set holds.
     if (mayTakeUnseenValue(builder, caller, vn, HashSetFactory.make())) return null;
-    return ((ConstantKey<?>) only).getValue();
+    return constantValueOf(((ConstantKey<?>) only).getValue());
   }
 
   /**
@@ -6534,7 +6539,7 @@ public abstract class TensorGenerator implements Cloneable {
     // the parameter's marker key flows into the nested function's defaults global through an
     // ordinary assignment, so the refusal is needed here as well (wala/ML#971).
     if (PythonSSAPropagationCallGraphBuilder.isClickDefault(only)) return null;
-    return only instanceof ConstantKey ? ((ConstantKey<?>) only).getValue() : null;
+    return only instanceof ConstantKey ? constantValueOf(((ConstantKey<?>) only).getValue()) : null;
   }
 
   /**
@@ -6679,6 +6684,31 @@ public abstract class TensorGenerator implements Cloneable {
     for (SSAInstruction instruction : ir.getInstructions())
       if (instruction instanceof SSAReturnInstruction) ret++;
     return ret;
+  }
+
+  /**
+   * The value the guard folds read for Python's {@code None}: the folds answer {@code null} for a
+   * value that does not fold, and {@code None}'s constant value is {@code null}, so without a
+   * stand-in a comparison with {@code None} never folds, whatever the other side holds
+   * (wala/ML#1416).
+   */
+  static final Object NONE =
+      new Object() {
+        @Override
+        public String toString() {
+          return "None";
+        }
+      };
+
+  /**
+   * A constant's value as the guard folds read it: {@link #NONE} for {@code None}, the value itself
+   * otherwise.
+   *
+   * @param value A symbol-table constant or a {@link ConstantKey}'s value.
+   * @return The value to compare.
+   */
+  private static Object constantValueOf(Object value) {
+    return value == null ? NONE : value;
   }
 
   /**
