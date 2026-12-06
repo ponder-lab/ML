@@ -92,6 +92,7 @@ import com.ibm.wala.ipa.callgraph.propagation.ReturnValueKey;
 import com.ibm.wala.ipa.callgraph.propagation.StaticFieldKey;
 import com.ibm.wala.shrike.shrikeBT.IBinaryOpInstruction;
 import com.ibm.wala.shrike.shrikeBT.IConditionalBranchInstruction;
+import com.ibm.wala.shrike.shrikeBT.IUnaryOpInstruction;
 import com.ibm.wala.ssa.DefUse;
 import com.ibm.wala.ssa.IR;
 import com.ibm.wala.ssa.ISSABasicBlock;
@@ -659,6 +660,7 @@ public abstract class TensorGenerator implements Cloneable {
     ATTRIBUTE_WRITERS_CACHE.remove(builder);
     METHOD_BODIES_BY_CLASS_PREFIX.remove(builder);
     MAY_RUN_IN_GRAPH_MODE.remove(builder);
+    MAY_RUN_TRACED.remove(builder);
     BLOCK_FEASIBILITIES.remove(builder);
     synchronized (CALLER_FOLDS) {
       CALLER_FOLDS.remove(builder);
@@ -5156,6 +5158,9 @@ public abstract class TensorGenerator implements Cloneable {
       SSABinaryOpInstruction binop = (SSABinaryOpInstruction) def;
       if (!(binop.getOperator() instanceof CAstBinaryOp)) return null;
       if (isLoweredLoopTest(node, binop)) return null;
+      // A size read off a static shape whose every axis is known is never `None` (wala/ML#1399).
+      Integer noneTest = resolveNoneTestOfKnownSize(builder, node, binop);
+      if (noneTest != null) return noneTest;
       Object left = resolveComparableConstant(builder, node, binop.getUse(0), env, visited);
       Object right = resolveComparableConstant(builder, node, binop.getUse(1), env, visited);
       if (left == null || right == null) return null;
@@ -5216,6 +5221,12 @@ public abstract class TensorGenerator implements Cloneable {
       Integer rank = resolveLenOfShapeVector(builder, node, invoke);
       if (rank != null) return rank;
     }
+
+    // `not xs` of a list that is empty whenever the test runs is `True` (wala/ML#1399), so a guard
+    // `if not xs: return` over a list whose every append is in a dead arm decides.
+    if (def instanceof SSAUnaryOpInstruction not
+        && not.getOpcode() == IUnaryOpInstruction.Operator.NEG
+        && isEmptyListWhenRead(builder, node, not.getUse(0))) return 1;
 
     // An `isinstance(x, list)` test folds when the objects `x` may be decide it (wala/ML#1053), so
     // a conversion guarded by it is dead for an argument of another type.
@@ -6184,61 +6195,8 @@ public abstract class TensorGenerator implements Cloneable {
                   + " has no shape-vector operand.");
       return null;
     }
-    // The fold is computed per evaluation, never joined: a guard whose vector is read through a
-    // descent into the guard's own function (a layer loop whose layers share one instance key)
-    // re-enters the fold, and the re-entry has no answer yet. During the fixpoint it is an interim
-    // decline whether or not the engine saw a cycle (RANK_FOLDS_REENTERED): the descent that asked
-    // defers and is registered for the settled recomputation, the dead arm contributes nothing to
-    // the vector's own read, and the fold decides from the live members, the least fixpoint the
-    // resolver computes from ⊥ everywhere else. At the settlement pass it stays interim, the
-    // recomputation's ⊥ never replacing a non-⊥ settled value; on the null-engine path it is a
-    // plain decline, both arms standing. A joined query was measured to freeze one evaluation's
-    // unknown for good; a re-entry read as final during the fixpoint was measured to leave three
-    // contexts of a transformer stack undecided, and one read as final at settlement to widen the
-    // exact values the fixpoint had reached.
-    Pair<CGNode, Integer> frame = Pair.make(node, argVn);
-    Set<Pair<CGNode, Integer>> inProgress = RANK_FOLDS_IN_PROGRESS.get();
-    if (inProgress.contains(frame)) {
-      RANK_FOLDS_REENTERED.get().add(frame);
-      FOLD_REENTRIES.get()[0]++;
-      noteGuardDecision();
-      if (!isObservationFinal(builder)) INTERIM_GUARD_DECLINES.get()[0]++;
-      LOGGER.fine(
-          () -> "The len fold of vn " + argVn + " in " + describe(node) + " re-entered itself.");
-      return null;
-    }
-    inProgress.add(frame);
-    ShapeResult shapes;
-    try {
-      shapes = new ShapeVectorReader(node).getShapeResultOfShapeVector(builder, node, argVn);
-    } catch (RuntimeException e) {
-      return null;
-    } finally {
-      inProgress.remove(frame);
-      RANK_FOLDS_REENTERED.get().remove(frame);
-    }
-    if (recordInterimGuardDecline(builder, shapes)) {
-      LOGGER.fine(
-          () ->
-              "The len fold of vn "
-                  + argVn
-                  + " in "
-                  + describe(node)
-                  + " read a converging vector.");
-      return null;
-    }
-    if (shapes.hasUnknown() || shapes.members().isEmpty()) {
-      LOGGER.fine(
-          () ->
-              "The len fold of vn "
-                  + argVn
-                  + " in "
-                  + describe(node)
-                  + " declines on "
-                  + shapes
-                  + ".");
-      return null;
-    }
+    ShapeResult shapes = readShapeVectorForFold(builder, node, argVn, "len");
+    if (shapes == null) return null;
     Integer rank = null;
     for (List<Dimension<?>> member : shapes.members()) {
       if (member == null) return null;
@@ -6267,6 +6225,510 @@ public abstract class TensorGenerator implements Cloneable {
                 + folded
                 + " (wala/ML#1020).");
     return rank;
+  }
+
+  /**
+   * Resolves a test of a value against {@code None}, {@code x is None}, {@code x is not None} or
+   * their {@code ==} forms, where the value is a size read off a static shape whose every axis is
+   * known ({@link #isKnownStaticSize}): such a size is a Python integer, so the test is {@code
+   * False}, or {@code True} when negated (<a
+   * href="https://github.com/wala/ML/issues/1399">wala/ML#1399</a>). A {@code get_shape_list}
+   * utility collects the axes this test finds {@code None} and stores {@code tf.shape} elements at
+   * them, so a fold here keeps the store from running where no axis is {@code None}.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and shape lookup.
+   * @param node The {@link CGNode} whose IR contains the comparison.
+   * @param binop The comparison.
+   * @return {@code 1} or {@code 0} for the test's outcome, or {@code null} when the comparison is
+   *     not a test of such a size against {@code None}.
+   */
+  private static Integer resolveNoneTestOfKnownSize(
+      PropagationCallGraphBuilder builder, CGNode node, SSABinaryOpInstruction binop) {
+    boolean equal;
+    switch ((CAstBinaryOp) binop.getOperator()) {
+      case EQ:
+      case STRICT_EQ:
+        equal = true;
+        break;
+      case NE:
+      case STRICT_NE:
+        equal = false;
+        break;
+      default:
+        return null;
+    }
+    SymbolTable st = node.getIR().getSymbolTable();
+    int size;
+    if (st.isNullConstant(binop.getUse(1))) size = binop.getUse(0);
+    else if (st.isNullConstant(binop.getUse(0))) size = binop.getUse(1);
+    else return null;
+    if (binop.iIndex() < 0) return null;
+    ISSABasicBlock test = node.getIR().getControlFlowGraph().getBlockForInstruction(binop.iIndex());
+    if (!isKnownStaticSize(builder, node, size, test)) return null;
+    LOGGER.fine(
+        () ->
+            "Folded a None test of the known size vn "
+                + size
+                + " in "
+                + describe(node)
+                + " (wala/ML#1399).");
+    return equal ? 0 : 1;
+  }
+
+  /**
+   * Whether a value is an element of a static shape's list whose every axis is known, so that it is
+   * a Python integer (wala/ML#1399). The value is the element a loop takes, {@code for dim in
+   * shape} or {@code for i, dim in enumerate(shape)}, of a list {@code shape} this node reads off a
+   * tensor, {@code t.shape} or {@code t.shape.as_list()}. Every member of the list's shape-vector
+   * read must have every axis a {@link NumericDim}: an axis that is {@link TensorType.DynamicDim}
+   * is {@code None} at run time, and one that is otherwise unknown carries no evidence either way.
+   *
+   * <p>The list is the program's own, so it may hold what the program stores in it. A store into it
+   * in this node, a call of one of its methods, or a call it is passed to must come only after the
+   * test, or store a value that holds no {@code None} ({@link #mayStoreNone}). The list read off a
+   * tensor is new on each read, so only this node holds it until it is passed on.
+   *
+   * <p>Not in a node that may run traced ({@link PythonTensorAnalysisEngine#mayRunTraced}): a
+   * traced function may see {@code None} on an axis a call gives a size, as one with an {@code
+   * input_signature} does (<a href="https://github.com/wala/ML/issues/915">wala/ML#915</a>), and
+   * the shape read there gives the call's size. Under the engine only, as the {@code len} fold
+   * reads its vector ({@link #resolveLenOfShapeVector}).
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and shape lookup.
+   * @param node The {@link CGNode} whose IR defines the value.
+   * @param vn The value.
+   * @param test The block of the test of the value.
+   * @return {@code true} iff the value is such an element.
+   */
+  private static boolean isKnownStaticSize(
+      PropagationCallGraphBuilder builder, CGNode node, int vn, ISSABasicBlock test) {
+    if (WorklistTypeResolver.active(builder) == null
+        || MAY_RUN_TRACED
+            .computeIfAbsent(builder, PythonTensorAnalysisEngine::mayRunTraced)
+            .contains(node)) return false;
+    DefUse du = node.getDU();
+    SymbolTable st = node.getIR().getSymbolTable();
+    SSAInstruction def = du.getDef(vn);
+    int list;
+    if (def instanceof PythonPropertyRead read) {
+      // `for i, dim in enumerate(shape)`: the element is field 1 of the pair the loop takes.
+      if (!st.isConstant(read.getMemberRef())
+          || !(st.getConstantValue(read.getMemberRef()) instanceof Number member)
+          || member.doubleValue() != 1) return false;
+      int enumerated = iteratedValue(builder, node, du.getDef(read.getObjectRef()));
+      if (enumerated <= 0
+          || !(du.getDef(enumerated) instanceof PythonInvokeInstruction enumerate)
+          || enumerate.getNumberOfUses() != 2
+          || !callsOnlyBuiltin(builder, node, enumerate, PythonTypes.ENUMERATE_BUILTIN))
+        return false;
+      list = enumerate.getUse(1);
+    } else list = iteratedValue(builder, node, def); // `for dim in shape`.
+    if (list <= 0
+        || !isStaticShapeListRead(builder, node, list)
+        || mayStoreNone(builder, node, list, test)) return false;
+    ShapeResult shapes = readShapeVectorForFold(builder, node, list, "None-test");
+    if (shapes == null) return false;
+    for (List<Dimension<?>> member : shapes.members()) {
+      if (member == null) return false;
+      for (Dimension<?> dim : member) if (!(dim instanceof NumericDim)) return false;
+    }
+    LOGGER.fine(
+        () ->
+            "The list vn "
+                + list
+                + " in "
+                + describe(node)
+                + " reads as "
+                + shapes
+                + ", every axis known (wala/ML#1399).");
+    return true;
+  }
+
+  /**
+   * Per builder, the nodes that may run traced ({@link PythonTensorAnalysisEngine#mayRunTraced}).
+   * The values hold the builder's nodes, which keep the weak key reachable, so {@link #clearCaches}
+   * removes the entry.
+   */
+  private static final Map<PropagationCallGraphBuilder, Set<CGNode>> MAY_RUN_TRACED =
+      Collections.synchronizedMap(new WeakHashMap<>());
+
+  /**
+   * The list a loop iterates, when a value is the element a loop takes: {@code next} of the
+   * iterator {@code iter} makes of the list.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose call graph resolves the calls.
+   * @param node The {@link CGNode} whose IR holds the instruction.
+   * @param def The instruction defining the element, or {@code null}.
+   * @return The list's value number, or {@code -1} when {@code def} is not such a {@code next}.
+   */
+  private static int iteratedValue(
+      PropagationCallGraphBuilder builder, CGNode node, SSAInstruction def) {
+    if (!(def instanceof PythonInvokeInstruction next)
+        || next.getNumberOfUses() != 2
+        || !callsOnlyBuiltin(builder, node, next, PythonTypes.NEXT_BUILTIN)
+        || !(node.getDU().getDef(next.getUse(1)) instanceof PythonInvokeInstruction iter)
+        || iter.getNumberOfUses() != 2
+        || !callsOnlyBuiltin(builder, node, iter, PythonTypes.ITER_BUILTIN)) return -1;
+    return iter.getUse(1);
+  }
+
+  /**
+   * Whether every target of a call is the given builtin.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose call graph resolves the call.
+   * @param node The caller.
+   * @param call The call.
+   * @param builtin The builtin's type.
+   * @return Whether the call has targets and each is the builtin.
+   */
+  private static boolean callsOnlyBuiltin(
+      PropagationCallGraphBuilder builder,
+      CGNode node,
+      SSAAbstractInvokeInstruction call,
+      TypeReference builtin) {
+    Set<CGNode> targets = builder.getCallGraph().getPossibleTargets(node, call.getCallSite());
+    return !targets.isEmpty()
+        && targets.stream()
+            .allMatch(t -> t.getMethod().getDeclaringClass().getReference().equals(builtin));
+  }
+
+  /**
+   * Whether a value is a static shape this node reads off a tensor: its {@code shape} attribute, a
+   * call of its {@code get_shape()}, or an {@code as_list()} call on either.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose call graph resolves the calls.
+   * @param node The {@link CGNode} whose IR defines the value.
+   * @param vn The value.
+   * @return {@code true} iff the value is such a read.
+   */
+  private static boolean isStaticShapeListRead(
+      PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    SSAInstruction def = node.getDU().getDef(vn);
+    if (staticShapeReadReceiver(builder, node, def) > 0) return true;
+    if (!(def instanceof PythonInvokeInstruction call)
+        || call.getNumberOfUses() != 1
+        || !(node.getDU().getDef(call.getUse(0)) instanceof PythonPropertyRead method))
+      return false;
+    SymbolTable st = node.getIR().getSymbolTable();
+    return st.isStringConstant(method.getMemberRef())
+        && "as_list".equals(st.getStringValue(method.getMemberRef()))
+        && staticShapeReadReceiver(builder, node, node.getDU().getDef(method.getObjectRef())) > 0;
+  }
+
+  /**
+   * Whether this node may store {@code None} into a list before a test reads it: a use of the list
+   * from which the test may be reached, other than a read, a truth test, {@code enumerate}, {@code
+   * iter}, {@code len} or a return, and other than a store, or a call of one of the methods {@link
+   * #LIST_METHOD_STORES} names, whose stored values may not be {@code None}. A value may be {@code
+   * None} unless its points-to set is non-empty and holds no {@code None} constant. A method that
+   * stores an iterable's elements, as {@code extend} does, is not read: its argument's points-to
+   * set says nothing of the elements.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose pointer analysis reads the values.
+   * @param node The {@link CGNode} whose IR holds the list.
+   * @param list The list's value number.
+   * @param test The block of the test.
+   * @return {@code true} unless every use of the list is one of those.
+   */
+  private static boolean mayStoreNone(
+      PropagationCallGraphBuilder builder, CGNode node, int list, ISSABasicBlock test) {
+    DefUse du = node.getDU();
+    SymbolTable st = node.getIR().getSymbolTable();
+    SSACFG cfg = node.getIR().getControlFlowGraph();
+    for (Iterator<SSAInstruction> uses = du.getUses(list); uses.hasNext(); ) {
+      SSAInstruction use = uses.next();
+      if (use.iIndex() >= 0 && !reaches(cfg, cfg.getBlockForInstruction(use.iIndex()), test))
+        continue; // It runs only after the test.
+      if (use instanceof PythonPropertyWrite write) {
+        if (write.getObjectRef() == list && write.getValue() != list) {
+          if (mayBeNone(builder, node, write.getValue())) return true;
+          continue;
+        }
+        return true;
+      }
+      if (use instanceof PythonPropertyRead read && read.getObjectRef() == list) {
+        if (!st.isStringConstant(read.getMemberRef())) continue; // A subscript.
+        // A method of the list: each call of it stores nothing that may be `None`.
+        Set<Integer> stored = LIST_METHOD_STORES.get(st.getStringValue(read.getMemberRef()));
+        if (stored == null) return true;
+        for (Iterator<SSAInstruction> calls = du.getUses(read.getDef()); calls.hasNext(); ) {
+          if (!(calls.next() instanceof PythonInvokeInstruction call)
+              || call.getUse(0) != read.getDef()
+              || !call.getKeywords().isEmpty()
+              || call.firstStarredPosition() > 0) return true;
+          for (int position : stored)
+            if (position >= call.getNumberOfUses()
+                || mayBeNone(builder, node, call.getUse(position))) return true;
+        }
+        continue;
+      }
+      if (use instanceof EachElementGetInstruction
+          || use instanceof SSAReturnInstruction
+          || use instanceof SSAUnaryOpInstruction
+          || use instanceof SSAConditionalBranchInstruction) continue;
+      if (use instanceof PythonInvokeInstruction call
+          && call.getUse(0) != list
+          && (callsOnlyBuiltin(builder, node, call, PythonTypes.ENUMERATE_BUILTIN)
+              || callsOnlyBuiltin(builder, node, call, PythonTypes.ITER_BUILTIN)
+              || LEN_BUILTIN_TYPE_NAME.equals(builtinName(builder, node, call)))) continue;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * The methods of a list {@link #mayStoreNone} reads, each with the positions of the call's uses
+   * whose values it stores: {@code append(v)} and {@code insert(i, v)} store {@code v}, and the
+   * others store nothing.
+   */
+  private static final Map<String, Set<Integer>> LIST_METHOD_STORES =
+      Map.ofEntries(
+          Map.entry("append", Set.of(1)),
+          Map.entry("insert", Set.of(2)),
+          Map.entry("pop", Set.of()),
+          Map.entry("remove", Set.of()),
+          Map.entry("sort", Set.of()),
+          Map.entry("reverse", Set.of()),
+          Map.entry("index", Set.of()),
+          Map.entry("count", Set.of()),
+          Map.entry("copy", Set.of()),
+          Map.entry("clear", Set.of()));
+
+  /**
+   * Whether a block may run before another: a path of the control-flow graph's edges leads from the
+   * one to the other, or they are the same block.
+   *
+   * @param cfg The control-flow graph.
+   * @param from The first block.
+   * @param to The second block.
+   * @return {@code true} iff {@code to} is reachable from {@code from}.
+   */
+  private static boolean reaches(SSACFG cfg, ISSABasicBlock from, ISSABasicBlock to) {
+    Set<ISSABasicBlock> seen = HashSetFactory.make();
+    Deque<ISSABasicBlock> work = new ArrayDeque<>();
+    work.push(from);
+    while (!work.isEmpty()) {
+      ISSABasicBlock block = work.pop();
+      if (block.equals(to)) return true;
+      if (!seen.add(block)) continue;
+      for (ISSABasicBlock successor : Iterator2Iterable.make(cfg.getSuccNodes(block)))
+        work.push(successor);
+    }
+    return false;
+  }
+
+  /**
+   * The type name of a call's one target, or {@code null} when it has none or several.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose call graph resolves the call.
+   * @param node The caller.
+   * @param call The call.
+   * @return The name, or {@code null}.
+   */
+  private static String builtinName(
+      PropagationCallGraphBuilder builder, CGNode node, SSAAbstractInvokeInstruction call) {
+    Set<CGNode> targets = builder.getCallGraph().getPossibleTargets(node, call.getCallSite());
+    return targets.size() == 1
+        ? targets
+            .iterator()
+            .next()
+            .getMethod()
+            .getDeclaringClass()
+            .getReference()
+            .getName()
+            .toString()
+        : null;
+  }
+
+  /**
+   * Whether a value may be {@code None}: its points-to set is empty, or holds the {@code None}
+   * constant.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose pointer analysis reads the value.
+   * @param node The {@link CGNode} whose IR defines the value.
+   * @param vn The value.
+   * @return {@code true} unless the value's points-to set is non-empty and holds no {@code None}.
+   */
+  private static boolean mayBeNone(PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    if (vn <= 0 || node.getIR().getSymbolTable().isNullConstant(vn)) return true;
+    if (node.getIR().getSymbolTable().isConstant(vn)) return false;
+    OrdinalSet<InstanceKey> pts =
+        builder
+            .getPointerAnalysis()
+            .getPointsToSet(
+                builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, vn));
+    if (pts.isEmpty()) return true;
+    for (InstanceKey key : pts)
+      if (PythonSSAPropagationCallGraphBuilder.isNoneConstant(key)) return true;
+    return false;
+  }
+
+  /**
+   * The lists whose emptiness {@link #isEmptyListWhenRead} is deciding on this thread: a list whose
+   * every append is guarded by a test of the list itself is not decided.
+   */
+  private static final ThreadLocal<Set<Pair<CGNode, Integer>>> EMPTY_LIST_FOLDS_IN_PROGRESS =
+      ThreadLocal.withInitial(HashSetFactory::make);
+
+  /**
+   * Whether a value is a list that is empty wherever this node reads it (wala/ML#1399): a list
+   * literal {@code []} this node makes, every use of which that may add to it is in a block that
+   * never runs ({@link #isDeadByGuard}). A use that may add to it is a store into it, a call of one
+   * of its methods, or a use other than a read, a truth test, {@code iter}, {@code len} or a
+   * return.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and guard lookup.
+   * @param node The {@link CGNode} whose IR defines the value.
+   * @param vn The value.
+   * @return {@code true} iff the value is such a list.
+   */
+  private static boolean isEmptyListWhenRead(
+      PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    DefUse du = node.getDU();
+    if (!(du.getDef(vn) instanceof SSANewInstruction literal)
+        || !literal.getConcreteType().equals(PythonTypes.list)) return false;
+    Pair<CGNode, Integer> frame = Pair.make(node, vn);
+    if (!EMPTY_LIST_FOLDS_IN_PROGRESS.get().add(frame)) return false;
+    try {
+      SSACFG cfg = node.getIR().getControlFlowGraph();
+      SymbolTable st = node.getIR().getSymbolTable();
+      for (Iterator<SSAInstruction> uses = du.getUses(vn); uses.hasNext(); ) {
+        SSAInstruction use = uses.next();
+        if (use instanceof EachElementGetInstruction
+            || use instanceof SSAReturnInstruction
+            || use instanceof SSAUnaryOpInstruction
+            || use instanceof SSAConditionalBranchInstruction
+            || (use instanceof PythonPropertyRead read
+                && read.getObjectRef() == vn
+                && !st.isStringConstant(read.getMemberRef()))
+            || (use instanceof PythonInvokeInstruction call
+                && call.getUse(0) != vn
+                && (callsOnlyBuiltin(builder, node, call, PythonTypes.ITER_BUILTIN)
+                    || LEN_BUILTIN_TYPE_NAME.equals(builtinName(builder, node, call))))) continue;
+        if (use.iIndex() < 0
+            || !isDeadByGuard(builder, node, cfg, cfg.getBlockForInstruction(use.iIndex())))
+          return false;
+      }
+      LOGGER.fine(
+          () ->
+              "The list vn "
+                  + vn
+                  + " in "
+                  + describe(node)
+                  + " is empty when read (wala/ML#1399).");
+      return true;
+    } finally {
+      EMPTY_LIST_FOLDS_IN_PROGRESS.get().remove(frame);
+    }
+  }
+
+  /**
+   * Whether a block never runs because a guard above it is never taken toward it: going up from the
+   * block while each block has one normal predecessor, some edge folds to not taken ({@link
+   * #decideEdgeFromBranchBlock}). This decides a block of a dead arm without walking the whole
+   * node, which a fold made during that walk cannot do.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for guard lookup.
+   * @param node The {@link CGNode} whose IR holds the block.
+   * @param cfg The node's control-flow graph.
+   * @param block The block.
+   * @return {@code true} iff such an edge is found.
+   */
+  private static boolean isDeadByGuard(
+      PropagationCallGraphBuilder builder, CGNode node, SSACFG cfg, ISSABasicBlock block) {
+    Set<ISSABasicBlock> seen = HashSetFactory.make();
+    while (block != null && seen.add(block)) {
+      Collection<ISSABasicBlock> preds = cfg.getNormalPredecessors(block);
+      if (preds.size() != 1) return false;
+      ISSABasicBlock pred = preds.iterator().next();
+      if (Boolean.FALSE.equals(decideEdgeFromBranchBlock(builder, node, cfg, pred, block)))
+        return true;
+      block = pred;
+    }
+    return false;
+  }
+
+  /**
+   * Reads a shape vector for a guard fold, under the guards the folds over a vector share
+   * (wala/ML#1020): the read is computed per evaluation, a fold that re-enters itself declines, and
+   * a read that is the engine's interim value of a cycle declines and is recorded as such.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and shape lookup.
+   * @param node The {@link CGNode} whose IR defines the vector.
+   * @param vn The vector's value number.
+   * @param fold The fold's name, for the log.
+   * @return The vector's read, or {@code null} when the fold declines: the read re-entered the
+   *     fold, failed, is interim, has an unknown remainder or has no member.
+   */
+  private static ShapeResult readShapeVectorForFold(
+      PropagationCallGraphBuilder builder, CGNode node, int vn, String fold) {
+    // The fold is computed per evaluation, never joined: a guard whose vector is read through a
+    // descent into the guard's own function (a layer loop whose layers share one instance key)
+    // re-enters the fold, and the re-entry has no answer yet. During the fixpoint it is an interim
+    // decline whether or not the engine saw a cycle (RANK_FOLDS_REENTERED): the descent that asked
+    // defers and is registered for the settled recomputation, the dead arm contributes nothing to
+    // the vector's own read, and the fold decides from the live members, the least fixpoint the
+    // resolver computes from ⊥ everywhere else. At the settlement pass it stays interim, the
+    // recomputation's ⊥ never replacing a non-⊥ settled value; on the null-engine path it is a
+    // plain decline, both arms standing. A joined query was measured to freeze one evaluation's
+    // unknown for good; a re-entry read as final during the fixpoint was measured to leave three
+    // contexts of a transformer stack undecided, and one read as final at settlement to widen the
+    // exact values the fixpoint had reached.
+    Pair<CGNode, Integer> frame = Pair.make(node, vn);
+    Set<Pair<CGNode, Integer>> inProgress = RANK_FOLDS_IN_PROGRESS.get();
+    if (inProgress.contains(frame)) {
+      RANK_FOLDS_REENTERED.get().add(frame);
+      FOLD_REENTRIES.get()[0]++;
+      noteGuardDecision();
+      if (!isObservationFinal(builder)) INTERIM_GUARD_DECLINES.get()[0]++;
+      LOGGER.fine(
+          () ->
+              "The "
+                  + fold
+                  + " fold of vn "
+                  + vn
+                  + " in "
+                  + describe(node)
+                  + " re-entered itself.");
+      return null;
+    }
+    inProgress.add(frame);
+    ShapeResult shapes;
+    try {
+      shapes = new ShapeVectorReader(node).getShapeResultOfShapeVector(builder, node, vn);
+    } catch (RuntimeException e) {
+      return null;
+    } finally {
+      inProgress.remove(frame);
+      RANK_FOLDS_REENTERED.get().remove(frame);
+    }
+    if (recordInterimGuardDecline(builder, shapes)) {
+      LOGGER.fine(
+          () ->
+              "The "
+                  + fold
+                  + " fold of vn "
+                  + vn
+                  + " in "
+                  + describe(node)
+                  + " read a converging vector.");
+      return null;
+    }
+    if (shapes.hasUnknown() || shapes.members().isEmpty()) {
+      LOGGER.fine(
+          () ->
+              "The "
+                  + fold
+                  + " fold of vn "
+                  + vn
+                  + " in "
+                  + describe(node)
+                  + " declines on "
+                  + shapes
+                  + ".");
+      return null;
+    }
+    return shapes;
   }
 
   /**
