@@ -5244,16 +5244,18 @@ public abstract class TensorGenerator implements Cloneable {
     }
 
     PointerKey pk = builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, vn);
-    InstanceKey only =
-        onlyKeyWithoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
+    OrdinalSet<InstanceKey> pts = builder.getPointerAnalysis().getPointsToSet(pk);
+    InstanceKey only = onlyKeyWithoutClientOnlyKeys(pts);
     if (only == null) return null;
     // A `@click.option` default decides no guard (wala/ML#971): it is the value of the one
     // invocation that passes no option, not the only binding the command line admits.
     if (PythonSSAPropagationCallGraphBuilder.isClickDefault(only)) return null;
     // The operand's value: a constant's, or the dtype a token names (wala/ML#1053).
     Object value;
-    if (only instanceof ConstantKey) value = constantValueOf(((ConstantKey<?>) only).getValue());
-    else {
+    if (only instanceof ConstantKey) {
+      value = pointsToConstantValue(pts, (ConstantKey<?>) only);
+      if (value == null) return null;
+    } else {
       DType token = dtypeOfToken(builder, only);
       if (token == null) return null;
       value = new DTypeConstant(token);
@@ -6964,8 +6966,8 @@ public abstract class TensorGenerator implements Cloneable {
     SymbolTable st = caller.getIR().getSymbolTable();
     if (st.isConstant(vn)) return constantValueOf(st.getConstantValue(vn));
     PointerKey pk = builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(caller, vn);
-    InstanceKey only =
-        onlyKeyWithoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
+    OrdinalSet<InstanceKey> pts = builder.getPointerAnalysis().getPointsToSet(pk);
+    InstanceKey only = onlyKeyWithoutClientOnlyKeys(pts);
     if (only == null) return null;
     // A `@click.option` default decides no guard (wala/ML#971): it is the value of the one
     // invocation that passes no option, not the only binding the command line admits.
@@ -6973,7 +6975,7 @@ public abstract class TensorGenerator implements Cloneable {
     if (!(only instanceof ConstantKey)) return null;
     // As in the guard fold: the one constant does not stand for a value no points-to set holds.
     if (mayTakeUnseenValue(builder, caller, vn, HashSetFactory.make())) return null;
-    return constantValueOf(((ConstantKey<?>) only).getValue());
+    return pointsToConstantValue(pts, (ConstantKey<?>) only);
   }
 
   /**
@@ -6994,16 +6996,16 @@ public abstract class TensorGenerator implements Cloneable {
         FieldReference.findOrCreate(Root, Atom.findOrCreateUnicodeAtom("global " + name), Root);
     IField f = builder.getClassHierarchy().resolveField(global);
     if (f == null) return null;
-    InstanceKey only =
-        onlyKeyWithoutClientOnlyKeys(
-            builder.getPointerAnalysis().getPointsToSet(new StaticFieldKey(f)));
+    OrdinalSet<InstanceKey> pts =
+        builder.getPointerAnalysis().getPointsToSet(new StaticFieldKey(f));
+    InstanceKey only = onlyKeyWithoutClientOnlyKeys(pts);
     if (only == null) return null;
     // A `@click.option` default is written under a global of its own, but it reaches this one
     // when a nested function's Python default IS the click parameter (`def pick(flag=wide)`):
     // the parameter's marker key flows into the nested function's defaults global through an
     // ordinary assignment, so the refusal is needed here as well (wala/ML#971).
     if (PythonSSAPropagationCallGraphBuilder.isClickDefault(only)) return null;
-    return only instanceof ConstantKey ? constantValueOf(((ConstantKey<?>) only).getValue()) : null;
+    return only instanceof ConstantKey ? pointsToConstantValue(pts, (ConstantKey<?>) only) : null;
   }
 
   /**
@@ -7174,6 +7176,23 @@ public abstract class TensorGenerator implements Cloneable {
    */
   private static Object constantValueOf(Object value) {
     return value == null ? NONE : value;
+  }
+
+  /**
+   * The value of the one constant a points-to set holds beside its keys for clients only, as the
+   * guard folds read it. A {@code None} reads as {@link #NONE} only when it is the set's one key: a
+   * scalar's type-level key beside it, which {@link
+   * com.ibm.wala.cast.python.util.Util#onlyKeyWithoutClientOnlyKeys} leaves out, says the value may
+   * also be a number, bool or string of unknown value, so the set does not decide a test of {@code
+   * None} (wala/ML#1416).
+   *
+   * @param pts The points-to set.
+   * @param only Its one constant beside its keys for clients only.
+   * @return The value, or {@code null} for a {@code None} that is not the set's one key.
+   */
+  private static Object pointsToConstantValue(OrdinalSet<InstanceKey> pts, ConstantKey<?> only) {
+    if (only.getValue() != null) return only.getValue();
+    return pts.size() == 1 ? NONE : null;
   }
 
   /**
