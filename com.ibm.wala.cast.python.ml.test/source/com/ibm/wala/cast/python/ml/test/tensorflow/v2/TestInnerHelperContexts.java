@@ -114,28 +114,17 @@ public class TestInnerHelperContexts extends AbstractTensorTest {
   /**
    * The index converted through two module functions that call each other, each passing its
    * parameter on, called once with the features and once with the index. The ring's calls have one
-   * node for both of its callers, so the index reads each call's shape with each call's dtype, and
-   * with an unknown dtype besides, as {@link TestHelperContextRemainder} reads a joined converter.
-   * The ring's back edge keeps one site, which {@link #testRingBackEdgeKeepsOneSite} checks.
+   * node for both of its callers, so the index reads each call's own type, as {@link
+   * TestHelperContextRemainder} reads a joined converter. The converter's {@code isinstance} test
+   * is decided (wala/ML#1053), so its {@code np.array} arm, which no array argument takes,
+   * contributes no converted type. The ring's back edge keeps one site, which {@link
+   * #testRingBackEdgeKeepsOneSite} checks.
    *
    * <p>TODO: Reads {@link #INDEX} alone once wala/ML#1318 separates a recursive helper's callers.
    */
   @Test
   public void testRingedIndex() throws ClassHierarchyException, CancelException, IOException {
-    test(
-        FILE,
-        "consume_ringed_index",
-        1,
-        1,
-        Map.of(
-            2,
-            Set.of(
-                INDEX,
-                TensorType.of(FLOAT_32, 5),
-                TensorType.of(UNKNOWN, 5),
-                FEATURES,
-                TensorType.of(INT_32, 5, 4),
-                TensorType.of(UNKNOWN, 5, 4))));
+    test(FILE, "consume_ringed_index", 1, 1, Map.of(2, Set.of(INDEX, FEATURES)));
   }
 
   /**
