@@ -498,8 +498,9 @@ public class WorklistTypeResolverTest {
    * keeps growing (<a href="https://github.com/wala/ML/issues/1414">wala/ML#1414</a>): the
    * requesting query adds a member its earlier rounds did not have each time it is recomputed, so
    * the joins ascend for longer than the cap allows before the member widening would end them. The
-   * demand returns, the census counts the component, and the partner, which read the value the last
-   * round replaced, takes the unknown element rather than a value below the fixpoint.
+   * demand returns, the census counts the component, and every member of the cycle, the one two
+   * steps from the last round's replacement included, takes the unknown element rather than a value
+   * below the fixpoint.
    */
   @Test
   public void testRequestedSettlementOnGrowingCycleStopsAtCap() {
@@ -508,23 +509,27 @@ public class WorklistTypeResolverTest {
     ShapeResult scalar = ShapeResult.of(Set.of(List.of()));
     int[] size = {0};
     List<Supplier<Object>> transfers = new ArrayList<>();
-    // GROW_A adds a vector of a new size each time it is recomputed at settlement.
+    // GROW_A reads GROW_C, and adds a vector of a new size each time it is recomputed at
+    // settlement.
     transfers.add(
         () -> {
-          ShapeResult b = (ShapeResult) engine.read("GROW_B", transfers.get(1), true);
+          ShapeResult c = (ShapeResult) engine.read("GROW_C", transfers.get(2), true);
           if (!engine.isSettling()) {
             engine.requestSettledRecomputation();
-            return b.union(scalar);
+            return c.union(scalar);
           }
-          return b.union(ShapeResult.of(Set.of(List.of(new NumericDim(++size[0])))));
+          return c.union(ShapeResult.of(Set.of(List.of(new NumericDim(++size[0])))));
         });
-    // GROW_B passes GROW_A through.
+    // GROW_B passes GROW_A through, and GROW_C passes GROW_B through.
     transfers.add(() -> engine.read("GROW_A", transfers.get(0), true));
+    transfers.add(() -> engine.read("GROW_B", transfers.get(1), true));
 
     assertNotNull(engine.demand("GROW_A", transfers.get(0), true));
     String census = engine.settlementCensus();
     assertTrue(census, census.contains("cyclic components stopped at the round cap: 1;"));
+    assertTrue(((ShapeResult) engine.demand("GROW_A", transfers.get(0), true)).hasUnknown());
     assertTrue(((ShapeResult) engine.demand("GROW_B", transfers.get(1), true)).hasUnknown());
+    assertTrue(((ShapeResult) engine.demand("GROW_C", transfers.get(2), true)).hasUnknown());
   }
 
   /**
