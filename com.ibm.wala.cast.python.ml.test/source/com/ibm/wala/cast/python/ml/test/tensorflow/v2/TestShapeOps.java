@@ -3409,6 +3409,31 @@ public class TestShapeOps extends AbstractTensorTest {
   }
 
   /**
+   * {@code np.concatenate} over a list extended by a value whose points-to set is empty keeps an
+   * unknown dtype member, since an {@code extend} adds elements the list's recorded ones are not
+   * (wala/ML#1323).
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1409; once the function's own read includes the
+   * unrecorded elements, the {@code (?)} member of {@code int32} goes, leaving the unknown one and
+   * the {@code tf.cast}'s {@code (3)} of {@code int64}.
+   */
+  @Test
+  public void testNpConcatenateUnmodeledExtend()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_concatenate_unmodeled_extend.py",
+        "f",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(INT_64, 3),
+                new TensorType(INT_32, asList(UnresolvedDim.INSTANCE)),
+                new TensorType(UNKNOWN, asList(UnresolvedDim.INSTANCE)))));
+  }
+
+  /**
    * A tensor subscript with {@code np.newaxis} between slices, {@code b[:, np.newaxis, np.newaxis,
    * np.newaxis, :, :]} on a {@code (2, 150, 4)} input: each inserts a size-1 axis, as {@code
    * tf.newaxis} does.

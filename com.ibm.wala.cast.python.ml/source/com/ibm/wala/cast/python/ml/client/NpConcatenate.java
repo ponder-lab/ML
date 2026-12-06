@@ -83,9 +83,9 @@ public class NpConcatenate extends Concat {
    * those {@code append} or a comprehension adds and those a list operation carries, in the list's
    * order-free contents. A dtype does not depend on position. A list built by {@code append} has
    * only those, and it read as unknown (<a
-   * href="https://github.com/wala/ML/issues/1323">wala/ML#1323</a>). An appended value whose
-   * points-to set is empty, such as an unmodeled call's result, is not among them ({@link
-   * ContainerMutations#hasUnrepresentedAppend}), so a list it is appended to reads as unknown.
+   * href="https://github.com/wala/ML/issues/1323">wala/ML#1323</a>). A list that may hold an
+   * element no recorded one is ({@link ContainerMutations#mayHoldUnrecordedElement}), such as an
+   * appended value whose points-to set is empty or what an {@code extend} adds, reads as unknown.
    *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
    * @return The promoted dtypes.
@@ -139,10 +139,10 @@ public class NpConcatenate extends Concat {
         promoted = promoted == null ? element : promote(promoted, element);
       }
       // The order-free contents hold every element whose position is not known, so each dtype they
-      // may have is an element's, and all of them are promoted. An appended value whose points-to
-      // set
-      // is empty is not among them, and its dtype is not known.
-      if (ContainerMutations.of(builder).hasUnrepresentedAppend(builder, asin))
+      // may have is an element's, and all of them are promoted. An element the list may hold that
+      // no recorded element is, such as an appended value whose points-to set is empty or what an
+      // `extend` adds, has a dtype that is not known.
+      if (ContainerMutations.of(builder).mayHoldUnrecordedElement(builder, asin))
         promoted = DType.UNKNOWN;
       for (OrdinalSet<InstanceKey> contentsPts : unpositioned) {
         Set<DType> dtypes = this.getDTypesOfValue(builder, contentsPts);

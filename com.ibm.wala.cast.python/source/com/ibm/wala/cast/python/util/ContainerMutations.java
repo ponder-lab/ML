@@ -454,6 +454,22 @@ public record ContainerMutations(
   }
 
   /**
+   * Whether a list may hold an element that its recorded elements, positioned or order-free, do
+   * not: a call of {@code append} on it appends a value whose points-to set is empty ({@link
+   * #hasUnrepresentedAppend}), or the program may add one by a means the analysis does not record,
+   * such as {@code extend}, {@code insert} or an unresolved call it is passed to ({@link #open}).
+   * Either way, what is read off its elements is a subset of what it holds (wala/ML#1323).
+   *
+   * @param builder The builder whose pointer analysis maps the list to its index.
+   * @param list A list's instance key.
+   * @return {@code true} iff the list may hold such an element.
+   */
+  public boolean mayHoldUnrecordedElement(PropagationCallGraphBuilder builder, InstanceKey list) {
+    int index = builder.getPointerAnalysis().getInstanceKeyMapping().getMappedIndex(list);
+    return allOpen || open.contains(index) || unrepresentedAppended.contains(index);
+  }
+
+  /**
    * Computes the mutations {@link #of} describes from the pointer analysis and the call graph as
    * they stand, without recording them: the builder computes them between solves, while the
    * analysis may still grow (wala/ML#1250).
