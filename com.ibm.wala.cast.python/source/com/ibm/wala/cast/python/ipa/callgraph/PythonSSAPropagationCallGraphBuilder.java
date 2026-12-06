@@ -10804,7 +10804,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
 
   /**
    * Widens each slice, and opens each count, of a list literal that the program may change
-   * unrecorded and that is not revised yet; see {@link #makeSolver}.
+   * unrecorded and that is not revised yet, and opens each count of one an {@code append} is called
+   * on; see {@link #makeSolver}.
    *
    * @return {@code true} iff something was revised, so the analysis must be solved again.
    */
@@ -10841,8 +10842,12 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         slice.widen();
         revised = true;
       }
+    // A count is opened on an `append` as well, whatever it appends: one of a value whose
+    // points-to set is empty grows the list but adds nothing to its appended contents, whose
+    // growth `ContainerCountOperator` watches (wala/ML#1412).
     for (LiteralCount count : counts)
-      if (mutations.mayRepositionUnappended(this, count.literal)) {
+      if (mutations.mayRepositionUnappended(this, count.literal)
+          || mutations.isAppended(this, count.literal)) {
         count.open();
         revised = true;
       }

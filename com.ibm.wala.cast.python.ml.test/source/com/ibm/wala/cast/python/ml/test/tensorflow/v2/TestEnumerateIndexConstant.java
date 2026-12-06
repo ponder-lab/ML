@@ -89,6 +89,27 @@ public class TestEnumerateIndexConstant extends AbstractTensorTest {
   }
 
   /**
+   * An index over a literal that {@code append} grows by a value the analysis does not model, which
+   * adds nothing to the list's appended contents, may still be any {@code int} (<a
+   * href="https://github.com/wala/ML/issues/1412">wala/ML#1412</a>).
+   */
+  @Test
+  public void testFromUnrepresented() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_from_unrepresented", 1, 1, Map.of(2, Set.of(TENSOR_UNRESOLVED_FLOAT32)));
+  }
+
+  /**
+   * The length of a literal that {@code append} grows by a value the analysis does not model may
+   * still be any {@code int} (<a href="https://github.com/wala/ML/issues/1412">wala/ML#1412</a>).
+   */
+  @Test
+  public void testFromUnrepresentedLen()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE, "consume_from_unrepresented_len", 1, 1, Map.of(2, Set.of(TENSOR_UNRESOLVED_FLOAT32)));
+  }
+
+  /**
    * The index {@code message} is passed points to exactly the constant {@code 0} in every context,
    * as a client reads a scalar parameter's points-to set to decide it has one value.
    *
