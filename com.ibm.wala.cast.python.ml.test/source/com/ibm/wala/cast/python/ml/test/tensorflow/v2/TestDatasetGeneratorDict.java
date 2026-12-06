@@ -1,5 +1,6 @@
 package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
 
+import static com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.DICT_UNREAD_KEY_STORES_FIELD;
 import static java.util.Arrays.asList;
 import static java.util.Collections.emptyList;
 import static org.junit.Assert.assertEquals;
@@ -692,10 +693,13 @@ public class TestDatasetGeneratorDict extends AbstractTensorTest {
     // tensor reads as an empty set rather than as absent. A field holding a leaf of a mirrored
     // element holds a tensor, which the analysis types whether or not the function reads it
     // (wala/ML#164, wala/ML#1190), so it is left to the analysis rather than read as holding none.
+    // The field holding the values stored under a key the analysis cannot read is no key of the
+    // dict, and every read at a constant key reads it (wala/ML#1397).
     for (PointerKey key : builder.getPointerAnalysis().getPointerKeys())
       if (key instanceof InstanceFieldKey fieldKey
           && dicts.contains(fieldKey.getInstanceKey())
-          && !holdsMirroredLeaf(builder, fieldKey))
+          && !holdsMirroredLeaf(builder, fieldKey)
+          && !DICT_UNREAD_KEY_STORES_FIELD.equals(fieldKey.getField().getName().toString()))
         ret.computeIfAbsent(fieldKey.getField().getName().toString(), k -> HashSetFactory.make());
     for (Pair<PointerKey, TensorVariable> pair : analysis) {
       if (!(pair.fst instanceof InstanceFieldKey fieldKey)) continue;
