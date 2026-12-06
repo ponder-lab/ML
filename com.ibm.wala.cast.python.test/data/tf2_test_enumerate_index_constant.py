@@ -1,5 +1,7 @@
 # Test https://github.com/wala/ML/issues/1246: an `enumerate` index over a list of known length,
 # and `len` of one, has the values the list's length fixes, until the list may grow.
+import json
+
 import tensorflow as tf
 
 
@@ -84,6 +86,28 @@ for position, item in enumerate(extended):
 grown = [1.0]
 grown.append(2.0)
 consume_from_appended_len(tf.ones([len(grown)]))
+
+
+def consume_from_unrepresented(x):
+    assert x.shape == (2,) or x.shape == (3,)
+    assert x.dtype == tf.float32
+
+
+def consume_from_unrepresented_len(x):
+    assert x.shape == (2,)
+    assert x.dtype == tf.float32
+
+
+# An appended value the analysis does not model grows the list too
+# (https://github.com/wala/ML/issues/1412).
+unrepresented = [edges]
+unrepresented.append(json.loads("1"))
+for position, item in enumerate(unrepresented):
+    consume_from_unrepresented(tf.ones([position + 2]))
+
+unrepresented_grown = [1.0]
+unrepresented_grown.append(json.loads("2.0"))
+consume_from_unrepresented_len(tf.ones([len(unrepresented_grown)]))
 
 
 def consume_from_started(x):
