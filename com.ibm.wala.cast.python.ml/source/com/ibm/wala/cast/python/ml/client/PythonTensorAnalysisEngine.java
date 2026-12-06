@@ -3020,6 +3020,121 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     void handleCall(CGNode src, SSAAbstractInvokeInstruction call);
   }
 
+  /**
+   * PROBE: logs each call of the functions named in TFG_PROBE_NAMES, with its arguments' states.
+   */
+  private static void tfgProbe(PropagationCallGraphBuilder builder, TensorTypeAnalysis tt) {
+    String out = System.getenv("TFG_PROBE_OUT");
+    if (out == null) return;
+    StringBuilder sb = new StringBuilder();
+    sb.append("TFG-PROBE-BEGIN\n");
+    com.ibm.wala.ipa.callgraph.CallGraph cg = builder.getCallGraph();
+    PropagationSystem system = builder.getPropagationSystem();
+    HeapModel heapModel = builder.getPointerAnalysis().getHeapModel();
+    java.util.function.Function<PointerKey, String> show =
+        pk -> {
+          if (pk == null || system.isImplicit(pk)) return "implicit";
+          PointsToSetVariable v = system.findOrCreatePointsToSet(pk);
+          StringBuilder t = new StringBuilder();
+          try {
+            t.append("state=").append(tt.getOutState(v));
+          } catch (AssertionError | RuntimeException e) {
+            t.append("state=none");
+          }
+          t.append(" pts={");
+          if (v.getValue() != null)
+            v.getValue()
+                .foreach(
+                    i -> {
+                      InstanceKey ik = system.getInstanceKey(i);
+                      t.append(ik).append("; ");
+                    });
+          t.append("}");
+          return t.toString();
+        };
+    for (CGNode callee : cg) {
+      String name = callee.getMethod().getDeclaringClass().getName().toString();
+      String names = System.getenv("TFG_PROBE_NAMES");
+      if (names == null) return;
+      boolean wanted = false;
+      for (String n : names.split(",")) wanted |= name.endsWith("/" + n);
+      if (!wanted) continue;
+      sb.append("CALLEE ").append(callee).append("\n");
+      for (int p = 2; p <= callee.getMethod().getNumberOfParameters(); p++)
+        sb.append("  param v")
+            .append(p)
+            .append(": ")
+            .append(show.apply(heapModel.getPointerKeyForLocal(callee, p)))
+            .append("\n");
+      for (java.util.Iterator<CGNode> it = cg.getPredNodes(callee); it.hasNext(); ) {
+        CGNode caller = it.next();
+        for (java.util.Iterator<CallSiteReference> sites = cg.getPossibleSites(caller, callee);
+            sites.hasNext(); ) {
+          CallSiteReference site = sites.next();
+          for (SSAAbstractInvokeInstruction call : caller.getIR().getCalls(site)) {
+            String pos = "?";
+            if (caller.getMethod() instanceof AstMethod am)
+              try {
+                pos = String.valueOf(am.debugInfo().getInstructionPosition(call.iIndex()));
+              } catch (RuntimeException e) {
+                pos = "?";
+              }
+            sb.append("  FROM ").append(caller).append(" at ").append(pos).append("\n");
+            if (call instanceof PythonInvokeInstruction pi) {
+              for (int u = 1; u < pi.getNumberOfPositionalParameters(); u++)
+                sb.append("    pos")
+                    .append(u)
+                    .append(": ")
+                    .append(show.apply(heapModel.getPointerKeyForLocal(caller, pi.getUse(u))))
+                    .append("\n");
+              for (String k : pi.getKeywords())
+                sb.append("    kw ")
+                    .append(k)
+                    .append(": ")
+                    .append(show.apply(heapModel.getPointerKeyForLocal(caller, pi.getUse(k))))
+                    .append("\n");
+            }
+          }
+        }
+      }
+    }
+    String locals = System.getenv("TFG_PROBE_LOCALS");
+    if (locals != null)
+      for (CGNode n : cg) {
+        String name = n.getMethod().getDeclaringClass().getName().toString();
+        boolean wanted = false;
+        for (String l : locals.split(",")) wanted |= name.endsWith("/" + l);
+        if (!wanted || n.getIR() == null) continue;
+        sb.append("LOCALS ").append(n).append("\n");
+        SSAInstruction[] insts = n.getIR().getInstructions();
+        for (int i = 0; i < insts.length; i++) {
+          SSAInstruction inst = insts[i];
+          if (inst == null) continue;
+          sb.append("  ").append(i).append(": ").append(inst.toString(n.getIR().getSymbolTable()));
+          sb.append("\n");
+          for (int d = 0; d < inst.getNumberOfDefs(); d++)
+            sb.append("    def v")
+                .append(inst.getDef(d))
+                .append(": ")
+                .append(show.apply(heapModel.getPointerKeyForLocal(n, inst.getDef(d))))
+                .append("\n");
+          if (inst instanceof SSAAbstractInvokeInstruction call)
+            for (CGNode t : cg.getPossibleTargets(n, call.getCallSite()))
+              sb.append("    target ").append(t.getMethod().getSignature()).append("\n");
+        }
+      }
+    sb.append("TFG-PROBE-END\n");
+    try {
+      java.nio.file.Files.writeString(
+          java.nio.file.Path.of(out),
+          sb.toString(),
+          java.nio.file.StandardOpenOption.CREATE,
+          java.nio.file.StandardOpenOption.APPEND);
+    } catch (IOException e) {
+      LOGGER.warning("TFG-PROBE write failed: " + e);
+    }
+  }
+
   private void getSourceCalls(
       MethodReference op, PropagationCallGraphBuilder builder, SourceCallHandler handler) {
     for (CGNode n : builder.getCallGraph()) {
@@ -6275,6 +6390,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       // A parameter's types are all the parameter receives only when a None that reaches it is
       // among them (wala/ML#1040).
       addNoneMembers(builder, tt, flowVarsByKey, heapModel, deadNodes);
+      tfgProbe(builder, tt);
       for (Map.Entry<PointsToSetVariable, TensorTypeAnalysis.FeedPlan> fed : typeFeeds.entrySet()) {
         LOGGER.fine(
             () ->
