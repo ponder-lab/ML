@@ -9,6 +9,7 @@ import com.ibm.wala.cast.ipa.callgraph.AstPointerKeyFactory;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorOrigin;
+import com.ibm.wala.cast.python.util.ContainerMutations;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
@@ -82,7 +83,9 @@ public class NpConcatenate extends Concat {
    * those {@code append} or a comprehension adds and those a list operation carries, in the list's
    * order-free contents. A dtype does not depend on position. A list built by {@code append} has
    * only those, and it read as unknown (<a
-   * href="https://github.com/wala/ML/issues/1323">wala/ML#1323</a>).
+   * href="https://github.com/wala/ML/issues/1323">wala/ML#1323</a>). An appended value whose
+   * points-to set is empty, such as an unmodeled call's result, is not among them ({@link
+   * ContainerMutations#hasUnrepresentedAppend}), so a list it is appended to reads as unknown.
    *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
    * @return The promoted dtypes.
@@ -136,7 +139,11 @@ public class NpConcatenate extends Concat {
         promoted = promoted == null ? element : promote(promoted, element);
       }
       // The order-free contents hold every element whose position is not known, so each dtype they
-      // may have is an element's, and all of them are promoted.
+      // may have is an element's, and all of them are promoted. An appended value whose points-to
+      // set
+      // is empty is not among them, and its dtype is not known.
+      if (ContainerMutations.of(builder).hasUnrepresentedAppend(builder, asin))
+        promoted = DType.UNKNOWN;
       for (OrdinalSet<InstanceKey> contentsPts : unpositioned) {
         Set<DType> dtypes = this.getDTypesOfValue(builder, contentsPts);
         if (dtypes == null || dtypes.isEmpty() || dtypes.contains(DType.UNKNOWN))

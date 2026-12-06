@@ -3384,6 +3384,31 @@ public class TestShapeOps extends AbstractTensorTest {
   }
 
   /**
+   * {@code np.concatenate} over a list appended a value whose points-to set is empty, {@code
+   * json.loads(...)}, keeps an unknown dtype member, since its appended contents are not all of its
+   * elements (wala/ML#1323). The caller also reads the {@code int32} the function's own read gives.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1409; once the function's own read includes the
+   * unrepresented element, the {@code (?)} member of {@code int32} goes, leaving the unknown one
+   * and the {@code tf.cast}'s {@code (3)} of {@code int64}.
+   */
+  @Test
+  public void testNpConcatenateUnmodeledAppend()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_concatenate_unmodeled_append.py",
+        "f",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(INT_64, 3),
+                new TensorType(INT_32, asList(UnresolvedDim.INSTANCE)),
+                new TensorType(UNKNOWN, asList(UnresolvedDim.INSTANCE)))));
+  }
+
+  /**
    * A tensor subscript with {@code np.newaxis} between slices, {@code b[:, np.newaxis, np.newaxis,
    * np.newaxis, :, :]} on a {@code (2, 150, 4)} input: each inserts a size-1 axis, as {@code
    * tf.newaxis} does.

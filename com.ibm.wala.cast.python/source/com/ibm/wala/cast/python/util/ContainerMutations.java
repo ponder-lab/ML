@@ -76,6 +76,10 @@ import java.util.stream.Collectors;
  * @param appended The instance keys, by the same index, of the lists a call of {@code append} is
  *     made on, whatever it appends: an appended value whose points-to set is empty adds nothing to
  *     the list's appended contents, but the list grew (wala/ML#1404).
+ * @param unrepresentedAppended The instance keys, by the same index, of the lists a call of {@code
+ *     append} is made on with a value whose points-to set is empty, such as an unmodeled call's
+ *     result, which adds nothing to the list's appended contents: those contents are then not all
+ *     of the list's appended elements (wala/ML#1323).
  * @param open The instance keys, by the same index, of the lists, dicts and sets it may add an
  *     element to under a key the analysis does not record.
  * @param allOpen Whether it may so add an element to any list, dict or set at all.
@@ -88,6 +92,7 @@ public record ContainerMutations(
     IntSet unappended,
     boolean allUnappended,
     IntSet appended,
+    IntSet unrepresentedAppended,
     IntSet open,
     boolean allOpen,
     boolean allDictsAndSetsOpen) {
@@ -221,6 +226,9 @@ public record ContainerMutations(
     /** See {@link #appended}. */
     final MutableIntSet appended = IntSetUtil.make();
 
+    /** See {@link #unrepresentedAppended}. */
+    final MutableIntSet unrepresentedAppended = IntSetUtil.make();
+
     /** See {@link #allOpen}. */
     boolean allOpen;
 
@@ -265,13 +273,16 @@ public record ContainerMutations(
      * @param pa The pointer analysis.
      * @param node The local's node.
      * @param vn The local.
+     * @param unrepresented Whether a call of {@code append} on it appends a value whose points-to
+     *     set is empty.
      */
-    void markAppended(PointerAnalysis<InstanceKey> pa, CGNode node, int vn) {
+    void markAppended(PointerAnalysis<InstanceKey> pa, CGNode node, int vn, boolean unrepresented) {
       for (InstanceKey ik : pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, vn)))
         if (ik.concreteType().getReference().equals(list)) {
           int index = pa.getInstanceKeyMapping().getMappedIndex(ik);
           this.lists.add(index);
           this.appended.add(index);
+          if (unrepresented) this.unrepresentedAppended.add(index);
         }
     }
 
@@ -430,6 +441,19 @@ public record ContainerMutations(
   }
 
   /**
+   * Whether a call of {@code append} on a list appends a value whose points-to set is empty, so the
+   * list's appended contents are not all of its appended elements; see {@link #of}.
+   *
+   * @param builder The builder whose pointer analysis maps the list to its index.
+   * @param list A list's instance key.
+   * @return {@code true} iff such an append's receiver may be the list.
+   */
+  public boolean hasUnrepresentedAppend(PropagationCallGraphBuilder builder, InstanceKey list) {
+    return unrepresentedAppended.contains(
+        builder.getPointerAnalysis().getInstanceKeyMapping().getMappedIndex(list));
+  }
+
+  /**
    * Computes the mutations {@link #of} describes from the pointer analysis and the call graph as
    * they stand, without recording them: the builder computes them between solves, while the
    * analysis may still grow (wala/ML#1250).
@@ -456,7 +480,9 @@ public record ContainerMutations(
         if (instruction instanceof AstPropertyRead read
             && (isRepositioning(symtab, read.getMemberRef())
                 || isAdding(symtab, read.getMemberRef())))
-          if (isAppendCall(symtab, du, read)) marks.markAppended(pa, node, read.getObjectRef());
+          if (isAppendCall(symtab, du, read))
+            marks.markAppended(
+                pa, node, read.getObjectRef(), appendsUnrepresented(pa, node, symtab, du, read));
           else marks.mark(pa, node, read.getObjectRef(), mutation(symtab, read.getMemberRef()));
         else if (instruction instanceof AstPropertyWrite write
             && !symtab.isConstant(write.getMemberRef())) {
@@ -509,6 +535,7 @@ public record ContainerMutations(
         marks.unappended,
         marks.allUnappended,
         marks.appended,
+        marks.unrepresentedAppended,
         marks.open,
         marks.allOpen,
         marks.allDictsAndSetsOpen);
@@ -539,6 +566,35 @@ public record ContainerMutations(
         if (invoke.getUse(i) == read.getDef()) return false;
     }
     return true;
+  }
+
+  /**
+   * Whether a call of {@code append} that a read of the method makes, as {@link #isAppendCall}
+   * finds it, appends a value whose points-to set is empty, which the builder cannot store in the
+   * list's appended contents. A constant is represented.
+   *
+   * @param pa The pointer analysis.
+   * @param node The read's node.
+   * @param symtab The symbol table of the read's method.
+   * @param du The def-use of the read's method.
+   * @param read The read of {@code append}.
+   * @return {@code true} iff some call appends such a value, or passes none.
+   */
+  private static boolean appendsUnrepresented(
+      PointerAnalysis<InstanceKey> pa,
+      CGNode node,
+      SymbolTable symtab,
+      DefUse du,
+      AstPropertyRead read) {
+    for (Iterator<SSAInstruction> uses = du.getUses(read.getDef()); uses.hasNext(); ) {
+      SSAAbstractInvokeInstruction invoke = (SSAAbstractInvokeInstruction) uses.next();
+      if (invoke.getNumberOfUses() < 2) return true;
+      int value = invoke.getUse(1);
+      if (symtab.isConstant(value)) continue;
+      if (pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, value)).isEmpty())
+        return true;
+    }
+    return false;
   }
 
   /**
