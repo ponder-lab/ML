@@ -3439,8 +3439,8 @@ public class TensorGeneratorFactory {
    * Whether a call-graph node never runs: every call of it is in a block the branch fold rules out
    * ({@link TensorGenerator#computeBlockFeasibility}), or in a caller that never runs, within
    * {@code depth} callers (wala/ML#1417). An edge that no invoke instruction of the caller makes,
-   * such as the call a subscript makes of {@code __getitem__}, may run, as may a node with no
-   * caller, and a node past the depth.
+   * such as the call a subscript makes of {@code __getitem__}, or that no call site of the caller
+   * makes, may run, as may a node with no caller, and a node past the depth.
    *
    * @param builder The builder.
    * @param node The node.
@@ -3455,8 +3455,10 @@ public class TensorGeneratorFactory {
       IR ir = caller.getIR();
       if (ir == null) return false;
       Boolean callerNeverRuns = null;
-      for (Iterator<CallSiteReference> sites = cg.getPossibleSites(caller, node);
-          sites.hasNext(); ) {
+      Iterator<CallSiteReference> sites = cg.getPossibleSites(caller, node);
+      // An edge with no site of the caller may run, as the engine's dead-node pass reads it.
+      if (!sites.hasNext()) return false;
+      while (sites.hasNext()) {
         SSAAbstractInvokeInstruction[] calls = ir.getCalls(sites.next());
         if (calls.length == 0) return false;
         for (SSAAbstractInvokeInstruction call : calls) {
