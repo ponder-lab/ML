@@ -59,8 +59,8 @@ public abstract class ValueExtractingTensorGenerator extends TensorGenerator {
     OrdinalSet<InstanceKey> pointsToSet =
         this.getArgumentPointsToSet(
             builder, this.getValueParameterPosition(), this.getValueParameterName());
-    if ((pointsToSet == null || pointsToSet.isEmpty())
-        && this.getValueScalarBuiltinDType(builder) != null) return Set.of(emptyList());
+    if ((pointsToSet == null || pointsToSet.isEmpty()) && this.getValueScalarDType(builder) != null)
+      return Set.of(emptyList());
     Set<List<Dimension<?>>> shapes = this.getShapesOfValue(builder, pointsToSet);
     // An empty result means the shape could not be inferred — treat as unknown (null / ⊤).
     // `getShapesOfValue` documents that it returns `null` (not an empty set) when the
@@ -80,7 +80,7 @@ public abstract class ValueExtractingTensorGenerator extends TensorGenerator {
         this.getArgumentPointsToSet(
             builder, this.getValueParameterPosition(), this.getValueParameterName());
     if (pointsToSet == null || pointsToSet.isEmpty()) {
-      DType scalar = this.getValueScalarBuiltinDType(builder);
+      DType scalar = this.getValueScalarDType(builder);
       if (scalar != null) return EnumSet.of(scalar);
     }
     Set<DType> dTypes = this.getDTypesOfValue(builder, pointsToSet);
@@ -92,14 +92,15 @@ public abstract class ValueExtractingTensorGenerator extends TensorGenerator {
   }
 
   /**
-   * The dtype of the value argument when it is the result of a call to the {@code float}, {@code
-   * int} or {@code bool} builtin (see {@link #getArgumentScalarBuiltinDType}).
+   * The dtype of the value argument when it is a Python number or bool of unknown value, such as
+   * the result of a call to the {@code float}, {@code int} or {@code bool} builtin (see {@link
+   * #getArgumentScalarDType}).
    *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
    * @return The dtype, or {@code null} when the value argument is not such a call.
    */
-  private DType getValueScalarBuiltinDType(PropagationCallGraphBuilder builder) {
-    return this.getArgumentScalarBuiltinDType(
+  private DType getValueScalarDType(PropagationCallGraphBuilder builder) {
+    return this.getArgumentScalarDType(
         builder, this.getValueParameterPosition(), this.getValueParameterName());
   }
 

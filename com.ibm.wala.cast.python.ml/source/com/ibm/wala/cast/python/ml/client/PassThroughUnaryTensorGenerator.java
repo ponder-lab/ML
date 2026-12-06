@@ -378,13 +378,12 @@ public abstract class PassThroughUnaryTensorGenerator extends TensorGenerator {
    *
    * @param builder The {@link PropagationCallGraphBuilder} used for the argument read.
    * @return {@code true} iff a member of the input's points-to set is a number, a list or a tuple,
-   *     or the input is the result of the {@code float} or {@code int} builtin, which has no
-   *     members.
+   *     or the input is a Python number of unknown value, such as the result of the {@code float}
+   *     or {@code int} builtin, which a value reader reads as having no members.
    */
   protected boolean inputMayBePythonNumberOrSequence(PropagationCallGraphBuilder builder) {
     DType builtin =
-        this.getArgumentScalarBuiltinDType(
-            builder, getInputParameterPosition(), getInputParameterName());
+        this.getArgumentScalarDType(builder, getInputParameterPosition(), getInputParameterName());
     // A Python `bool` is a boolean in both libraries.
     if (builtin != null && builtin != DType.BOOL) return true;
     for (InstanceKey ik :

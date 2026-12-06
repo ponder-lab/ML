@@ -526,10 +526,10 @@ public class NpArray extends TensorGenerator {
       PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
       PointerKey pk = pa.getHeapModel().getPointerKeyForLocal(getNode(), sourceVn);
       OrdinalSet<InstanceKey> sourcePTS = excludeClientOnlyKeys(pa.getPointsToSet(pk));
-      // A scalar built by the `float`, `int` or `bool` builtin has an empty points-to set; it
-      // converts as a literal of its type does.
+      // A number or bool of unknown value, such as one built by the `float`, `int` or `bool`
+      // builtin, has an empty points-to set; it converts as a literal of its type does.
       if (sourcePTS == null || sourcePTS.isEmpty()) {
-        DType scalar = pythonScalarBuiltinDType(builder, getNode(), sourceVn);
+        DType scalar = pythonScalarDType(builder, getNode(), sourceVn);
         if (scalar != null) return EnumSet.of(numpyDTypeOfPythonScalar(scalar));
       }
       boolean[] partialUnionDrop = {false};
@@ -774,11 +774,11 @@ public class NpArray extends TensorGenerator {
             leaves.add(DType.INT64);
             continue;
           }
-          // An element built by the `float`, `int` or `bool` builtin converts as a literal of its
-          // type does.
+          // An element that is a number or bool of unknown value, such as one built by the `float`,
+          // `int` or `bool` builtin, converts as a literal of its type does.
           DType scalarElement =
               fieldPTS == null || fieldPTS.isEmpty()
-                  ? pythonScalarBuiltinElementDType(builder, asin, fieldIndex)
+                  ? pythonScalarElementDType(builder, asin, fieldIndex)
                   : null;
           if (scalarElement != null) {
             leaves.add(numpyDTypeOfPythonScalar(scalarElement));

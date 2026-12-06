@@ -1029,11 +1029,9 @@ public class TestDatasets extends AbstractTensorTest {
    * The tuple-structured legacy {@code output_types} form of {@code tf.data.Dataset.from_generator}
    * (<a href="https://github.com/wala/ML/issues/776">wala/ML#776</a>): the declared {@code
    * (tf.int32, tf.float32)} statically determines each iterated component's dtype, regardless of
-   * the generator body's opacity. The dict-structured form (wala/ML#615) delivers, but the tuple
-   * form observes a scalar-shaped unknown-dtype element, so the declaration is currently lost.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/776; flip to a positive test when it delivers the
-   * tuple-form per-component dtypes.
+   * the generator body's opacity. Its shape is the yielded {@code np.array([i, i + 1])}'s, {@code
+   * (2,)}, which the eagerly iterated element has at runtime: {@code i} and {@code i + 1} are ints
+   * of unknown value, each read as a scalar (wala/ML#780).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -1044,11 +1042,7 @@ public class TestDatasets extends AbstractTensorTest {
   public void testDatasetFromGeneratorTupleTypes()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
     test(
-        "tf2_test_from_generator.py",
-        "consume",
-        1,
-        1,
-        Map.of(2, Set.of(new TensorType(INT_32, null))));
+        "tf2_test_from_generator.py", "consume", 1, 1, Map.of(2, Set.of(TensorType.of(INT_32, 2))));
   }
 
   /**

@@ -2596,4 +2596,40 @@ public class TestConstructors extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(new TensorType(INT_32, asList(UnresolvedDim.INSTANCE)))));
   }
+
+  /**
+   * An {@code enumerate} index over a list that may grow is an int of unknown value, so {@code
+   * tf.fill([n], i)} is int32 (wala/ML#780).
+   */
+  @Test
+  public void testFillOfEnumerateIndex()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_fill_enumerate_index.py", "f", 1, 1, Map.of(2, Set.of(TensorType.of(INT_32, 3))));
+  }
+
+  /**
+   * An {@code enumerate} index over a list that may grow, given to {@code tf.constant}, is an int32
+   * scalar (wala/ML#780).
+   */
+  @Test
+  public void testConstantOfEnumerateIndex()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_enumerate_index.py",
+        "f",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
+  }
+
+  /**
+   * NumPy converts an {@code enumerate} index over a list that may grow as it does an int: {@code
+   * np.full([3], i)} is int64 (wala/ML#780).
+   */
+  @Test
+  public void testNpFullOfEnumerateIndex()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_np_full_enumerate_index.py", "f", 1, 1, Map.of(2, Set.of(TENSOR_3_INT64)));
+  }
 }
