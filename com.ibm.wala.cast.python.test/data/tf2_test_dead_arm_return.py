@@ -88,3 +88,19 @@ class PoolModel(tf.keras.Model):
 
 
 PoolModel()([tf.ones([5, 4]), tf.constant([0, 0, 1])])
+
+
+def consume_pick(x):
+    assert x.shape == (3,)
+    assert x.dtype == tf.float32
+
+
+def pick(flag):
+    # A triangle: the edge from the test straight into the merge carries the first `y`.
+    y = tf.zeros([2])
+    if flag:
+        y = tf.ones([3])
+    return y
+
+
+consume_pick(pick(True))

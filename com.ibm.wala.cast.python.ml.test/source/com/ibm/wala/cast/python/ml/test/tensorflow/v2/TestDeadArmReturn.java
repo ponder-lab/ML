@@ -84,6 +84,49 @@ public class TestDeadArmReturn extends AbstractTensorTest {
     assertEquals(1, pools);
   }
 
+  /**
+   * A triangle, {@code y = zeros; if flag: y = ones}, whose flag is {@code True} at the one call:
+   * the edge from the test straight into the merge is deferred, though the test's block runs, so
+   * the φ takes no operand from it and the result is the {@code (3,)} tensor alone. The {@code
+   * then} block's edge into the merge is not deferred.
+   */
+  @Test
+  public void testTriangleEdge() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_pick", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+    PythonTensorAnalysisEngine engine =
+        makeEngine(
+            PythonTensorAnalysisEngine.DEFAULT_TARGETED_CFA_DEPTH,
+            this.getPathFiles(""),
+            new String[] {FILE});
+    PythonSSAPropagationCallGraphBuilder builder = engine.defaultCallGraphBuilder();
+    CallGraph callGraph = builder.makeCallGraph(builder.getOptions());
+    int picks = 0;
+    for (CGNode node : callGraph) {
+      if (!node.getMethod().getSignature().contains(".pick.do(")) continue;
+      picks++;
+      SSACFG cfg = node.getIR().getControlFlowGraph();
+      ISSABasicBlock merge = null;
+      for (ISSABasicBlock block : cfg)
+        if (block instanceof SSACFG.BasicBlock basic && basic.hasPhi()) merge = block;
+      assertNotNull(merge);
+      assertFalse(builder.isDeferred(node, merge));
+      int deferred = 0, open = 0;
+      for (ISSABasicBlock pred : cfg.getNormalPredecessors(merge)) {
+        assertFalse(builder.isDeferred(node, pred));
+        if (builder.isDeferred(node, pred, merge)) {
+          deferred++;
+          assertTrue(
+              "The deferred edge comes from the test.",
+              pred.getLastInstructionIndex() >= 0
+                  && pred.getLastInstruction() instanceof SSAConditionalBranchInstruction);
+        } else open++;
+      }
+      assertEquals(1, deferred);
+      assertEquals(1, open);
+    }
+    assertEquals(1, picks);
+  }
+
   /** The unpacked loss function is no tensor. */
   @Test
   public void testLoss() throws ClassHierarchyException, CancelException, IOException {
