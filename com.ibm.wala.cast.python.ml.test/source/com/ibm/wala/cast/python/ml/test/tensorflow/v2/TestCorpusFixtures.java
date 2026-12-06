@@ -425,13 +425,12 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    * The vendored NLPGNN {@code einsum_via_matmul} helper is unreachable: every {@code DenseLayer3d}
    * and {@code DenseLayer3dProj} is constructed with {@code use_einsum=True} (the default at every
    * construction site, and no site passes {@code False}), so the {@code else} arm that calls the
-   * helper is decidably dead in every context and contributes no argument (wala/ML#968). Its two
-   * tensor parameters therefore read no state, and the twelve remaining locals are the values the
-   * helper builds from its own constants. Before wala/ML#968 the dead arm fed the helper every
-   * caller's input and weight, and this pin asserted the union that produced (the einsum arm's
-   * rank-3 and rank-4 operands with config-derived extents, wala/ML#704). The runtime captures
-   * never reach the helper's callers, so the empty reading is checked against the program text, not
-   * a signature.
+   * helper never runs in any context, and the helper is not in the call graph (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>). Before, the arm was cut only
+   * from the tensor analysis (wala/ML#968), and the helper's twelve locals were the values it
+   * builds from its own constants; before that, the dead arm fed it every caller's input and weight
+   * (wala/ML#704). The runtime captures never reach the helper's callers, so its absence is checked
+   * against the program text, not a signature.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -441,14 +440,11 @@ public class TestCorpusFixtures extends AbstractTensorTest {
   @Test
   public void testNlpgnnFullEinsumViaMatmul()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    test(
+    testUnreached(
         NLPGNN_FULL_PROJECT_FILES,
         "nlpgnn/layers/dense.py",
         "einsum_via_matmul",
-        "nlpgnn_full_proj",
-        0,
-        12,
-        Map.of());
+        "nlpgnn_full_proj");
   }
 
   /**
@@ -501,7 +497,9 @@ public class TestCorpusFixtures extends AbstractTensorTest {
         "DenseLayer3d.call",
         "nlpgnn_full_proj",
         1,
-        9,
+        // The `else` arm's `einsum_via_matmul` result is no local: `use_einsum` is `True` at every
+        // construction, so the arm never runs (wala/ML#1256).
+        8,
         Map.of(
             3,
             Set.of(
@@ -761,7 +759,9 @@ public class TestCorpusFixtures extends AbstractTensorTest {
         "DenseLayer3dProj.call",
         "nlpgnn_full_proj",
         1,
-        8,
+        // As in `testNlpgnnFullDense3dInput`, the dead `else` arm's result is no local
+        // (wala/ML#1256).
+        7,
         Map.of(
             3,
             Set.of(
@@ -841,7 +841,11 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    * weight, {@code if edge_weights == 0: edge_weight = edge_weights[edge_type_idx]}, raises if it
    * runs, and once the index into the list of edge weights is resolved (wala/ML#1246) the parameter
    * read {@code int32} alone, the dtype that arm imposes (wala/ML#1253). The other parameters are
-   * pinned as they read.
+   * pinned as they read. The edge indices, {@code edge_source} and {@code edge_target}, are slices
+   * of an adjacency list of unknown shape: the rank-1 slices of {@code add_remain_self_loop}'s
+   * result, which they also read before, came from an arm {@code if not self.concat:} that never
+   * runs, since every construction keeps {@code concat}'s default {@code True} (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -851,8 +855,8 @@ public class TestCorpusFixtures extends AbstractTensorTest {
   @Test
   public void testNlpgnnFullGraphSageMessageStates()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    TensorType dynamicUnknown = new TensorType(UNKNOWN, Arrays.asList(DynamicDim.INSTANCE));
-    TensorType dynamicInt32 = new TensorType(INT_32, Arrays.asList(DynamicDim.INSTANCE));
+    TensorType unknownShapeUnknown = new TensorType(UNKNOWN, null);
+    TensorType unknownShapeInt32 = new TensorType(INT_32, null);
     test(
         NLPGNN_FULL_PROJECT_FILES,
         "nlpgnn/gnn/GSConv.py",
@@ -864,11 +868,11 @@ public class TestCorpusFixtures extends AbstractTensorTest {
             3,
             Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32),
             4,
-            Set.of(dynamicUnknown, dynamicInt32),
+            Set.of(unknownShapeUnknown, unknownShapeInt32),
             5,
             Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32),
             6,
-            Set.of(dynamicUnknown, dynamicInt32),
+            Set.of(unknownShapeUnknown, unknownShapeInt32),
             7,
             Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32),
             8,
@@ -883,8 +887,9 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    * attribute no list the analysis has is stored under, and a parameter of a function nothing
    * names, so no list is marked as possibly resized (wala/ML#1255).
    *
-   * <p>{@code GraphSAGEConvolution}'s index also points to the unknown {@code int}: an arm its
-   * constant {@code concat} never takes replaces the list and subscripts it as a tuple.
+   * <p>{@code GraphSAGEConvolution}'s index points to {@code 0} alone too: an arm its constant
+   * {@code concat} never takes, which replaces the list and subscripts it as a tuple, adds nothing
+   * (<a href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws CancelException On analysis cancellation.
@@ -926,9 +931,7 @@ public class TestCorpusFixtures extends AbstractTensorTest {
             "GraphAttentionAutoEncoder", Set.of(0),
             "GraphAttentionConvolution", Set.of(0),
             "TextGCNConvolution", Set.of(0),
-            // TODO: https://github.com/wala/ML/issues/1256; Set.of(0) once the arm `concat` never
-            // takes contributes nothing.
-            "GraphSAGEConvolution", Set.of(0, "int")),
+            "GraphSAGEConvolution", Set.of(0)),
         values);
   }
 

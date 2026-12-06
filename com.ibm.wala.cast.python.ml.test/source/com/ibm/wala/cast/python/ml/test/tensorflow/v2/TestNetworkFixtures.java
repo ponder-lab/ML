@@ -1173,7 +1173,9 @@ public class TestNetworkFixtures extends AbstractTensorTest {
    * int32}, {@code y_predict} as {@code (4, 10) float32}, and {@code input_mask} as {@code (4,)
    * float32}, flowing from the {@code tf.constant(np.ones(...))} call site. The loss the {@code
    * sparse_categorical_crossentropy} call returns, and the mean of it, are tensors too since that
-   * function is modeled (wala/ML#1373).
+   * function is modeled (wala/ML#1373). The loss is made with {@code use_mask=True}, so the {@code
+   * else} arm's mean never runs and is no tensor local (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -1187,7 +1189,7 @@ public class TestNetworkFixtures extends AbstractTensorTest {
         "tf2_test_masked_sparse_ce.py",
         "MaskSparseCategoricalCrossentropy.__call__",
         3,
-        10,
+        9,
         Map.of(
             3, Set.of(TENSOR_4_INT32),
             4, Set.of(TENSOR_4_10_FLOAT32),
@@ -1303,7 +1305,9 @@ public class TestNetworkFixtures extends AbstractTensorTest {
   @Test
   public void testLstmCall()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    test("tf2_test_lstm_call.py", "LSTM.call", 1, 5, Map.of(3, Set.of(TENSOR_256_28_28_FLOAT32)));
+    // The call passes `is_training=True`, so the softmax under `if not is_training:` never runs and
+    // its result is no tensor local (wala/ML#1256).
+    test("tf2_test_lstm_call.py", "LSTM.call", 1, 4, Map.of(3, Set.of(TENSOR_256_28_28_FLOAT32)));
   }
 
   /**

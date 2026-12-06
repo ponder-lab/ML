@@ -46,6 +46,7 @@ import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.Deque;
 import java.util.HashMap;
@@ -492,7 +493,15 @@ public record ContainerMutations(
       DefUse du = node.getDU();
       boolean program =
           node.getMethod() instanceof AstMethod && !node.getMethod().isWalaSynthetic();
+      // An instruction in an arm a guard rules out does not run, and the pointer analysis added
+      // nothing for it, so a call there resolves to no target without being unmodeled
+      // (wala/ML#1256).
+      BitSet deferred =
+          builder instanceof PythonSSAPropagationCallGraphBuilder python
+              ? python.deferredInstructions(node)
+              : new BitSet();
       for (SSAInstruction instruction : ir.getInstructions()) {
+        if (instruction != null && deferred.get(instruction.iIndex())) continue;
         if (instruction instanceof AstPropertyRead read
             && (isRepositioning(symtab, read.getMemberRef())
                 || isAdding(symtab, read.getMemberRef())))

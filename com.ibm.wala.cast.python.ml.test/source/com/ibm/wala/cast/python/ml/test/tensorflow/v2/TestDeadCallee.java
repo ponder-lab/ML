@@ -71,10 +71,13 @@ public class TestDeadCallee extends AbstractTensorTest {
     test(FILE, "through_recursion", 1, 1, Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
   }
 
-  /** A function that no context runs receives no tensor. */
+  /**
+   * A function that no context runs is not in the call graph: its one caller is called only from an
+   * arm that never runs (<a href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>).
+   */
   @Test
   public void testNeverRuns() throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "never", 0, 0);
+    testUnreached(FILE, "never");
   }
 
   /**
