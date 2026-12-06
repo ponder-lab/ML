@@ -31,6 +31,7 @@ import static com.ibm.wala.cast.python.util.Util.findDefinition;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
 import static com.ibm.wala.cast.python.util.Util.getFunction;
 import static com.ibm.wala.cast.python.util.Util.getReceiverValueNumber;
+import static com.ibm.wala.cast.python.util.Util.isClientOnlyKey;
 import static com.ibm.wala.cast.python.util.Util.isPythonScalarKey;
 import static com.ibm.wala.cast.python.util.Util.onlyKeyWithoutClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.parseIntOrNull;
@@ -5758,13 +5759,13 @@ public abstract class TensorGenerator implements Cloneable {
    * dead for an argument that is an array.
    *
    * <p>{@code C} must be one class of {@link #INSTANCE_TYPE_OF_CLASS}, and each object {@code x}
-   * may be must be of a type no program class can extend: a list, tuple, dict, NumPy array or
-   * constant. A φ's objects are its feasible arms'. The test holds when every object is of {@code
-   * C}'s instance type, and fails when none is. A value or φ arm whose points-to set is empty, as
-   * the value of a call nothing models, declines, since a verdict read from the other arms' objects
-   * would cut the arm that value takes. An object a nonempty points-to set does not hold is not
-   * seen, so where one may reach {@code x} beside the objects it holds, the outcome is read from
-   * those objects alone.
+   * may be must be of a type no program class can extend: a list, tuple, dict, NumPy array,
+   * constant or Python scalar of unknown value. A φ's objects are its feasible arms'. The test
+   * holds when every object is of {@code C}'s instance type, and fails when none is. A value or φ
+   * arm whose points-to set is empty, as the value of a call nothing models, declines, since a
+   * verdict read from the other arms' objects would cut the arm that value takes. An object a
+   * nonempty points-to set does not hold is not seen, so where one may reach {@code x} beside the
+   * objects it holds, the outcome is read from those objects alone.
    *
    * @param builder The {@link PropagationCallGraphBuilder} whose call graph resolves the call.
    * @param node The {@link CGNode} whose IR holds the call.
@@ -5795,8 +5796,11 @@ public abstract class TensorGenerator implements Cloneable {
     boolean all = true;
     boolean none = true;
     for (InstanceKey object : objects) {
+      // A constant and a scalar's type-level key are of no class an instance of which is tested.
       TypeReference type =
-          object instanceof ConstantKey ? null : object.concreteType().getReference();
+          object instanceof ConstantKey || isPythonScalarKey(object)
+              ? null
+              : object.concreteType().getReference();
       if (type != null && !INSTANCE_TYPE_OF_CLASS.containsValue(type)) return null;
       if (instanceType.equals(type)) none = false;
       else all = false;
@@ -5848,11 +5852,15 @@ public abstract class TensorGenerator implements Cloneable {
       }
     }
     PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
-    // An empty set holds no object the value may be, as for the value of a call nothing models.
+    // An empty set holds no object the value may be, as for the value of a call nothing models. A
+    // scalar constant and a scalar's type-level key are objects the value may be, a number, bool or
+    // string, which no other client-only key is: a value reader leaves them out, but a verdict read
+    // without them would cut the arm the scalar takes.
     boolean any = false;
     for (InstanceKey object :
-        excludeClientOnlyKeys(
-            pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, vn)))) {
+        pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, vn))) {
+      if (!(object instanceof ConstantKey) && !isPythonScalarKey(object) && isClientOnlyKey(object))
+        continue;
       objects.add(object);
       any = true;
     }

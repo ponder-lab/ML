@@ -78,6 +78,18 @@ def consume_loop_kept(x):
     pass
 
 
+def consume_constant_either_kept(x):
+    pass
+
+
+def consume_unknown_int_either_kept(x):
+    pass
+
+
+def consume_element_either_kept(x):
+    pass
+
+
 def consume_arms_disagree(x):
     pass
 
@@ -301,6 +313,42 @@ def either_converted():
     consume_either_converted(x)
 
 
+def list_or_scalar(x):
+    if isinstance(x, list):
+        y = np.array(x, dtype=np.int32)
+    else:
+        y = tf.constant(x)
+    return tf.identity(y)
+
+
+def constant_either_kept():
+    # Either a list or a number, so the test holds for the list and fails for the number, whose arm
+    # makes a scalar tensor.
+    either = [1, 2, 3] if np.random.rand() < 2 else 3
+    x = list_or_scalar(either)
+    assert x.dtype == tf.int32
+    consume_constant_either_kept(x)
+
+
+def unknown_int_either_kept():
+    # As above, with a number of unknown value.
+    either = [1, 2, 3] if np.random.rand() < 2 else len("abc")
+    x = list_or_scalar(either)
+    assert x.dtype == tf.int32
+    consume_unknown_int_either_kept(x)
+
+
+def element_either_kept():
+    # The element read is a list in one iteration and a number in the other, both in this frame, so
+    # the test holds for the list and fails for the number, whose arm makes a scalar tensor.
+    for x in [[1.0, 2.0], 3]:
+        if isinstance(x, list):
+            y = np.array(x, dtype=np.float32)
+        else:
+            y = tf.constant(x)
+        consume_element_either_kept(tf.reshape(y, [-1]))
+
+
 def unwrap(x):
     # The loop's guard reads `x` through the merge at the loop's head, whose arm from the loop's
     # body is reached only through the guard, and the body's merge reads it again.
@@ -436,3 +484,6 @@ arms_agree()
 unknown_call_kept()
 unknown_object_kept()
 unpickled_converted()
+constant_either_kept()
+unknown_int_either_kept()
+element_either_kept()

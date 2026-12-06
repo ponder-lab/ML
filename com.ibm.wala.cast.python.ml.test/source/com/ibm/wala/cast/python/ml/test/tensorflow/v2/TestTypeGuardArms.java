@@ -1,5 +1,6 @@
 package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
 
+import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
 import com.ibm.wala.util.CancelException;
 import java.io.IOException;
@@ -465,5 +466,70 @@ public class TestTypeGuardArms extends AbstractTensorTest {
         1,
         1,
         Map.of(2, Set.of(TENSOR_2_3_INT32, TENSOR_2_3_FLOAT32)));
+  }
+
+  /**
+   * Either a list or a number, passed to a helper whose arms convert a list and make a scalar
+   * tensor of a number: both arms' tensors reach the result.
+   *
+   * <p>The fold reads a number or a scalar of unknown value among the objects the tested value may
+   * be, so a list beside one declines rather than holding. This reading is the same where the fold
+   * read the list alone and decided the test: it comes by a route that does not consult the fold,
+   * so it pins today's reading and does not tell the two folds apart.
+   */
+  @Test
+  public void testConstantEitherKept()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_constant_either_kept",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_3_INT32, SCALAR_TENSOR_OF_INT32)));
+  }
+
+  /**
+   * As {@link #testConstantEitherKept()}, with a number of unknown value, {@code len("abc")}.
+   *
+   * <p>The fold reads a number or a scalar of unknown value among the objects the tested value may
+   * be, so a list beside one declines rather than holding. This reading is the same where the fold
+   * read the list alone and decided the test: it comes by a route that does not consult the fold,
+   * so it pins today's reading and does not tell the two folds apart.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1411; once a scalar of unknown value beside another
+   * member is read, this also reads the scalar tensor, {@code ()} of {@code int32}.
+   */
+  @Test
+  public void testUnknownIntEitherKept()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(FILE, "consume_unknown_int_either_kept", 1, 1, Map.of(2, Set.of(TENSOR_3_INT32)));
+  }
+
+  /**
+   * A loop's element read that is a list in one iteration and a number in the other, both in one
+   * frame, through arms that convert a list and make a scalar tensor of a number, each reshaped to
+   * one axis. Both arms' tensors reach the consumer, and each arm's extent with the other's dtype
+   * too, since the element read joins both iterations.
+   *
+   * <p>The fold reads a number or a scalar of unknown value among the objects the tested value may
+   * be, so a list beside one declines rather than holding. This reading is the same where the fold
+   * read the list alone and decided the test: it comes by a route that does not consult the fold,
+   * so it pins today's reading and does not tell the two folds apart.
+   */
+  @Test
+  public void testElementEitherKept()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_element_either_kept",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(FLOAT_32, 2),
+                TensorType.of(INT_32, 1),
+                TensorType.of(FLOAT_32, 1),
+                TensorType.of(INT_32, 2))));
   }
 }
