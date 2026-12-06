@@ -173,6 +173,36 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   public static final String LIST_UNREAD_INDEX_STORES_FIELD = "__list_unread_index_stores__";
 
   /**
+   * The synthetic field of a dictionary holding the values stored into it under a key the analysis
+   * cannot read, such as {@code d[k] = v} with {@code k} a {@code str} of unknown value (<a
+   * href="https://github.com/wala/ML/issues/1397">wala/ML#1397</a>). Such a store may replace the
+   * value of any key the dictionary has, or add a key, so every read of the dictionary at a
+   * constant key reads this field beside the field the key names: the constraint visitor's
+   * reflected-read lookup returns both. The type-mapped field the store also writes cannot serve
+   * such a read, since it names no key.
+   */
+  public static final String DICT_UNREAD_KEY_STORES_FIELD = "__dict_unread_key_stores__";
+
+  /**
+   * The attributes of a dictionary, which a read at the same constant name reads rather than an
+   * element (wala/ML#1397): the IR reads {@code d.get} and {@code d["get"]} alike, and a method
+   * read must not see the values stored under an unread key, or a call of it would call them.
+   */
+  private static final Set<String> DICT_ATTRIBUTES =
+      Set.of(
+          "clear",
+          "copy",
+          "fromkeys",
+          "get",
+          "items",
+          "keys",
+          "pop",
+          "popitem",
+          "setdefault",
+          "update",
+          "values");
+
+  /**
    * The synthetic field of a {@code d.items()} tuple holding the dictionaries whose items it stands
    * for (<a href="https://github.com/wala/ML/issues/1107">wala/ML#1107</a>). The one tuple holds
    * every key in its first field and every value in its second, so a copy {@code copy[k] = v} over
@@ -1480,7 +1510,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     @Override
     public Iterator<PointerKey> getPointerKeysForReflectedFieldRead(InstanceKey I, InstanceKey F) {
       if (isNoneConstant(I)) return Collections.emptyIterator();
-      return super.getPointerKeysForReflectedFieldRead(I, F);
+      Iterator<PointerKey> keys = super.getPointerKeysForReflectedFieldRead(I, F);
+      PointerKey unread = getBuilder().getUnreadKeyStoresKeyForRead(I, F);
+      if (unread == null) return keys;
+      List<PointerKey> all = new ArrayList<>();
+      keys.forEachRemaining(all::add);
+      all.add(unread);
+      return all.iterator();
     }
 
     /**
@@ -1495,6 +1531,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       if (isNoneConstant(I)) return Collections.emptyIterator();
       Iterator<PointerKey> keys = super.getPointerKeysForReflectedFieldWrite(I, F);
       PointerKey unread = this.getUnreadIndexStoresKey(I, F);
+      if (unread == null) unread = this.getUnreadKeyStoresKey(I, F);
       if (unread == null) return keys;
       List<PointerKey> all = new ArrayList<>();
       keys.forEachRemaining(all::add);
@@ -1536,6 +1573,24 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
               ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                   .getPointerKeyForObjectCatalog(I));
       return stores;
+    }
+
+    /**
+     * The field a store into a dictionary under a key the analysis cannot read also writes
+     * (wala/ML#1397), {@value PythonSSAPropagationCallGraphBuilder#DICT_UNREAD_KEY_STORES_FIELD}.
+     * The key is unread when it is a scalar whose value is unknown, a scalar type's type-level key,
+     * since such a key may equal any constant key; any other key, such as a tuple, equals no
+     * constant a read names.
+     *
+     * @param I The receiver.
+     * @param F The key.
+     * @return The field, or {@code null} when the receiver is no dictionary or the key is no unread
+     *     scalar.
+     */
+    private PointerKey getUnreadKeyStoresKey(InstanceKey I, InstanceKey F) {
+      if (!(F instanceof ConcreteTypeKey) || F instanceof ConstantKey || scalarTypeOf(F) == null)
+        return null;
+      return getBuilder().getUnreadKeyStoresKey(I);
     }
 
     /**
@@ -7975,7 +8030,10 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       }
     }
 
-    /** {@code d.pop(key, default)} and {@code d.get(key, default)}: the field, and the default. */
+    /**
+     * {@code d.pop(key, default)} and {@code d.get(key, default)}: the field, the values stored
+     * under a key the analysis cannot read (wala/ML#1397), and the default.
+     */
     private void readField(InstanceKey receiver) {
       AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
       IField field = resolveRootField(getClassHierarchy(), key);
@@ -7983,6 +8041,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       getSystem()
           .newConstraint(
               resultKey, assignOperator, factory.getPointerKeyForInstanceField(receiver, field));
+      PointerKey unread = getUnreadKeyStoresKey(receiver);
+      if (unread != null) getSystem().newConstraint(resultKey, assignOperator, unread);
       if (!argumentFlowed) {
         argumentFlowed = true;
         if (argumentKeys != null) {
@@ -8546,6 +8606,42 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     public String toString() {
       return "text read " + kind + " at " + pc + " in " + node;
     }
+  }
+
+  /**
+   * The field a read of a dictionary at a constant key also reads (wala/ML#1397), {@value
+   * #DICT_UNREAD_KEY_STORES_FIELD}: the values stored into it under a key the analysis cannot read.
+   * A name that is a dictionary's attribute or a dunder is read as the attribute, since the IR
+   * reads {@code d.get} and {@code d["get"]} alike, and a method read must not see those values, or
+   * a call of it would call them.
+   *
+   * @param I The receiver.
+   * @param F The key.
+   * @return The field, or {@code null} when the receiver is no dictionary or the key is no constant
+   *     an element may be stored under.
+   */
+  private PointerKey getUnreadKeyStoresKeyForRead(InstanceKey I, InstanceKey F) {
+    if (!(F instanceof ConstantKey<?> constant)) return null;
+    Object name = constant.getValue();
+    if (name instanceof String string) {
+      if (DICT_ATTRIBUTES.contains(string) || string.startsWith("__")) return null;
+    } else if (!(name instanceof Number)) return null;
+    return getUnreadKeyStoresKey(I);
+  }
+
+  /**
+   * A dictionary's {@value #DICT_UNREAD_KEY_STORES_FIELD} (wala/ML#1397).
+   *
+   * @param dict A key.
+   * @return The field, or {@code null} when the key is no dictionary.
+   */
+  private PointerKey getUnreadKeyStoresKey(InstanceKey dict) {
+    if (dict.concreteType() == null || !dict.concreteType().getReference().equals(PythonTypes.dict))
+      return null;
+    IField field = resolveRootField(getClassHierarchy(), DICT_UNREAD_KEY_STORES_FIELD);
+    if (field == null) return null;
+    return ((AstPointerKeyFactory) getPointerKeyFactory())
+        .getPointerKeyForInstanceField(dict, field);
   }
 
   /**
@@ -10849,8 +10945,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
 
   /**
    * Widens each slice, opens each count, and widens each negative subscript of a list literal that
-   * the program may change unrecorded and that is not revised yet, and grows each negative
-   * subscript of one an {@code append} is called on; see {@link #makeSolver}.
+   * the program may change unrecorded and that is not revised yet, and opens each count and grows
+   * each negative subscript of one an {@code append} is called on; see {@link #makeSolver}.
    *
    * @return {@code true} iff something was revised, so the analysis must be solved again.
    */
@@ -10889,8 +10985,12 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         slice.widen();
         revised = true;
       }
+    // A count is opened on an `append` as well, whatever it appends: one of a value whose
+    // points-to set is empty grows the list but adds nothing to its appended contents, whose
+    // growth `ContainerCountOperator` watches (wala/ML#1412).
     for (LiteralCount count : counts)
-      if (mutations.mayRepositionUnappended(this, count.literal)) {
+      if (mutations.mayRepositionUnappended(this, count.literal)
+          || mutations.isAppended(this, count.literal)) {
         count.open();
         revised = true;
       }

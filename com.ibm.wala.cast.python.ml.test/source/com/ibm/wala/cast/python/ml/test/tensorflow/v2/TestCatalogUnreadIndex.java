@@ -181,14 +181,17 @@ public class TestCatalogUnreadIndex extends AbstractTensorTest {
 
   /**
    * A read at a constant key of a dictionary, after a {@code (2, 5)} tensor is stored under a key
-   * the analysis cannot read, reads only the {@code (3, 7)} tensor the key was given.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1397; once such a store reaches the dictionary's
-   * constant-named fields, this reads {@code (3, 7)} and {@code (2, 5)}.
+   * the analysis cannot read, reads that tensor beside the {@code (3, 7)} tensor the key was given
+   * (wala/ML#1397).
    */
   @Test
   public void testKeyed() throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "consume_keyed", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 3, 7))));
+    test(
+        FILE,
+        "consume_keyed",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3, 7), TensorType.of(FLOAT_32, 2, 5))));
   }
 
   /**
