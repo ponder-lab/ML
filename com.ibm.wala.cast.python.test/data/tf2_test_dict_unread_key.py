@@ -66,8 +66,7 @@ def method(k):
 
 
 def callee(k):
-    # The read is in a function the store's caller calls after storing, and its receiver arrives
-    # through two attributes, after the store.
+    # The read is in a function the store's caller calls after storing, through two attributes.
     d = {"0": tf.ones([3, 7])}
     d[k] = tf.zeros([2, 5])
     read_in_callee(d)

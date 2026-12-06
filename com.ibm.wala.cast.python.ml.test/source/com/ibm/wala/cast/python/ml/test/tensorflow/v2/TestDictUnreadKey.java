@@ -37,11 +37,7 @@ public class TestDictUnreadKey extends AbstractTensorTest {
     test(FILE, "consume_get", 1, 1, Map.of(2, Set.of(TENSOR_3_7_FLOAT32, TENSOR_2_5_FLOAT32)));
   }
 
-  /**
-   * A read in a function the dictionary is passed to after the store, through two attributes, so
-   * the read's receiver arrives after the store: the read is then added at once, where the other
-   * reads here arrive first and wait for the store.
-   */
+  /** A read in a function the dictionary is passed to after the store, through two attributes. */
   @Test
   public void testCallee() throws ClassHierarchyException, CancelException, IOException {
     test(FILE, "consume_callee", 1, 1, Map.of(2, Set.of(TENSOR_3_7_FLOAT32, TENSOR_2_5_FLOAT32)));

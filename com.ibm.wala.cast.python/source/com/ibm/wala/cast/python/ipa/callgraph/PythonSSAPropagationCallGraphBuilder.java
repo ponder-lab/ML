@@ -177,9 +177,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * cannot read, such as {@code d[k] = v} with {@code k} a {@code str} of unknown value (<a
    * href="https://github.com/wala/ML/issues/1397">wala/ML#1397</a>). Such a store may replace the
    * value of any key the dictionary has, or add a key, so every read of the dictionary at a
-   * constant key reads this field beside the field the key names ({@code UnreadKeyReadOperator}),
-   * once the dictionary has such a store; a dictionary that has none gains no such field. The
-   * type-mapped field the store also writes cannot serve such a read, since it names no key.
+   * constant key reads this field beside the field the key names: the constraint visitor's
+   * reflected-read lookup returns both. The type-mapped field the store also writes cannot serve
+   * such a read, since it names no key.
    */
   public static final String DICT_UNREAD_KEY_STORES_FIELD = "__dict_unread_key_stores__";
 
@@ -1510,7 +1510,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     @Override
     public Iterator<PointerKey> getPointerKeysForReflectedFieldRead(InstanceKey I, InstanceKey F) {
       if (isNoneConstant(I)) return Collections.emptyIterator();
-      return super.getPointerKeysForReflectedFieldRead(I, F);
+      Iterator<PointerKey> keys = super.getPointerKeysForReflectedFieldRead(I, F);
+      PointerKey unread = getBuilder().getUnreadKeyStoresKeyForRead(I, F);
+      if (unread == null) return keys;
+      List<PointerKey> all = new ArrayList<>();
+      keys.forEachRemaining(all::add);
+      all.add(unread);
+      return all.iterator();
     }
 
     /**
@@ -1584,13 +1590,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     private PointerKey getUnreadKeyStoresKey(InstanceKey I, InstanceKey F) {
       if (!(F instanceof ConcreteTypeKey) || F instanceof ConstantKey || scalarTypeOf(F) == null)
         return null;
-      if (I.concreteType() == null || !I.concreteType().getReference().equals(PythonTypes.dict))
-        return null;
-      IField field = resolveRootField(getClassHierarchy(), DICT_UNREAD_KEY_STORES_FIELD);
-      if (field == null) return null;
-      PointerKey stores = getBuilder().getPointerKeyForInstanceField(I, field);
-      getBuilder().markUnreadKeyStored(I);
-      return stores;
+      return getBuilder().getUnreadKeyStoresKey(I);
     }
 
     /**
@@ -2687,35 +2687,6 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     }
 
     /**
-     * Reads the values stored into a dictionary under a key the analysis cannot read at a read of
-     * it at a constant key, {@code d["k"]} or {@code d[0]}, by a side effect on the subscripted
-     * object's points-to set (wala/ML#1397); see {@link #DICT_UNREAD_KEY_STORES_FIELD}. A name that
-     * is a dictionary's attribute is read as the attribute. A literal or otherwise implicitly
-     * represented object is read directly, since a side effect must not materialize its key (the
-     * wala/ML#668 trap).
-     *
-     * @param instruction The property read.
-     */
-    private void processUnreadKeyRead(AstPropertyRead instruction) {
-      SymbolTable symtab = ir.getSymbolTable();
-      int memberRef = instruction.getMemberRef();
-      if (!symtab.isConstant(memberRef)) return;
-      Object member = symtab.getConstantValue(memberRef);
-      if (member instanceof String name) {
-        if (DICT_ATTRIBUTES.contains(name) || name.startsWith("__")) return;
-      } else if (!(member instanceof Number)) return;
-      UnreadKeyReadOperator operator =
-          getBuilder().new UnreadKeyReadOperator(getPointerKeyForLocal(instruction.getDef()));
-      int objectVn = instruction.getObjectRef();
-      PointerKey objectKey = getPointerKeyForLocal(objectVn);
-      if (contentsAreInvariant(symtab, du, objectVn) || system.isImplicit(objectKey)) {
-        for (InstanceKey key : getInvariantContents(symtab, du, node, objectVn)) operator.read(key);
-        return;
-      }
-      system.newSideEffect(operator, objectKey);
-    }
-
-    /**
      * Reads a subscript of a list or tuple by a loop variable, {@code xs[i]} inside {@code for i in
      * ...}, as any of the collection's elements (wala/ML#993). The ordinary read names the field by
      * the index's points-to set, and the loop variable of {@code for i in range(n)} has none (the
@@ -3497,7 +3468,6 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       processElementRead(instruction);
       processAttributeRead(instruction);
       processDescriptorRead(instruction);
-      processUnreadKeyRead(instruction);
       processSubscriptCall(instruction);
 
       if (this.ir.getSymbolTable().isConstant(instruction.getMemberRef())) {
@@ -8070,7 +8040,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       getSystem()
           .newConstraint(
               resultKey, assignOperator, factory.getPointerKeyForInstanceField(receiver, field));
-      readUnreadKeyStores(receiver, resultKey);
+      PointerKey unread = getUnreadKeyStoresKey(receiver);
+      if (unread != null) getSystem().newConstraint(resultKey, assignOperator, unread);
       if (!argumentFlowed) {
         argumentFlowed = true;
         if (argumentKeys != null) {
@@ -8637,107 +8608,39 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   }
 
   /**
-   * Reads the values stored into each dictionary a subscripted object may be under a key the
-   * analysis cannot read into the result of a read of it at a constant key (wala/ML#1397); see
-   * {@link #DICT_UNREAD_KEY_STORES_FIELD}. Any key that is not a dictionary contributes nothing.
-   * Equal for the same result.
+   * The field a read of a dictionary at a constant key also reads (wala/ML#1397), {@value
+   * #DICT_UNREAD_KEY_STORES_FIELD}: the values stored into it under a key the analysis cannot read.
+   * A name that is a dictionary's attribute or a dunder is read as the attribute, since the IR
+   * reads {@code d.get} and {@code d["get"]} alike, and a method read must not see those values, or
+   * a call of it would call them.
+   *
+   * @param I The receiver.
+   * @param F The key.
+   * @return The field, or {@code null} when the receiver is no dictionary or the key is no constant
+   *     an element may be stored under.
    */
-  public final class UnreadKeyReadOperator extends UnaryOperator<PointsToSetVariable> {
-    private final PointerKey resultKey;
-    private final Set<InstanceKey> read = HashSetFactory.make();
-
-    private UnreadKeyReadOperator(PointerKey resultKey) {
-      this.resultKey = resultKey;
-    }
-
-    @Override
-    public byte evaluate(PointsToSetVariable lhs, PointsToSetVariable rhs) {
-      if (rhs.getValue() != null) rhs.getValue().foreach(i -> read(getSystem().getInstanceKey(i)));
-      return NOT_CHANGED;
-    }
-
-    /**
-     * Adds the constraint reading the given key's values stored under an unread key into the
-     * result, if the key is a dictionary.
-     *
-     * @param key A key the subscripted object may be.
-     */
-    private void read(InstanceKey key) {
-      if (!read.add(key)) return;
-      readUnreadKeyStores(key, resultKey);
-    }
-
-    @Override
-    public int hashCode() {
-      return resultKey.hashCode();
-    }
-
-    @Override
-    public boolean equals(Object o) {
-      return o instanceof UnreadKeyReadOperator other && resultKey.equals(other.resultKey);
-    }
-
-    @Override
-    public String toString() {
-      return "unread-key stores into " + resultKey;
-    }
+  private PointerKey getUnreadKeyStoresKeyForRead(InstanceKey I, InstanceKey F) {
+    if (!(F instanceof ConstantKey<?> constant)) return null;
+    Object name = constant.getValue();
+    if (name instanceof String string) {
+      if (DICT_ATTRIBUTES.contains(string) || string.startsWith("__")) return null;
+    } else if (!(name instanceof Number)) return null;
+    return getUnreadKeyStoresKey(I);
   }
 
   /**
-   * The dictionaries a value has been stored into under a key the analysis cannot read
-   * (wala/ML#1397); see {@link #DICT_UNREAD_KEY_STORES_FIELD}.
-   */
-  private final Set<InstanceKey> unreadKeyStoredDicts = HashSetFactory.make();
-
-  /**
-   * The results of the constant-key reads of each dictionary that has had no store under an unread
-   * key yet, which read its {@link #DICT_UNREAD_KEY_STORES_FIELD} once it has one.
-   */
-  private final Map<InstanceKey, Set<PointerKey>> unreadKeyReaders = HashMapFactory.make();
-
-  /**
-   * Reads the values stored into a dictionary under a key the analysis cannot read into a result
-   * (wala/ML#1397); see {@link #DICT_UNREAD_KEY_STORES_FIELD}. The read is added once the
-   * dictionary has such a store, so a dictionary that has none gains no field.
+   * A dictionary's {@value #DICT_UNREAD_KEY_STORES_FIELD} (wala/ML#1397).
    *
-   * @param key A key the read object may be; anything but a dictionary contributes nothing.
-   * @param resultKey The result.
+   * @param dict A key.
+   * @return The field, or {@code null} when the key is no dictionary.
    */
-  private void readUnreadKeyStores(InstanceKey key, PointerKey resultKey) {
-    if (key.concreteType() == null || !key.concreteType().getReference().equals(PythonTypes.dict))
-      return;
-    if (unreadKeyStoredDicts.contains(key)) addUnreadKeyRead(key, resultKey);
-    else unreadKeyReaders.computeIfAbsent(key, k -> HashSetFactory.make()).add(resultKey);
-  }
-
-  /**
-   * Records that a value is stored into a dictionary under a key the analysis cannot read, and adds
-   * the reads that were waiting for one (wala/ML#1397).
-   *
-   * @param dict The dictionary.
-   */
-  private void markUnreadKeyStored(InstanceKey dict) {
-    if (!unreadKeyStoredDicts.add(dict)) return;
-    Set<PointerKey> readers = unreadKeyReaders.remove(dict);
-    if (readers != null) for (PointerKey reader : readers) addUnreadKeyRead(dict, reader);
-  }
-
-  /**
-   * Adds the constraint reading a dictionary's {@link #DICT_UNREAD_KEY_STORES_FIELD} into a result.
-   *
-   * @param dict The dictionary.
-   * @param resultKey The result.
-   */
-  private void addUnreadKeyRead(InstanceKey dict, PointerKey resultKey) {
+  private PointerKey getUnreadKeyStoresKey(InstanceKey dict) {
+    if (dict.concreteType() == null || !dict.concreteType().getReference().equals(PythonTypes.dict))
+      return null;
     IField field = resolveRootField(getClassHierarchy(), DICT_UNREAD_KEY_STORES_FIELD);
-    if (field == null) return;
-    logger.fine(() -> "constant-key read of " + dict + " reads its unread-key stores");
-    getSystem()
-        .newConstraint(
-            resultKey,
-            assignOperator,
-            ((AstPointerKeyFactory) getPointerKeyFactory())
-                .getPointerKeyForInstanceField(dict, field));
+    if (field == null) return null;
+    return ((AstPointerKeyFactory) getPointerKeyFactory())
+        .getPointerKeyForInstanceField(dict, field);
   }
 
   /**
