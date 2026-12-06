@@ -11354,7 +11354,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    *
    * Equal for the same literal and read.
    */
-  private final class LiteralNegativeRead {
+  private static final class LiteralNegativeRead {
 
     /** The subscripted literal. */
     private final InstanceKey literal;
