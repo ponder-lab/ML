@@ -3,6 +3,7 @@ package com.ibm.wala.cast.python.ml.client;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -426,6 +427,109 @@ public class WorklistTypeResolverTest {
     engine.demand("REWRITE_C", others.get(0), true);
 
     assertEquals(scalar.union(vector), engine.demand("REWRITE_A", transfers.get(0), true));
+  }
+
+  /**
+   * A settled recomputation a transfer requested reaches the rest of its cycle in the same pass (<a
+   * href="https://github.com/wala/ML/issues/1414">wala/ML#1414</a>): the requesting query's arm
+   * fires at settlement and replaces its value, and its partner, which the pass recomputed against
+   * the value replaced, is recomputed again against the new one.
+   */
+  @Test
+  public void testRequestedSettlementReachesItsCycle() {
+    WorklistTypeResolver engine = WorklistTypeResolver.install(null);
+
+    ShapeResult scalar = ShapeResult.of(Set.of(List.of()));
+    ShapeResult vector = ShapeResult.of(Set.of(List.of(new NumericDim(2))));
+    List<Supplier<Object>> transfers = new ArrayList<>();
+    // REQUEST_A adds a scalar, and a vector only once its observation is final, as an arm deferred
+    // until then does.
+    transfers.add(
+        () -> {
+          ShapeResult b = (ShapeResult) engine.read("REQUEST_B", transfers.get(1), true);
+          if (engine.isSettling()) return b.union(scalar).union(vector);
+          engine.requestSettledRecomputation();
+          return b.union(scalar);
+        });
+    // REQUEST_B passes REQUEST_A through.
+    transfers.add(() -> engine.read("REQUEST_A", transfers.get(0), true));
+
+    assertEquals(scalar.union(vector), engine.demand("REQUEST_A", transfers.get(0), true));
+    assertEquals(scalar.union(vector), engine.demand("REQUEST_B", transfers.get(1), true));
+  }
+
+  /**
+   * The repeated recomputation of a requested settled value settles on a union where its cycle's
+   * members would trade values (<a href="https://github.com/wala/ML/issues/1414">wala/ML#1414</a>):
+   * the requesting query flips its partner's value at settlement, and the partner passes the
+   * query's value through, so a replacing round would trade them forever. The rounds join, so the
+   * partner holds both values and the rounds stop short of the cap.
+   */
+  @Test
+  public void testRequestedSettlementOnOscillatorSettlesOnUnion() {
+    WorklistTypeResolver engine = WorklistTypeResolver.install(null);
+
+    ShapeResult scalar = ShapeResult.of(Set.of(List.of()));
+    ShapeResult vector = ShapeResult.of(Set.of(List.of(new NumericDim(2))));
+    List<Supplier<Object>> transfers = new ArrayList<>();
+    // FLIP_A reads a vector until settlement, and there the value FLIP_B does not have.
+    transfers.add(
+        () -> {
+          Object b = engine.read("FLIP_B", transfers.get(1), true);
+          if (engine.isSettling()) return scalar.equals(b) ? vector : scalar;
+          engine.requestSettledRecomputation();
+          return vector;
+        });
+    // FLIP_B reads a vector until settlement, and there FLIP_A's value.
+    transfers.add(
+        () -> {
+          Object a = engine.read("FLIP_A", transfers.get(0), true);
+          return engine.isSettling() ? a : vector;
+        });
+
+    assertEquals(scalar, engine.demand("FLIP_A", transfers.get(0), true));
+    assertEquals(scalar.union(vector), engine.demand("FLIP_B", transfers.get(1), true));
+    String census = engine.settlementCensus();
+    assertTrue(census, census.contains("cyclic components stopped at the round cap: 0;"));
+  }
+
+  /**
+   * The repeated recomputation of a requested settled value stops at the round cap when its cycle
+   * keeps growing (<a href="https://github.com/wala/ML/issues/1414">wala/ML#1414</a>): the
+   * requesting query adds a member its earlier rounds did not have each time it is recomputed, so
+   * the joins ascend for longer than the cap allows before the member widening would end them. The
+   * demand returns, the census counts the component, and every member of the cycle, the one two
+   * steps from the last round's replacement included, takes the unknown element rather than a value
+   * below the fixpoint.
+   */
+  @Test
+  public void testRequestedSettlementOnGrowingCycleStopsAtCap() {
+    WorklistTypeResolver engine = WorklistTypeResolver.install(null);
+
+    ShapeResult scalar = ShapeResult.of(Set.of(List.of()));
+    int[] size = {0};
+    List<Supplier<Object>> transfers = new ArrayList<>();
+    // GROW_A reads GROW_C, and adds a vector of a new size each time it is recomputed at
+    // settlement.
+    transfers.add(
+        () -> {
+          ShapeResult c = (ShapeResult) engine.read("GROW_C", transfers.get(2), true);
+          if (!engine.isSettling()) {
+            engine.requestSettledRecomputation();
+            return c.union(scalar);
+          }
+          return c.union(ShapeResult.of(Set.of(List.of(new NumericDim(++size[0])))));
+        });
+    // GROW_B passes GROW_A through, and GROW_C passes GROW_B through.
+    transfers.add(() -> engine.read("GROW_A", transfers.get(0), true));
+    transfers.add(() -> engine.read("GROW_B", transfers.get(1), true));
+
+    assertNotNull(engine.demand("GROW_A", transfers.get(0), true));
+    String census = engine.settlementCensus();
+    assertTrue(census, census.contains("cyclic components stopped at the round cap: 1;"));
+    assertTrue(((ShapeResult) engine.demand("GROW_A", transfers.get(0), true)).hasUnknown());
+    assertTrue(((ShapeResult) engine.demand("GROW_B", transfers.get(1), true)).hasUnknown());
+    assertTrue(((ShapeResult) engine.demand("GROW_C", transfers.get(2), true)).hasUnknown());
   }
 
   /**
