@@ -3063,6 +3063,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
      * {@link #scalarResultTypes} gives it. An operand with no scalar member gives nothing, as for a
      * binary operator.
      *
+     * <p>A sign or {@code ~} over an array also gives a fresh key, as a binary operator does
+     * ({@link #processArrayOperation}), so a result that may be a tensor does not point to a
+     * scalar's key alone (<a href="https://github.com/wala/ML/issues/780">wala/ML#780</a>). An
+     * operand whose key is implicit but whose contents are not invariant, such as a phi nothing
+     * else uses, has no members to read here, so it gives nothing (<a
+     * href="https://github.com/wala/ML/issues/1406">wala/ML#1406</a>).
+     *
      * @param instruction The unary operator.
      */
     @Override
@@ -3082,17 +3089,28 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       PointerKey[] keys = new PointerKey[2];
       Set<TypeReference>[] fixed = newScalarTypeSets();
       if (use <= 0) return;
+      Map<TypeReference, TypeReference> arrayTypes = getBuilder().freshBinaryOpResultTypes;
+      ArrayOperationOperator array =
+          arrayTypes.isEmpty()
+              ? null
+              : getBuilder()
+              .new ArrayOperationOperator(node, instruction.iIndex(), resultKey, arrayTypes);
       if (symtab.isConstant(use)) {
         TypeReference type = scalarTypeOfValue(symtab.getConstantValue(use));
         if (type != null) fixed[0].add(type);
       } else {
         PointerKey key = getPointerKeyForLocal(use);
-        if (contentsAreInvariant(symtab, du, use) || system.isImplicit(key)) {
+        if (contentsAreInvariant(symtab, du, use)) {
           for (InstanceKey ik : getInvariantContents(symtab, du, node, use)) {
             TypeReference type = scalarTypeOf(ik);
             if (type != null) fixed[0].add(type);
+            if (array != null) array.contribute(ik);
           }
-        } else keys[0] = key;
+        } else if (system.isImplicit(key)) return;
+        else {
+          keys[0] = key;
+          if (array != null) system.newSideEffect(array, key);
+        }
       }
       ScalarOperationOperator scalarOperation =
           getBuilder()
@@ -4652,9 +4670,11 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * or a {@code float} when either is one. The elements are those of the list and tuple keys the
    * iterable holds, gathered into a contents field of a key allocated at the call for this purpose
    * alone, as a list operation gathers its operands' elements. A non-scalar element, such as a
-   * tensor, forms no pair, so a sum of tensors gives no key; a sum over a list holding both scalars
-   * and tensors gives the scalars' key alone, the limit any union over modeled members has. The
-   * builtin's body still allocates its untyped result, which has no key.
+   * tensor, forms no pair. Each element or {@code start} of a type {@link
+   * #freshBinaryOpResultTypes} names instead gives a fresh key of the mapped type at the call, as
+   * for a binary operator over an array, so a sum over a list holding both scalars and tensors
+   * gives the scalars' key beside a tensor's (wala/ML#780). The builtin's body still allocates its
+   * untyped result, which has no key.
    *
    * @param caller The node containing the call.
    * @param call The {@code sum} call.
@@ -4694,6 +4714,17 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       else fixed[1].add(PYTHON_INT);
     }
     newScalarOperation(caller, call, ScalarBuiltin.SUM, keys, fixed);
+    // A tensor among the elements or the start makes the sum a tensor, which forms no scalar pair:
+    // a fresh key joins the result, as for a binary operator over an array (wala/ML#780).
+    if (!freshBinaryOpResultTypes.isEmpty()) {
+      ArrayOperationOperator array =
+          new ArrayOperationOperator(
+              caller,
+              call.iIndex(),
+              getPointerKeyForLocal(caller, call.getDef()),
+              freshBinaryOpResultTypes);
+      for (PointerKey key : keys) if (key != null) getSystem().newSideEffect(array, key);
+    }
   }
 
   /**

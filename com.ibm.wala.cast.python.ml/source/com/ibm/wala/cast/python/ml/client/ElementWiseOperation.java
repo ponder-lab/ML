@@ -1422,8 +1422,11 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
     OrdinalSet<InstanceKey> pts =
         excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
     if (pts == null || pts.isEmpty())
-      return isParameterVn(node, vn)
-          && isPythonNumberParameter(builder, node, vn, depth, parameters);
+      // A Python number of unknown value, which a value reader reads as having no points-to set
+      // (wala/ML#780), is one as much as a literal is.
+      return pythonScalarDType(builder, node, vn) != null
+          || isParameterVn(node, vn)
+              && isPythonNumberParameter(builder, node, vn, depth, parameters);
     for (InstanceKey ik : pts)
       if (!(ik instanceof ConstantKey<?> constant) || !(constant.getValue() instanceof Number))
         return false;
