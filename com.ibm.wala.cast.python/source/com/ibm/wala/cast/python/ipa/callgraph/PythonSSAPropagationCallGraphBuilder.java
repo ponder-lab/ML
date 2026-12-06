@@ -2603,10 +2603,10 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     }
 
     /**
-     * Reads a negative constant subscript of a tuple as the element it denotes, by a side effect on
-     * the subscripted object's points-to set (wala/ML#988). A literal or otherwise implicitly
-     * represented object is read directly, since a side effect must not materialize its key (the
-     * wala/ML#668 trap).
+     * Reads a negative constant subscript of a list or tuple as the elements it may denote, by a
+     * side effect on the subscripted object's points-to set (wala/ML#988, wala/ML#1398). A literal
+     * or otherwise implicitly represented object is read directly, since a side effect must not
+     * materialize its key (the wala/ML#668 trap).
      *
      * @param instruction The property read.
      */

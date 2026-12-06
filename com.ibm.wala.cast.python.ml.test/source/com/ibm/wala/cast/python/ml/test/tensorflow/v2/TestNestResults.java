@@ -35,8 +35,6 @@ public class TestNestResults extends AbstractTensorTest {
 
   private static final TensorType TENSOR_9_FLOAT32 = TensorType.of(FLOAT_32, 9);
 
-  private static final TensorType TENSOR_2_5_FLOAT32 = TensorType.of(FLOAT_32, 2, 5);
-
   /** A value of the dict the call returns for a dict. */
   @Test
   public void testDict()

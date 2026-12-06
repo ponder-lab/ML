@@ -1,6 +1,5 @@
 package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
 
-import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
 import com.ibm.wala.util.CancelException;
 import java.io.IOException;
@@ -23,12 +22,6 @@ import org.junit.Test;
 public class TestNegativeListSubscript extends AbstractTensorTest {
 
   private static final String FILE = "tf2_test_negative_list_subscript.py";
-
-  private static final TensorType TENSOR_3_7_FLOAT32 = TensorType.of(FLOAT_32, 3, 7);
-
-  private static final TensorType TENSOR_2_5_FLOAT32 = TensorType.of(FLOAT_32, 2, 5);
-
-  private static final TensorType TENSOR_4_4_FLOAT32 = TensorType.of(FLOAT_32, 4, 4);
 
   /** {@code xs[-1]} of a list literal that does not change is its last element alone. */
   @Test
