@@ -6412,9 +6412,11 @@ public abstract class TensorGenerator implements Cloneable {
   /**
    * Whether this node may store {@code None} into a list before a test reads it: a use of the list
    * from which the test may be reached, other than a read, a truth test, {@code enumerate}, {@code
-   * iter}, {@code len} or a return, and other than a store or a call of one of the list's methods
-   * whose values may not be {@code None}. A value may be {@code None} unless its points-to set is
-   * non-empty and holds no {@code None} constant.
+   * iter}, {@code len} or a return, and other than a store, or a call of one of the methods {@link
+   * #LIST_METHOD_STORES} names, whose stored values may not be {@code None}. A value may be {@code
+   * None} unless its points-to set is non-empty and holds no {@code None} constant. A method that
+   * stores an iterable's elements, as {@code extend} does, is not read: its argument's points-to
+   * set says nothing of the elements.
    *
    * @param builder The {@link PropagationCallGraphBuilder} whose pointer analysis reads the values.
    * @param node The {@link CGNode} whose IR holds the list.
@@ -6441,10 +6443,16 @@ public abstract class TensorGenerator implements Cloneable {
       if (use instanceof PythonPropertyRead read && read.getObjectRef() == list) {
         if (!st.isStringConstant(read.getMemberRef())) continue; // A subscript.
         // A method of the list: each call of it stores nothing that may be `None`.
+        Set<Integer> stored = LIST_METHOD_STORES.get(st.getStringValue(read.getMemberRef()));
+        if (stored == null) return true;
         for (Iterator<SSAInstruction> calls = du.getUses(read.getDef()); calls.hasNext(); ) {
-          if (!(calls.next() instanceof SSAAbstractInvokeInstruction call)) return true;
-          for (int i = 1; i < call.getNumberOfUses(); i++)
-            if (mayBeNone(builder, node, call.getUse(i))) return true;
+          if (!(calls.next() instanceof PythonInvokeInstruction call)
+              || call.getUse(0) != read.getDef()
+              || !call.getKeywords().isEmpty()
+              || call.firstStarredPosition() > 0) return true;
+          for (int position : stored)
+            if (position >= call.getNumberOfUses()
+                || mayBeNone(builder, node, call.getUse(position))) return true;
         }
         continue;
       }
@@ -6461,6 +6469,24 @@ public abstract class TensorGenerator implements Cloneable {
     }
     return false;
   }
+
+  /**
+   * The methods of a list {@link #mayStoreNone} reads, each with the positions of the call's uses
+   * whose values it stores: {@code append(v)} and {@code insert(i, v)} store {@code v}, and the
+   * others store nothing.
+   */
+  private static final Map<String, Set<Integer>> LIST_METHOD_STORES =
+      Map.ofEntries(
+          Map.entry("append", Set.of(1)),
+          Map.entry("insert", Set.of(2)),
+          Map.entry("pop", Set.of()),
+          Map.entry("remove", Set.of()),
+          Map.entry("sort", Set.of()),
+          Map.entry("reverse", Set.of()),
+          Map.entry("index", Set.of()),
+          Map.entry("count", Set.of()),
+          Map.entry("copy", Set.of()),
+          Map.entry("clear", Set.of()));
 
   /**
    * Whether a block may run before another: a path of the control-flow graph's edges leads from the

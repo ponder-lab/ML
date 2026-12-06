@@ -35,6 +35,16 @@ public class TestDimIsNone extends AbstractTensorTest {
     test(FILE, "consume_cleared", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
   }
 
+  /**
+   * Control: a list of a shape whose every axis is known, extended by {@code [None]} before the
+   * test, has an element the test finds {@code None}, so the element stored there may be a scalar
+   * {@code int32} tensor.
+   */
+  @Test
+  public void testExtended() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_extended", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
+  }
+
   /** A size of a shape with an axis of unknown size may be a scalar {@code int32} tensor. */
   @Test
   public void testDynamic() throws ClassHierarchyException, CancelException, IOException {

@@ -48,6 +48,20 @@ def cleared_shape_list(tensor):
     return shape
 
 
+def extended_shape_list(tensor):
+    shape = tensor.shape.as_list()
+    shape.extend([None])
+    non_static_indexes = []
+    for index, dim in enumerate(shape):
+        if dim is None:
+            non_static_indexes.append(index)
+    if not non_static_indexes:
+        return shape
+    for index in non_static_indexes:
+        shape[index] = tf.size(tensor)
+    return shape
+
+
 def consume_static(n):
     assert n == 2
     assert isinstance(n, int)
@@ -65,8 +79,15 @@ def consume_cleared(n):
     assert n.shape == ()
 
 
+def consume_extended(n):
+    assert isinstance(n, tf.Tensor)
+    assert n.dtype == tf.int32
+    assert n.shape == ()
+
+
 consume_static(static_shape_list(tf.ones([2, 3]))[0])
 consume_cleared(cleared_shape_list(tf.ones([2, 3]))[0])
+consume_extended(extended_shape_list(tf.ones([2, 3]))[2])
 
 
 @tf.function(input_signature=[tf.TensorSpec([None, 3], tf.float32)])
