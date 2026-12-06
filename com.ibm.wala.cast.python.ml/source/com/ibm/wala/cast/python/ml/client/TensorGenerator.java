@@ -665,6 +665,7 @@ public abstract class TensorGenerator implements Cloneable {
       MANUAL_GENERATORS.remove(builder);
     }
     PASSED_COMPREHENSION_READS.remove(builder);
+    MODULE_FIELD_DTYPES.remove(builder);
     TensorGeneratorFactory.clearDispatches(builder);
     DatasetMapGenerator.clearMappedComponents(builder);
     FlowFromDirectoryGenerator.clearClassAxes(builder);
@@ -8571,15 +8572,47 @@ public abstract class TensorGenerator implements Cloneable {
    * came from {@code np.float32}); both are allocated in the same synthetic import-method node that
    * allocates the dtype itself.
    *
+   * <p>Only a {@code tf.DType} or a NumPy scalar type is such an object, so any other value
+   * declines before the fields are matched, and each answer is kept per builder. The branch fold
+   * asks this of every guard operand that is one object and no constant, such as {@code self.x} in
+   * {@code if self.x is not None:}, and matching each against every dtype field, with a points-to
+   * lookup per field, made a whole-project analysis markedly slower (wala/ML#1053).
+   *
    * @param builder The {@link PropagationCallGraphBuilder} whose pointer analysis holds the fields.
    * @param instanceKey The value.
    * @return The dtype, or {@code null} when no module's dtype field holds the value.
    */
   static DType dtypeOfModuleField(PropagationCallGraphBuilder builder, InstanceKey instanceKey) {
     if (!(instanceKey instanceof AllocationSiteInNode)) return null;
+    TypeReference type = instanceKey.concreteType().getReference();
+    if (!type.equals(TensorFlowTypes.D_TYPE) && !NumpyTypes.SCALAR_TYPE_TO_DTYPE.containsKey(type))
+      return null;
+    return MODULE_FIELD_DTYPES
+        .computeIfAbsent(builder, b -> new ConcurrentHashMap<>())
+        .computeIfAbsent(
+            instanceKey, k -> Optional.ofNullable(matchModuleField(builder, instanceKey)))
+        .orElse(null);
+  }
+
+  /**
+   * The answers of {@link #dtypeOfModuleField} per builder, an absent dtype among them
+   * (wala/ML#1053).
+   */
+  private static final Map<PropagationCallGraphBuilder, Map<InstanceKey, Optional<DType>>>
+      MODULE_FIELD_DTYPES = Collections.synchronizedMap(new WeakHashMap<>());
+
+  /**
+   * Matches a value against every module's dtype field, as {@link #dtypeOfModuleField} describes.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose pointer analysis holds the fields.
+   * @param instanceKey The value, an allocation.
+   * @return The dtype, or {@code null} when no module's dtype field holds the value.
+   */
+  private static DType matchModuleField(
+      PropagationCallGraphBuilder builder, InstanceKey instanceKey) {
     CGNode importNode = ((AllocationSiteInNode) instanceKey).getNode();
     if (importNode == null) return null;
-    LOGGER.fine("Found import node of interest: " + describe(importNode) + ".");
+    LOGGER.fine(() -> "Found import node of interest: " + describe(importNode) + ".");
     PointerAnalysis<InstanceKey> pointerAnalysis = builder.getPointerAnalysis();
     for (TypeReference ownerType :
         new TypeReference[] {TENSORFLOW_TYPE, TensorFlowTypes.NUMPY_TYPE}) {
