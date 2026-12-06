@@ -48,6 +48,7 @@ import com.ibm.wala.cast.ir.ssa.AstPropertyRead;
 import com.ibm.wala.cast.ir.ssa.AstPropertyWrite;
 import com.ibm.wala.cast.ir.ssa.CAstBinaryOp;
 import com.ibm.wala.cast.ir.ssa.CAstUnaryOp;
+import com.ibm.wala.cast.ir.ssa.EachElementGetInstruction;
 import com.ibm.wala.cast.loader.AstMethod;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.DescriptorKey;
@@ -5154,6 +5155,7 @@ public abstract class TensorGenerator implements Cloneable {
     if (def instanceof SSABinaryOpInstruction) {
       SSABinaryOpInstruction binop = (SSABinaryOpInstruction) def;
       if (!(binop.getOperator() instanceof CAstBinaryOp)) return null;
+      if (isLoweredLoopTest(node, binop)) return null;
       Object left = resolveComparableConstant(builder, node, binop.getUse(0), env, visited);
       Object right = resolveComparableConstant(builder, node, binop.getUse(1), env, visited);
       if (left == null || right == null) return null;
@@ -6690,7 +6692,8 @@ public abstract class TensorGenerator implements Cloneable {
    * The value the guard folds read for Python's {@code None}: the folds answer {@code null} for a
    * value that does not fold, and {@code None}'s constant value is {@code null}, so without a
    * stand-in a comparison with {@code None} never folds, whatever the other side holds
-   * (wala/ML#1416).
+   * (wala/ML#1416). The comparison a {@code for} loop's lowering makes is excluded where it is read
+   * ({@link #isLoweredLoopTest}).
    */
   static final Object NONE =
       new Object() {
@@ -6709,6 +6712,25 @@ public abstract class TensorGenerator implements Cloneable {
    */
   private static Object constantValueOf(Object value) {
     return value == null ? NONE : value;
+  }
+
+  /**
+   * Whether a comparison is the test a {@code for} loop's lowering makes: the key the loop reads
+   * off its collection ({@code a property name of}) compared with {@code None}, which ends the loop
+   * when the collection has no more keys. The key's points-to set holds the collection's keys, not
+   * that {@code None}, so the comparison does not fold (wala/ML#1416).
+   *
+   * @param node The {@link CGNode} whose IR holds the comparison.
+   * @param binop The comparison.
+   * @return Whether it compares a loop's key with {@code None}.
+   */
+  private static boolean isLoweredLoopTest(CGNode node, SSABinaryOpInstruction binop) {
+    SymbolTable st = node.getIR().getSymbolTable();
+    for (int i = 0; i < 2; i++)
+      if (st.isNullConstant(binop.getUse(i))
+          && node.getDU().getDef(binop.getUse(1 - i)) instanceof EachElementGetInstruction)
+        return true;
+    return false;
   }
 
   /**

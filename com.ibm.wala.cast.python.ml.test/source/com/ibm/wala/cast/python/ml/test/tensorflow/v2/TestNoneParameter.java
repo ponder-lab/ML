@@ -301,8 +301,9 @@ public class TestNoneParameter extends AbstractTensorTest {
   /**
    * A parameter left to its {@code None} default, but asserted not {@code None} on the one path
    * that keeps it, merged in a phi with a tensor assigned on the other: the phi carries no {@code
-   * None}. The tensor assigned from {@code tf.constant(start)} reaches the parameter with its type
-   * unknown, a separate imprecision.
+   * None}. The arm that assigns {@code tf.constant(start)} is cut where {@code start} is its {@code
+   * None} default (<a href="https://github.com/wala/ML/issues/1416">wala/ML#1416</a>), so no {@code
+   * tf.constant(None)} reaches the parameter.
    */
   @Test
   public void testAssertedNotNoneThroughPhi()
@@ -312,11 +313,7 @@ public class TestNoneParameter extends AbstractTensorTest {
         "asserted_sink",
         2,
         4,
-        Map.of(
-            2,
-            Set.of(TENSOR_2_FLOAT32),
-            3,
-            Set.of(TensorType.of(INT_32), TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE)));
+        Map.of(2, Set.of(TENSOR_2_FLOAT32), 3, Set.of(TensorType.of(INT_32))));
   }
 
   /**
@@ -406,8 +403,8 @@ public class TestNoneParameter extends AbstractTensorTest {
   /**
    * A method's parameter left to its {@code None} default, asserted not {@code None} below a
    * comment and a blank line on the one path that keeps it: the assertion rules {@code None} out.
-   * The tensor assigned from {@code tf.constant(start)} reaches the parameter with its type
-   * unknown, a separate imprecision.
+   * The arm that assigns {@code tf.constant(start)} is cut where {@code start} is its {@code None}
+   * default (<a href="https://github.com/wala/ML/issues/1416">wala/ML#1416</a>).
    */
   @Test
   public void testMethodAssertedNotNone()
@@ -417,11 +414,7 @@ public class TestNoneParameter extends AbstractTensorTest {
         "method_sink",
         2,
         4,
-        Map.of(
-            2,
-            Set.of(TENSOR_2_FLOAT32),
-            3,
-            Set.of(TensorType.of(INT_32), TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE)));
+        Map.of(2, Set.of(TENSOR_2_FLOAT32), 3, Set.of(TensorType.of(INT_32))));
   }
 
   /**
