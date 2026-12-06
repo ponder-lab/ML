@@ -45,6 +45,25 @@ public class TestDimIsNone extends AbstractTensorTest {
     test(FILE, "consume_extended", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
   }
 
+  /**
+   * Control: a list of a shape whose every axis is known, given an {@code append(None)} before the
+   * test, has an element the test finds {@code None}, so the element stored there may be a scalar
+   * {@code int32} tensor.
+   */
+  @Test
+  public void testAppended() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_appended", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
+  }
+
+  /**
+   * A size of a shape whose every axis is known, whose list is measured by {@code len} and given an
+   * {@code append} of a value that is not {@code None} before the test, is a Python integer.
+   */
+  @Test
+  public void testCounted() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_counted", 0, 0);
+  }
+
   /** A size of a shape with an axis of unknown size may be a scalar {@code int32} tensor. */
   @Test
   public void testDynamic() throws ClassHierarchyException, CancelException, IOException {
