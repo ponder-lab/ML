@@ -736,6 +736,15 @@ public class NpArray extends TensorGenerator {
                       + " preserved "
                       + preserved
                       + ".");
+          // Under the engine, an empty read can be the iteration's bottom, a producer that has not
+          // converged yet, such as a NumPy subscript a loop assigns back to this content: a floor
+          // on it would put an UNKNOWN member into a union that never sheds it. It contributes
+          // nothing until the observation is final, and the settled recomputation reads it again
+          // (wala/ML#1414).
+          if (preserved != null && preserved.isEmpty() && !isObservationFinal(builder)) {
+            LOGGER.fine(() -> "collectNumpyLeaves: an interim empty producer read; deferring.");
+            continue;
+          }
           if (preserved == null || preserved.isEmpty() || preserved.contains(DType.UNKNOWN)) {
             // The producer could not resolve a definite dtype for this tensor leaf. Record it and
             // continue rather than short-circuiting, so that whether a resolved sibling also exists

@@ -429,6 +429,35 @@ public class WorklistTypeResolverTest {
   }
 
   /**
+   * A settled recomputation a transfer requested reaches the rest of its cycle in the same pass (<a
+   * href="https://github.com/wala/ML/issues/1414">wala/ML#1414</a>): the requesting query's arm
+   * fires at settlement and replaces its value, and its partner, which the pass recomputed against
+   * the value replaced, is recomputed again against the new one.
+   */
+  @Test
+  public void testRequestedSettlementReachesItsCycle() {
+    WorklistTypeResolver engine = WorklistTypeResolver.install(null);
+
+    ShapeResult scalar = ShapeResult.of(Set.of(List.of()));
+    ShapeResult vector = ShapeResult.of(Set.of(List.of(new NumericDim(2))));
+    List<Supplier<Object>> transfers = new ArrayList<>();
+    // REQUEST_A adds a scalar, and a vector only once its observation is final, as an arm deferred
+    // until then does.
+    transfers.add(
+        () -> {
+          ShapeResult b = (ShapeResult) engine.read("REQUEST_B", transfers.get(1), true);
+          if (engine.isSettling()) return b.union(scalar).union(vector);
+          engine.requestSettledRecomputation();
+          return b.union(scalar);
+        });
+    // REQUEST_B passes REQUEST_A through.
+    transfers.add(() -> engine.read("REQUEST_A", transfers.get(0), true));
+
+    assertEquals(scalar.union(vector), engine.demand("REQUEST_A", transfers.get(0), true));
+    assertEquals(scalar.union(vector), engine.demand("REQUEST_B", transfers.get(1), true));
+  }
+
+  /**
    * A settled cyclic query that reads itself is recomputed by the next pass after the pass wrote it
    * back, as before: its own written value is an input of its recomputation, though the engine
    * records no read edge from a query to itself.
