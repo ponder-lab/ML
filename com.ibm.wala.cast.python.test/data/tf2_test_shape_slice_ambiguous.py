@@ -1,4 +1,12 @@
+import json
+
 import tensorflow as tf
+
+
+def opaque(b):
+    # A flag the analysis cannot read, so that neither arm it guards is decided dead
+    # (wala/ML#1256).
+    return json.loads("true" if b else "false")
 
 
 def f(a):
@@ -19,7 +27,7 @@ def tail(t, flag):
 # assert either slicing; it soundly reports an unknown (⊤) shape. The asserts
 # document the Python runtime truth for the taken branch.
 t = tf.ones((4, 1, 30))
-a = tail(t, True)
+a = tail(t, opaque(True))
 assert a.shape == (1, 30)
 assert a.dtype == tf.float32
 f(a)

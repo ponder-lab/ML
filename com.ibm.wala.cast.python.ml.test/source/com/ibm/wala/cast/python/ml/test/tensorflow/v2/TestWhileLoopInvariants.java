@@ -133,9 +133,11 @@ public class TestWhileLoopInvariants extends AbstractTensorTest {
   }
 
   /**
-   * An invariant axis that may be {@code None}, {@code None if flag else 4}, is {@code Dynamic}:
-   * TensorFlow gives the body {@code (None, None)} where the flag holds and {@code (None, 4)} where
-   * it does not, so keeping the incoming 4 would be a wrong concrete size in the first.
+   * An invariant axis that may be {@code None}, {@code None if flag else 4}, is {@code Dynamic}
+   * where the flag holds: TensorFlow gives the body {@code (None, None)} there, so keeping the
+   * incoming 4 would be a wrong concrete size. Where the flag does not hold, as at the calls that
+   * pass {@code False}, the axis is 4 and the body gets {@code (None, 4)} (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>).
    *
    * @throws ClassHierarchyException if the class hierarchy cannot be built.
    * @throws CancelException if the analysis is cancelled.
@@ -152,8 +154,10 @@ public class TestWhileLoopInvariants extends AbstractTensorTest {
         Map.of(
             2,
             union(
-                EAGER_GROWTH,
-                new TensorType(FLOAT_32, asList(DynamicDim.INSTANCE, DynamicDim.INSTANCE)))));
+                union(
+                    EAGER_GROWTH,
+                    new TensorType(FLOAT_32, asList(DynamicDim.INSTANCE, DynamicDim.INSTANCE))),
+                new TensorType(FLOAT_32, asList(DynamicDim.INSTANCE, new NumericDim(4))))));
   }
 
   /**

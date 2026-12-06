@@ -1,4 +1,12 @@
+import json
+
 import tensorflow as tf
+
+
+def opaque(b):
+    # A flag the analysis cannot read, so that neither arm it guards is decided dead
+    # (wala/ML#1256).
+    return json.loads("true" if b else "false")
 
 
 def top(v):
@@ -92,27 +100,37 @@ t = tf.ones((4, 5, 1))
 
 # The candidate combinations (3 lowers x 3 uppers) exceed the enumeration cap: the
 # analysis reports an unknown (top) shape.
-a = blowup(t, True, False, True, False)
+a = blowup(t, opaque(True), opaque(False), opaque(True), opaque(False))
 assert a.shape == (4,)
 assert a.dtype == tf.float32
 top(a)
 
 # A zero step candidate is an invalid slicing: the analysis reports an unknown shape.
-b = zero_step(t, False)
+b = zero_step(t, opaque(False))
 assert b.shape == (4, 1)
 assert b.dtype == tf.float32
 top(b)
 
 # A non-numeric constant candidate cannot be a slice bound: the analysis reports an
 # unknown shape.
-c = string_bound(t, False)
+c = string_bound(t, opaque(False))
 assert c.shape == (4, 5)
 assert c.dtype == tf.float32
 top(c)
 
 # Nine candidates on a single bound exceed the per-bound cap: the analysis reports an
 # unknown shape.
-d = many(t, True, False, False, False, False, False, False, False)
+d = many(
+    t,
+    opaque(True),
+    opaque(False),
+    opaque(False),
+    opaque(False),
+    opaque(False),
+    opaque(False),
+    opaque(False),
+    opaque(False),
+)
 assert d.shape == (4,)
 assert d.dtype == tf.float32
 top(d)
@@ -136,7 +154,7 @@ top(h)
 
 # A candidate bound outside the int range has no exact projection; truncating it would
 # assert a slicing the runtime value violates, so the analysis reports an unknown shape.
-i = huge(t, True)
+i = huge(t, opaque(True))
 assert i.shape == (4, 5)
 assert i.dtype == tf.float32
 top(i)
@@ -149,14 +167,14 @@ top(j)
 
 # A non-constant value alongside a constant candidate defeats the enumeration: the
 # analysis reports an unknown shape.
-k = mixed_nonconst(t, True)
+k = mixed_nonconst(t, opaque(True))
 assert k.shape == (4, 5)
 assert k.dtype == tf.float32
 top(k)
 
 # A propagated None alongside a numeric candidate unions both slicings: (4, 5, 1) under
 # [:None] and (4, 5) under [:2].
-p = none_or_two(t, False)
+p = none_or_two(t, opaque(False))
 assert p.shape == (4, 5)
 assert p.dtype == tf.float32
 precise(p)
@@ -164,7 +182,7 @@ precise(p)
 # Numerically equal int and float candidates fold to one slicing, (5,) under [1:2]: the
 # front end folds the float literal onto the int, so a single candidate reaches the
 # analysis.
-q = dup(t, True)
+q = dup(t, opaque(True))
 assert q.shape == (5,)
 assert q.dtype == tf.float32
 precise(q)

@@ -55,6 +55,7 @@ import com.ibm.wala.cast.python.ssa.PythonPropertyRead;
 import com.ibm.wala.cast.python.types.PythonTypes;
 import com.ibm.wala.cast.python.util.ContainerMutations;
 import com.ibm.wala.cast.types.AstMethodReference;
+import com.ibm.wala.cfg.ControlFlowGraph;
 import com.ibm.wala.classLoader.CallSiteReference;
 import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.classLoader.IField;
@@ -91,20 +92,24 @@ import com.ibm.wala.ipa.cha.IClassHierarchy;
 import com.ibm.wala.ipa.summaries.SummarizedMethod;
 import com.ibm.wala.ipa.summaries.SummarizedMethodWithNames;
 import com.ibm.wala.shrike.shrikeBT.IBinaryOpInstruction;
+import com.ibm.wala.shrike.shrikeBT.IConditionalBranchInstruction;
 import com.ibm.wala.shrike.shrikeBT.IShiftInstruction;
 import com.ibm.wala.shrike.shrikeBT.IUnaryOpInstruction;
 import com.ibm.wala.ssa.DefUse;
 import com.ibm.wala.ssa.IR;
+import com.ibm.wala.ssa.IRView;
 import com.ibm.wala.ssa.ISSABasicBlock;
 import com.ibm.wala.ssa.SSAAbstractInvokeInstruction;
 import com.ibm.wala.ssa.SSAArrayLoadInstruction;
 import com.ibm.wala.ssa.SSAArrayStoreInstruction;
 import com.ibm.wala.ssa.SSABinaryOpInstruction;
 import com.ibm.wala.ssa.SSACFG;
+import com.ibm.wala.ssa.SSAConditionalBranchInstruction;
 import com.ibm.wala.ssa.SSAGetInstruction;
 import com.ibm.wala.ssa.SSAInstruction;
 import com.ibm.wala.ssa.SSAInvokeInstruction;
 import com.ibm.wala.ssa.SSANewInstruction;
+import com.ibm.wala.ssa.SSAPhiInstruction;
 import com.ibm.wala.ssa.SSAPutInstruction;
 import com.ibm.wala.ssa.SSAUnaryOpInstruction;
 import com.ibm.wala.ssa.SymbolTable;
@@ -114,8 +119,10 @@ import com.ibm.wala.types.MethodReference;
 import com.ibm.wala.types.TypeName;
 import com.ibm.wala.types.TypeReference;
 import com.ibm.wala.util.CancelException;
+import com.ibm.wala.util.MonitorUtil.IProgressMonitor;
 import com.ibm.wala.util.collections.HashMapFactory;
 import com.ibm.wala.util.collections.HashSetFactory;
+import com.ibm.wala.util.collections.Iterator2Iterable;
 import com.ibm.wala.util.collections.Pair;
 import com.ibm.wala.util.intset.IntIterator;
 import com.ibm.wala.util.intset.IntSet;
@@ -125,6 +132,7 @@ import com.ibm.wala.util.intset.OrdinalSet;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
@@ -1498,6 +1506,57 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     public PointerKey getPointerKeyForObjectCatalog(InstanceKey I) {
       if (isNoneConstant(I)) return null;
       return super.getPointerKeyForObjectCatalog(I);
+    }
+
+    /**
+     * Adds the constraints of a block's instructions, as the builder's block visit does, for a
+     * block whose arm opens (<a href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>).
+     *
+     * @param block The block.
+     * @return {@code false} iff the node changed while its block was visited, so that the builder
+     *     visits it again from the start.
+     */
+    boolean addBlockInstructions(ISSABasicBlock block) {
+      setBasicBlock(block);
+      for (SSAInstruction instruction : block)
+        if (instruction != null) {
+          instruction.visit(this);
+          if (getBuilder().wasChanged(node)) return false;
+        }
+      return true;
+    }
+
+    /**
+     * Adds the constraints of the φs of a block for the one edge into it from another block, as the
+     * builder's private φ visit does for every edge out of a block (wala/ML#1256): the φ takes its
+     * operand for that edge.
+     *
+     * @param from The edge's source.
+     * @param to The edge's target.
+     */
+    void addPhiOperands(ISSABasicBlock from, ISSABasicBlock to) {
+      if (!(to instanceof SSACFG.BasicBlock target) || !target.hasPhi()) return;
+      ControlFlowGraph<SSAInstruction, ISSABasicBlock> cfg = ir.getControlFlowGraph();
+      int n = 0;
+      for (ISSABasicBlock back : Iterator2Iterable.make(cfg.getPredNodes(to))) {
+        if (back.equals(from)) break;
+        ++n;
+      }
+      for (SSAPhiInstruction phi : Iterator2Iterable.make(target.iteratePhis())) {
+        if (phi == null) continue;
+        PointerKey def = getPointerKeyForLocal(phi.getDef());
+        if (getBuilder().hasNoInterestingUses(node, phi.getDef(), du)) {
+          system.recordImplicitPointsToSet(def);
+          continue;
+        }
+        int use = phi.getUse(n);
+        if (use <= 0) continue;
+        if (contentsAreInvariant(symbolTable, du, use)) {
+          system.recordImplicitPointsToSet(getPointerKeyForLocal(use));
+          for (InstanceKey element : getInvariantContents(symbolTable, du, node, use))
+            system.newConstraint(def, element);
+        } else system.newConstraint(def, assignOperator, getPointerKeyForLocal(use));
+      }
     }
 
     /**
@@ -10925,7 +10984,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         // Both checks run every round, so one's revision does not put off the other's.
         boolean lists = reviseForChangedLists();
         boolean contexts = reviseTrainingContexts();
-        if (!lists && !contexts) break;
+        boolean guards = validateGuards();
+        if (!lists && !contexts && !guards) break;
         solver.solve(monitor);
         solves++;
       }
@@ -11713,6 +11773,567 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   @Override
   public PythonConstraintVisitor makeVisitor(CGNode node) {
     return new PythonConstraintVisitor(this, node);
+  }
+
+  /**
+   * Decides, once the analysis is solved, whether a guard's operand may take a value no points-to
+   * set holds, so that its points-to set does not stand for every value it takes (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>). The tensor analysis installs
+   * one, since it reads what makes a value unseen; without one, no arm is cut.
+   */
+  public interface GuardValidator {
+
+    /** Starts a round of checks, after a solve: what earlier rounds read may have grown since. */
+    void beginRound();
+
+    /**
+     * Whether a value may take a value no points-to set holds.
+     *
+     * @param node The node whose IR defines the value.
+     * @param vn The value.
+     * @return {@code true} iff such a value may reach it.
+     */
+    boolean mayTakeUnseenValue(CGNode node, int vn);
+  }
+
+  /** The guard validator, or {@code null}, in which case no arm is cut (wala/ML#1256). */
+  private GuardValidator guardValidator;
+
+  /**
+   * Sets the guard validator, which turns on cutting the arms a guard rules out (wala/ML#1256).
+   *
+   * @param guardValidator The validator.
+   */
+  public void setGuardValidator(GuardValidator guardValidator) {
+    this.guardValidator = guardValidator;
+  }
+
+  /** The arms each node's guards rule out, by node (wala/ML#1256). */
+  private final Map<CGNode, ArmPruning> armPrunings = HashMapFactory.make();
+
+  /**
+   * Whether a block of a node is in an arm its guards rule out, so that its instructions added no
+   * constraints (<a href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>). A reader of a
+   * node's instructions after the analysis, such as a pass that seeds a call's result, skips such a
+   * block, as the pointer analysis did.
+   *
+   * @param node The node.
+   * @param block The block, of the node's IR.
+   * @return {@code true} iff the block is deferred.
+   */
+  public boolean isDeferred(CGNode node, ISSABasicBlock block) {
+    ArmPruning pruning = armPrunings.get(node);
+    return pruning != null && !pruning.visited.get(block.getNumber());
+  }
+
+  /**
+   * The indices of the instructions of a node that are in deferred blocks ({@link #isDeferred}).
+   *
+   * @param node The node.
+   * @return The indices, empty when no block of the node is deferred.
+   */
+  public BitSet deferredInstructions(CGNode node) {
+    BitSet deferred = new BitSet();
+    ArmPruning pruning = armPrunings.get(node);
+    IR ir = node.getIR();
+    if (pruning == null || ir == null) return deferred;
+    for (ISSABasicBlock block : ir.getControlFlowGraph())
+      if (!pruning.visited.get(block.getNumber()))
+        for (SSAInstruction instruction : block)
+          if (instruction != null && instruction.iIndex() >= 0) deferred.set(instruction.iIndex());
+    return deferred;
+  }
+
+  /**
+   * Adds a node's constraints from the blocks its guards do not rule out, and defers the others
+   * until a guard's operand grows so that an arm may be taken (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>). Without a guard validator,
+   * every block is visited, as before.
+   */
+  @Override
+  protected void addNodeInstructionConstraints(CGNode node, IProgressMonitor monitor)
+      throws CancelException {
+    if (guardValidator == null) {
+      super.addNodeInstructionConstraints(node, monitor);
+      return;
+    }
+    this.monitor = monitor;
+    ArmPruning pruning = armPrunings.computeIfAbsent(node, ArmPruning::new);
+    pruning.restart();
+    pruning.refresh(makeVisitor(node));
+  }
+
+  /**
+   * The arms a node's guards rule out, read off the points-to sets as they grow (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>). A block is visited once some
+   * path of edges that may be taken reaches it from the entry or from a block with no normal
+   * predecessor, as a handler has none; an edge is never taken when the branch ending its source
+   * cannot take it, read by {@link #decideBranch}. A φ takes its operand for an edge once the edge
+   * may be taken. Sets only grow, so arms only open: an arm that has not run cannot have made the
+   * value that first makes its test true, and every other maker of that value is in the solution.
+   * Each guard that keeps an arm closed watches its operands' sets, and is checked by the guard
+   * validator after each solve; one whose operand may take an unseen value is opened for good.
+   */
+  private final class ArmPruning {
+
+    /** The node. */
+    private final CGNode node;
+
+    /** The blocks whose instructions' constraints were added, by number. */
+    private final BitSet visited = new BitSet();
+
+    /** The edges whose φ operands were added, as source and target block numbers. */
+    private final Set<Pair<Integer, Integer>> edges = HashSetFactory.make();
+
+    /** The operands whose sets a guard watches. */
+    private final Set<Integer> watched = HashSetFactory.make();
+
+    /** The branches the guard validator opened, by instruction index. */
+    private final Set<Integer> forcedOpen = HashSetFactory.make();
+
+    /** The branches that close an edge, by instruction index, with the operands they read. */
+    private final Map<Integer, Set<Integer>> closing = HashMapFactory.make();
+
+    /** Whether a refresh is in progress, as one that registers a watch evaluates it at once. */
+    private boolean refreshing;
+
+    /** Whether a refresh was asked for while one was in progress. */
+    private boolean pending;
+
+    private ArmPruning(CGNode node) {
+      this.node = node;
+    }
+
+    /** Forgets what was visited, as the builder visits the node again from the start. */
+    private void restart() {
+      visited.clear();
+      edges.clear();
+    }
+
+    /**
+     * Visits the blocks and edges that may be taken and were not visited yet, and watches the
+     * operands of the guards that close the others.
+     *
+     * @param visitor A visitor of the node.
+     */
+    private void refresh(PythonConstraintVisitor visitor) {
+      if (refreshing) {
+        pending = true;
+        return;
+      }
+      refreshing = true;
+      try {
+        do {
+          pending = false;
+          if (!refreshOnce(visitor)) return;
+        } while (pending);
+      } finally {
+        refreshing = false;
+      }
+    }
+
+    /**
+     * One pass of {@link #refresh}.
+     *
+     * @param visitor A visitor of the node.
+     * @return {@code false} iff the node changed, so that the builder visits it again.
+     */
+    private boolean refreshOnce(PythonConstraintVisitor visitor) {
+      IRView ir = getCFAContextInterpreter().getIRView(node);
+      DefUse du = getCFAContextInterpreter().getDU(node);
+      if (ir == null || du == null) return true;
+      ControlFlowGraph<SSAInstruction, ISSABasicBlock> cfg = ir.getControlFlowGraph();
+      SymbolTable symbolTable = ir.getSymbolTable();
+      // A φ's truth reads the operands of its live, open edges, and which blocks are live depends
+      // on the branches such truths decide, so the walk repeats with the blocks the last one found
+      // live until no more are: more live blocks only add operands and open edges, so the blocks
+      // found live only grow, to the least set closed under the edges that may be taken.
+      this.cfg = cfg;
+      BitSet live = new BitSet();
+      Set<Pair<Integer, Integer>> closed = HashSetFactory.make();
+      do {
+        assumed = live;
+        closing.clear();
+        closed.clear();
+        live = new BitSet();
+        Deque<ISSABasicBlock> work = new ArrayDeque<>();
+        for (ISSABasicBlock block : cfg)
+          if (block.equals(cfg.entry()) || cfg.getNormalPredecessors(block).isEmpty()) {
+            live.set(block.getNumber());
+            work.push(block);
+          }
+        while (!work.isEmpty()) {
+          ISSABasicBlock block = work.pop();
+          for (ISSABasicBlock successor : Iterator2Iterable.make(cfg.getSuccNodes(block))) {
+            Set<Integer> operands = HashSetFactory.make();
+            Integer branch = closingBranch(symbolTable, du, block, successor, operands, 0);
+            if (branch != null) {
+              closing.computeIfAbsent(branch, k -> HashSetFactory.make()).addAll(operands);
+              closed.add(Pair.make(block.getNumber(), successor.getNumber()));
+              continue;
+            }
+            if (live.get(successor.getNumber())) continue;
+            live.set(successor.getNumber());
+            work.push(successor);
+          }
+        }
+      } while (!live.equals(assumed));
+      for (ISSABasicBlock block : cfg) {
+        if (!live.get(block.getNumber())) continue;
+        if (!visited.get(block.getNumber())) {
+          visited.set(block.getNumber());
+          if (!visitor.addBlockInstructions(block)) return false;
+        }
+        for (ISSABasicBlock successor : Iterator2Iterable.make(cfg.getSuccNodes(block))) {
+          Pair<Integer, Integer> edge = Pair.make(block.getNumber(), successor.getNumber());
+          if (closed.contains(edge) || !edges.add(edge)) continue;
+          visitor.addPhiOperands(block, successor);
+        }
+      }
+      Set<Integer> operands = HashSetFactory.make();
+      for (Set<Integer> read : closing.values()) operands.addAll(read);
+      if (!closing.isEmpty()) {
+        Set<Integer> branches = new HashSet<>(closing.keySet());
+        logger.fine(() -> "Arms closed in " + node + " by the branches at " + branches + ".");
+      }
+      for (int operand : operands) watch(symbolTable, du, operand);
+      return true;
+    }
+
+    /** The control-flow graph of the walk in progress. */
+    private ControlFlowGraph<SSAInstruction, ISSABasicBlock> cfg;
+
+    /** The blocks the last walk found live, which the walk in progress reads φs against. */
+    private BitSet assumed = new BitSet();
+
+    /**
+     * The branch that closes an edge out of a block: the block ends in a two-way branch that cannot
+     * take the edge.
+     *
+     * @param operands The values the branch reads; gains them.
+     * @return The branch's instruction index, or {@code null} when the edge may be taken.
+     */
+    private Integer closingBranch(
+        SymbolTable symbolTable,
+        DefUse du,
+        ISSABasicBlock block,
+        ISSABasicBlock successor,
+        Set<Integer> operands,
+        int depth) {
+      if (block.getLastInstructionIndex() < 0
+          || block.getLastInstructionIndex() < block.getFirstInstructionIndex()
+          || !(block.getLastInstruction() instanceof SSAConditionalBranchInstruction branch)
+          || forcedOpen.contains(branch.iIndex())) return null;
+      Collection<ISSABasicBlock> normal = cfg.getNormalSuccessors(block);
+      if (normal.size() != 2 || !normal.contains(successor)) return null;
+      ISSABasicBlock target = cfg.getBlockForInstruction(branch.getTarget());
+      if (target == null) return null;
+      Truth holds = decideBranch(node, symbolTable, du, branch, operands, this, depth);
+      if (holds == Truth.BOTH || holds == Truth.of(successor.equals(target))) return null;
+      return branch.iIndex();
+    }
+
+    /**
+     * The operands of a φ that its live, open edges bring, read against the blocks the last walk
+     * found live.
+     *
+     * @param phi The φ.
+     * @param operands The values the edges' branches read; gains them.
+     * @return The operands' value numbers, or {@code null} when the φ's block is not found.
+     */
+    private List<Integer> liveOperands(
+        SymbolTable symbolTable,
+        DefUse du,
+        SSAPhiInstruction phi,
+        Set<Integer> operands,
+        int depth) {
+      for (ISSABasicBlock block : cfg)
+        for (SSAPhiInstruction candidate : Iterator2Iterable.make(block.iteratePhis()))
+          if (candidate != null && candidate.getDef() == phi.getDef()) {
+            List<Integer> live = new ArrayList<>();
+            int n = 0;
+            for (ISSABasicBlock pred : Iterator2Iterable.make(cfg.getPredNodes(block))) {
+              int i = n++;
+              if (!assumed.get(pred.getNumber())
+                  || closingBranch(symbolTable, du, pred, block, operands, depth + 1) != null)
+                continue;
+              if (i < phi.getNumberOfUses()) live.add(phi.getUse(i));
+            }
+            return live;
+          }
+      return null;
+    }
+
+    /** Watches an operand's set, unless it is fixed. */
+    private void watch(SymbolTable symbolTable, DefUse du, int vn) {
+      PointerKey key = getPointerKeyForLocal(node, vn);
+      if (contentsAreInvariant(symbolTable, du, vn) || system.isImplicit(key) || !watched.add(vn))
+        return;
+      system.newSideEffect(new GuardWatch(node, vn), key);
+    }
+
+    /**
+     * Opens each closing branch an operand of which may take an unseen value.
+     *
+     * @return {@code true} iff a branch was opened.
+     */
+    private boolean validate() {
+      boolean opened = false;
+      for (Map.Entry<Integer, Set<Integer>> guard : new ArrayList<>(closing.entrySet()))
+        for (int operand : guard.getValue())
+          if (guardValidator.mayTakeUnseenValue(node, operand)) {
+            forcedOpen.add(guard.getKey());
+            opened = true;
+            logger.fine(
+                () ->
+                    "Opening the branch at "
+                        + guard.getKey()
+                        + " in "
+                        + node
+                        + ": its operand "
+                        + operand
+                        + " may take an unseen value.");
+            break;
+          }
+      if (opened) refresh(makeVisitor(node));
+      return opened;
+    }
+  }
+
+  /** Reads a node's guards again when an operand's set grows (wala/ML#1256). */
+  private final class GuardWatch extends UnaryOperator<PointsToSetVariable> {
+    private final CGNode node;
+    private final int vn;
+
+    private GuardWatch(CGNode node, int vn) {
+      this.node = node;
+      this.vn = vn;
+    }
+
+    @Override
+    public byte evaluate(PointsToSetVariable lhs, PointsToSetVariable operand) {
+      ArmPruning pruning = armPrunings.get(node);
+      if (pruning != null) pruning.refresh(makeVisitor(node));
+      return NOT_CHANGED;
+    }
+
+    @Override
+    public int hashCode() {
+      return node.hashCode() * 31 + vn;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof GuardWatch other && node.equals(other.node) && vn == other.vn;
+    }
+
+    @Override
+    public String toString() {
+      return "guard watch of " + vn + " in " + node;
+    }
+  }
+
+  /**
+   * What the current points-to sets say of a condition's truth (wala/ML#1256): known true or false,
+   * either, or not yet anything, when a set it reads holds nothing yet.
+   */
+  private enum Truth {
+    TRUE,
+    FALSE,
+    BOTH,
+    NEITHER;
+
+    /** The truth of a {@code bool}. */
+    static Truth of(boolean b) {
+      return b ? TRUE : FALSE;
+    }
+
+    /** The truth of one value or another: the join, with {@link #NEITHER} at the bottom. */
+    Truth or(Truth other) {
+      if (this == NEITHER) return other;
+      if (other == NEITHER || this == other) return this;
+      return BOTH;
+    }
+
+    /** The truth of the negation. */
+    Truth not() {
+      return this == TRUE ? FALSE : this == FALSE ? TRUE : this;
+    }
+  }
+
+  /**
+   * Decides a two-way branch off the current points-to sets (wala/ML#1256): the branch compares a
+   * condition with {@code 0}, so it holds iff the condition is false, or true for {@code !=}.
+   *
+   * @param node The node.
+   * @param symbolTable The node's symbol table.
+   * @param du The node's def-use.
+   * @param branch The branch.
+   * @param operands The values read; gains them.
+   * @param pruning The node's arm pruning, which reads a φ's live operands.
+   * @param depth How deep the reading is.
+   * @return Whether the branch's comparison holds: {@link Truth#BOTH} when it is not decided, and
+   *     {@link Truth#NEITHER} when a set it reads holds nothing yet, so neither edge is taken yet.
+   */
+  private Truth decideBranch(
+      CGNode node,
+      SymbolTable symbolTable,
+      DefUse du,
+      SSAConditionalBranchInstruction branch,
+      Set<Integer> operands,
+      ArmPruning pruning,
+      int depth) {
+    if (!(branch.getOperator() instanceof IConditionalBranchInstruction.Operator operator)
+        || (operator != IConditionalBranchInstruction.Operator.EQ
+            && operator != IConditionalBranchInstruction.Operator.NE)) return Truth.BOTH;
+    int condition;
+    if (isZero(symbolTable, branch.getUse(1))) condition = branch.getUse(0);
+    else if (isZero(symbolTable, branch.getUse(0))) condition = branch.getUse(1);
+    else return Truth.BOTH;
+    Truth truth = guardTruth(node, symbolTable, du, condition, operands, pruning, depth);
+    return operator == IConditionalBranchInstruction.Operator.EQ ? truth.not() : truth;
+  }
+
+  /** Whether a value is the constant {@code 0} or {@code False} a branch tests a condition with. */
+  private static boolean isZero(SymbolTable symbolTable, int vn) {
+    if (vn <= 0 || !symbolTable.isConstant(vn)) return false;
+    Object value = symbolTable.getConstantValue(vn);
+    return Boolean.FALSE.equals(value)
+        || (value instanceof Number number && number.doubleValue() == 0);
+  }
+
+  /**
+   * The truth of a condition off the current points-to sets (wala/ML#1256), for four forms only:
+   * {@code not x}; a φ, as an {@code or} or an {@code and} makes, which is as true as the operands
+   * its live, open edges bring; {@code x is None}, {@code x is not None} and their {@code ==}
+   * forms, when every member of {@code x}'s set is the {@code None} constant, or every one is
+   * another constant; and any other value but a comparison, when its set holds only constants of
+   * one truth. A set that holds nothing yet makes the condition {@link Truth#NEITHER} true nor
+   * false yet: no edge is taken until the set grows, and one that never does is opened once the
+   * analysis is solved, since it may take a value no set holds. A {@code @click.option} default
+   * (wala/ML#971) decides nothing. A loop's end test, a comparison of the key it takes with {@code
+   * None}, never folds: the key's set never holds the {@code None} that ends the loop.
+   *
+   * @return The condition's truth.
+   */
+  private Truth guardTruth(
+      CGNode node,
+      SymbolTable symbolTable,
+      DefUse du,
+      int vn,
+      Set<Integer> operands,
+      ArmPruning pruning,
+      int depth) {
+    if (vn <= 0 || depth > 4) return Truth.BOTH;
+    SSAInstruction def = du.getDef(vn);
+    if (def instanceof SSAUnaryOpInstruction not)
+      return not.getOpcode() == IUnaryOpInstruction.Operator.NEG
+          ? guardTruth(node, symbolTable, du, not.getUse(0), operands, pruning, depth + 1).not()
+          : Truth.BOTH;
+    if (def instanceof SSAPhiInstruction phi) {
+      List<Integer> live = pruning.liveOperands(symbolTable, du, phi, operands, depth);
+      if (live == null) return Truth.BOTH;
+      Truth truth = Truth.NEITHER;
+      for (int operand : live)
+        truth = truth.or(guardTruth(node, symbolTable, du, operand, operands, pruning, depth + 1));
+      return truth;
+    }
+    if (def instanceof SSABinaryOpInstruction binary) {
+      if (!(binary.getOperator() instanceof CAstBinaryOp op)) return Truth.BOTH;
+      boolean equal;
+      switch (op) {
+        case EQ:
+        case STRICT_EQ:
+          equal = true;
+          break;
+        case NE:
+        case STRICT_NE:
+          equal = false;
+          break;
+        default:
+          return Truth.BOTH;
+      }
+      int tested;
+      if (symbolTable.isNullConstant(binary.getUse(1))) tested = binary.getUse(0);
+      else if (symbolTable.isNullConstant(binary.getUse(0))) tested = binary.getUse(1);
+      else return Truth.BOTH;
+      SSAInstruction testedDef = du.getDef(tested);
+      if (testedDef instanceof EachElementGetInstruction
+          || testedDef instanceof ForElementGetInstruction) return Truth.BOTH;
+      Collection<InstanceKey> keys = guardContents(node, symbolTable, du, tested);
+      if (keys == null) return Truth.BOTH;
+      operands.add(tested);
+      if (keys.isEmpty()) return Truth.NEITHER;
+      boolean none = false, other = false;
+      for (InstanceKey key : keys) {
+        if (!(key instanceof ConstantKey<?> constant) || isClickDefault(key)) return Truth.BOTH;
+        if (constant.getValue() == null) none = true;
+        else other = true;
+      }
+      if (none == other) return Truth.BOTH;
+      return Truth.of(none == equal);
+    }
+    if (def instanceof EachElementGetInstruction
+        || def instanceof ForElementGetInstruction
+        || def instanceof SSAUnaryOpInstruction) return Truth.BOTH;
+    Collection<InstanceKey> keys = guardContents(node, symbolTable, du, vn);
+    if (keys == null) return Truth.BOTH;
+    operands.add(vn);
+    if (keys.isEmpty()) return Truth.NEITHER;
+    Truth truth = Truth.NEITHER;
+    for (InstanceKey key : keys) {
+      if (!(key instanceof ConstantKey<?> constant) || isClickDefault(key)) return Truth.BOTH;
+      Boolean member = truthOf(constant.getValue());
+      if (member == null) return Truth.BOTH;
+      truth = truth.or(Truth.of(member));
+    }
+    return truth;
+  }
+
+  /**
+   * The truth of a constant: {@code None}, a {@code bool}, a number or a string; else {@code null}.
+   */
+  private static Boolean truthOf(Object value) {
+    if (value == null) return false;
+    if (value instanceof Boolean b) return b;
+    if (value instanceof Number number) return number.doubleValue() != 0;
+    if (value instanceof String string) return !string.isEmpty();
+    return null;
+  }
+
+  /**
+   * The objects a value holds now: its constant, its invariant contents, or its points-to set.
+   *
+   * @return The objects, empty when the set holds none yet, or {@code null} when the value has no
+   *     set of its own to read.
+   */
+  private Collection<InstanceKey> guardContents(
+      CGNode node, SymbolTable symbolTable, DefUse du, int vn) {
+    PointerKey key = getPointerKeyForLocal(node, vn);
+    List<InstanceKey> keys = new ArrayList<>();
+    if (contentsAreInvariant(symbolTable, du, vn))
+      Collections.addAll(keys, getInvariantContents(symbolTable, du, node, vn, this));
+    // A value with no set of its own, as one with no interesting use, is not read.
+    else if (system.isImplicit(key)) return null;
+    else {
+      IntSet set = system.findOrCreatePointsToSet(key).getValue();
+      if (set != null) set.foreach(i -> keys.add(system.getInstanceKey(i)));
+    }
+    return keys;
+  }
+
+  /**
+   * Checks each guard that keeps an arm closed with the guard validator, once the analysis is
+   * solved, and opens those whose operands may take an unseen value (wala/ML#1256).
+   *
+   * @return {@code true} iff an arm was opened, so the analysis must be solved again.
+   */
+  private boolean validateGuards() {
+    if (guardValidator == null) return false;
+    guardValidator.beginRound();
+    boolean opened = false;
+    for (ArmPruning pruning : new ArrayList<>(armPrunings.values())) opened |= pruning.validate();
+    return opened;
   }
 
   public static class PythonInterestingVisitor extends AstInterestingVisitor

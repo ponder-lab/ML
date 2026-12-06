@@ -1171,6 +1171,21 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     // element (wala/ML#1190).
     builder.setElementEnumerate(TensorFlowTypes.DATASET_ELEMENT_ENUMERATE);
 
+    // An arm a guard rules out adds no constraints, once the guard's operand is checked to take no
+    // value the points-to sets do not hold (wala/ML#1256).
+    builder.setGuardValidator(
+        new PythonSSAPropagationCallGraphBuilder.GuardValidator() {
+          @Override
+          public void beginRound() {
+            TensorGenerator.clearUnseenValueCaches(builder);
+          }
+
+          @Override
+          public boolean mayTakeUnseenValue(CGNode node, int vn) {
+            return TensorGenerator.mayTakeUnseenValueDuringBuild(builder, node, vn);
+          }
+        });
+
     // A zip's element is the structure of datasets it is given, each replaced by its element
     // (wala/ML#164).
     // A dataset `tfds.load` returns is no subclass of `Dataset`, but writes both fields as one
@@ -2107,6 +2122,15 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
         CGNode localPointerKeyNode = kk.getNode();
         DefUse du = localPointerKeyNode.getDU();
         SSAInstruction inst = du.getDef(vn);
+
+        // A value defined in an arm a guard rules out is never made (wala/ML#1256).
+        if (inst != null
+            && inst.iIndex() >= 0
+            && builder instanceof PythonSSAPropagationCallGraphBuilder python
+            && localPointerKeyNode.getIR() != null
+            && python.isDeferred(
+                localPointerKeyNode, localPointerKeyNode.getIR().getBasicBlockForInstruction(inst)))
+          continue;
 
         if (inst instanceof SSAAbstractInvokeInstruction) {
           // We potentially have a function call that generates a tensor.
@@ -5409,6 +5433,9 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     // engine's memoization and cycle convergence just as the seeds do (an unguarded read recurses
     // unboundedly through producer delegation on cyclic subjects).
     WorklistTypeResolver.install(builder);
+    // What the call-graph builder's guard checks read was read off a growing analysis
+    // (wala/ML#1256).
+    TensorGenerator.clearUnseenValueCaches(builder);
     boolean completed = false;
     try {
       Graph<PointsToSetVariable> dataflow =

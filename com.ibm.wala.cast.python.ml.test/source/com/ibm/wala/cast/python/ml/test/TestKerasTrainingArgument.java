@@ -283,7 +283,9 @@ public class TestKerasTrainingArgument extends TestPythonMLCallGraphShape {
 
   /**
    * A {@code Sequential} called without {@code training} leaves each layer its own {@code training}
-   * default, as Keras does, and the layer's {@code training} arm is still analyzed.
+   * default, as Keras does: {@code False}, so the layer's {@code training} arm does not run, and
+   * the input does not reach the function it calls (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>).
    *
    * @throws Exception On analysis failure.
    */
@@ -291,7 +293,7 @@ public class TestKerasTrainingArgument extends TestPythonMLCallGraphShape {
   public void testSequentialAbsent() throws Exception {
     String file = "tf2_test_sequential_training_absent.py";
     assertEquals(Set.of(Boolean.FALSE), parameterConstants(file, "Block/call", "training"));
-    assertTrue("The input doesn't reach `scale`.", parameterReached(file, "scale", "x"));
+    assertFalse("The input reaches `scale`.", parameterReached(file, "scale", "x"));
   }
 
   /**

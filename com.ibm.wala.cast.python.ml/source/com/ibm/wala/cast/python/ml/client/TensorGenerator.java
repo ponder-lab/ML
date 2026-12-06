@@ -4657,6 +4657,10 @@ public abstract class TensorGenerator implements Cloneable {
    */
   static Boolean computeBlockFeasibility(
       PropagationCallGraphBuilder builder, CGNode node, ISSABasicBlock block) {
+    // A block the call-graph builder deferred, in an arm a guard rules out, added no constraints
+    // (wala/ML#1256).
+    if (builder instanceof PythonSSAPropagationCallGraphBuilder python
+        && python.isDeferred(node, block)) return Boolean.FALSE;
     // Under a phi fold, the fold's cycle break can make the walk's branch folds answer differently
     // than a fresh walk would, so such a verdict is neither read from nor written to the memo.
     if (!PHI_FOLD_ON_STACK.get().isEmpty()) {
@@ -5286,6 +5290,48 @@ public abstract class TensorGenerator implements Cloneable {
     return 0;
   }
 
+  /**
+   * Set while the call-graph builder checks a guard that keeps an arm closed (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>): the walk then reads the
+   * points-to sets alone, not the branch folds, which can read shapes.
+   */
+  private static final ThreadLocal<Boolean> GUARD_CHECK_DURING_BUILD =
+      ThreadLocal.withInitial(() -> false);
+
+  /**
+   * Whether a value may take a value no points-to set holds ({@link #mayTakeUnseenValue}), asked by
+   * the call-graph builder of a guard that keeps an arm closed, between solves (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>). A callee's every exit counts,
+   * since its guards are not read then.
+   *
+   * @param builder The builder.
+   * @param node The node whose IR defines the value.
+   * @param vn The value.
+   * @return Whether such a value may reach the value.
+   */
+  public static boolean mayTakeUnseenValueDuringBuild(
+      PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    GUARD_CHECK_DURING_BUILD.set(true);
+    try {
+      return mayTakeUnseenValue(builder, node, vn, HashSetFactory.make());
+    } finally {
+      GUARD_CHECK_DURING_BUILD.set(false);
+    }
+  }
+
+  /**
+   * Clears what {@link #mayTakeUnseenValue} reads off the pointer analysis and keeps, for a builder
+   * whose analysis has grown since (wala/ML#1256): its write indexes and its callees' exits.
+   *
+   * @param builder The builder.
+   */
+  public static void clearUnseenValueCaches(PropagationCallGraphBuilder builder) {
+    PROPERTY_WRITE_INDEX.remove(builder);
+    UNSEEN_EXITS.remove(builder);
+    UNSEEN_WRITES.remove(builder);
+    UNSEEN_GLOBAL_WRITES.remove(builder);
+  }
+
   /** How many values {@link #mayTakeUnseenValue} reads before it answers that one may be unseen. */
   private static final int UNSEEN_VALUE_WALK_LIMIT = 64;
 
@@ -5528,6 +5574,9 @@ public abstract class TensorGenerator implements Cloneable {
         return true;
       }
       try {
+        // While the call graph is built, the guards are not read: a branch fold can read shapes,
+        // which are not settled then, so every exit counts (wala/ML#1256).
+        if (GUARD_CHECK_DURING_BUILD.get()) return true;
         for (ISSABasicBlock exiting : exits) {
           // A block a constant guard never takes returns nothing; nor does a jump to the exit a
           // constant guard never takes, as the one out of `while True:`, whose target is -1.

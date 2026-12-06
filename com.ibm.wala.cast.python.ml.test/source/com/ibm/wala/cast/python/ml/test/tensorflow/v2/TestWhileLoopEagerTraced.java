@@ -560,7 +560,8 @@ public class TestWhileLoopEagerTraced extends AbstractTensorTest {
    * Loop variables in either of two namedtuple types whose fields are in swapped orders, read by
    * name after the loop. The name reads both types' positions, each of which joins both types'
    * fields, and the body's arithmetic over them adds more, beside TensorFlow's {@code (2, 3)} of
-   * {@code float32}.
+   * {@code float32}. Each call's flag picks one type, so the arms that build the other add no
+   * member of unknown dtype (<a href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>).
    *
    * <p>TODO: Read the field at each type's position only, {@code (2, 3)} of {@code float32}
    * (https://github.com/wala/ML/issues/1387).
@@ -580,9 +581,6 @@ public class TestWhileLoopEagerTraced extends AbstractTensorTest {
         Map.of(
             2,
             Set.of(
-                TensorType.of(UNKNOWN, 2, 3),
-                TensorType.of(UNKNOWN),
-                new TensorType(UNKNOWN, null),
                 TensorType.of(FLOAT_32, 2, 3),
                 TensorType.of(FLOAT_32),
                 new TensorType(FLOAT_32, null),

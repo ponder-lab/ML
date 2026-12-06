@@ -1,5 +1,7 @@
 # Test an allocator whose shape list holds a scalar tensor: the list's length fixes the rank, and the
 # tensor element is a dimension TensorFlow's static shape reports as unknown.
+import json
+
 import tensorflow as tf
 
 
@@ -24,4 +26,5 @@ def build(durations, static=True):
     consume_either(tf.zeros([n, 2]))
 
 
-build(tf.constant([2, 4, 1]))
+# The flag is one the analysis cannot read, so that both arms stay live (wala/ML#1256).
+build(tf.constant([2, 4, 1]), static=json.loads("true"))

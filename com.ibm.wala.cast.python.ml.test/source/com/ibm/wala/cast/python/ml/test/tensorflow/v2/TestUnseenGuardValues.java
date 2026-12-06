@@ -57,10 +57,11 @@ public class TestUnseenGuardValues extends AbstractTensorTest {
         Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
   }
 
+  /** A guard on a function's explicit return is decided, so the call it guards is not made. */
   @Test
   public void testControlGuardOnExplicitReturnDecided()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    test("tf2_test_implicit_none_guard.py", "consume_never", 0, 0, Map.of());
+    testUnreached("tf2_test_implicit_none_guard.py", "consume_never");
   }
 
   @Test
@@ -167,22 +168,23 @@ public class TestUnseenGuardValues extends AbstractTensorTest {
 
   /**
    * A phi of two field reads whose every write is seen passes the guarded parameter a seen value,
-   * so the guard is still decided.
+   * so the guard is still decided, and the call it guards is not made (wala/ML#1256).
    */
   @Test
   public void testControlMergeOfSeenFieldsDecided()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    test("tf2_test_field_config_flag.py", "consume_never_seen", 0, 0, Map.of());
+    testUnreached("tf2_test_field_config_flag.py", "consume_never_seen");
   }
 
   /**
    * A parameter a function forwards to itself, and whose one outside caller passes a constant, is
-   * seen, so the guard is still decided.
+   * seen, so the guard is still decided, and the call it guards is not made (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>).
    */
   @Test
   public void testControlRecursiveForwardDecided()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    test("tf2_test_field_config_flag.py", "consume_never_counted", 0, 0, Map.of());
+    testUnreached("tf2_test_field_config_flag.py", "consume_never_counted");
   }
 
   /**

@@ -141,15 +141,12 @@ public class TestConstantGuards extends TestPythonMLCallGraphShape {
 
   /**
    * The value {@code self.call(x, training=True)} returns, where only {@code if training:} runs:
-   * the {@code Dense} layer's tensor. The arms that never run return a tuple and a softmax tensor
-   * beside it.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1187; once an arm a decided guard never takes
-   * carries no value out, {@code consume} receives the one tensor, {@code Map.of(TENSOR, 1)}.
+   * the {@code Dense} layer's tensor. The arms that never run, which return a tuple and a softmax
+   * tensor, carry no value out (<a href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>).
    */
   @Test
   public void testArgumentGuardResult() {
-    assertEquals(Map.of("Ltuple", 1, TENSOR, 2), classCounts("consume", FIRST));
+    assertEquals(Map.of(TENSOR, 1), classCounts("consume", FIRST));
   }
 
   /** A guard's operand a field decides: {@code self.concat} is {@code True}, its default. */
@@ -164,36 +161,33 @@ public class TestConstantGuards extends TestPythonMLCallGraphShape {
    * assigns to the list the result of a call that subscripts it: the index is {@code 0} at run
    * time.
    *
-   * <p>TODO: https://github.com/wala/ML/issues/1256; once neither route below reaches the index, it
-   * is {@code Set.of("0")}.
+   * <p>Neither route below reaches the index, since the arm never runs (wala/ML#1256).
    */
   @Test
   public void testFieldGuardBothRoutes() {
-    assertEquals(Set.of("0", INT), readings("message_full", INDEX));
+    assertEquals(Set.of("0"), readings("message_full", INDEX));
   }
 
   /**
    * As {@link #testFieldGuardBothRoutes}, but the arm only calls the function: the callee's slice
    * read is taken for a possible slice store, so the list counts as resized.
    *
-   * <p>TODO: https://github.com/wala/ML/issues/1256 and https://github.com/wala/ML/issues/1130;
-   * once a slice read no longer marks a list as resized, the index is {@code Set.of("0")}.
+   * <p>The arm never runs, so its call's slice read marks nothing (wala/ML#1256).
    */
   @Test
   public void testFieldGuardCallRoute() {
-    assertEquals(Set.of("0", INT), readings("message_noassign", INDEX));
+    assertEquals(Set.of("0"), readings("message_noassign", INDEX));
   }
 
   /**
    * As {@link #testFieldGuardBothRoutes}, but the callee does not subscript: the arm's assignment
    * reaches the loop, so the index iterates a value that is no literal.
    *
-   * <p>TODO: https://github.com/wala/ML/issues/1256; once an arm a decided guard never takes
-   * carries no value out, the index is {@code Set.of("0")}.
+   * <p>The arm never runs, so its assignment carries no value out (wala/ML#1256).
    */
   @Test
   public void testFieldGuardMergeRoute() {
-    assertEquals(Set.of("0", INT), readings("message_nosub", INDEX));
+    assertEquals(Set.of("0"), readings("message_nosub", INDEX));
   }
 
   /**
