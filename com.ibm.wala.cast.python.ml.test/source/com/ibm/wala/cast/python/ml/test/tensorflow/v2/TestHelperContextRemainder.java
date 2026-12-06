@@ -24,17 +24,12 @@ public class TestHelperContextRemainder extends AbstractTensorTest {
   private static final TensorType FEATURES = TensorType.of(FLOAT_32, 5, 4);
 
   /**
-   * What the index reads through either shape: each call's shape with each call's dtype, and with
-   * an unknown dtype besides.
+   * What the index reads through either shape: each call's own type. The converter's {@code
+   * isinstance} test is decided (wala/ML#1053), so its {@code np.array} arm, which no array
+   * argument takes, contributes no converted type, and no type of one call's shape with the other's
+   * dtype.
    */
-  private static final Set<TensorType> JOINED =
-      Set.of(
-          INDEX,
-          TensorType.of(FLOAT_32, 5),
-          TensorType.of(UNKNOWN, 5),
-          FEATURES,
-          TensorType.of(INT_32, 5, 4),
-          TensorType.of(UNKNOWN, 5, 4));
+  private static final Set<TensorType> JOINED = Set.of(INDEX, FEATURES);
 
   /**
    * The index converted through a helper that passes a slice of its parameter on: the converter has
