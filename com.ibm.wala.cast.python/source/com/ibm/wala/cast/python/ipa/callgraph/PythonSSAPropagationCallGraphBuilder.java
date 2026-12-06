@@ -2621,7 +2621,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       int index = member.intValue();
       NegativeSubscriptOperator operator =
           getBuilder()
-          .new NegativeSubscriptOperator(getPointerKeyForLocal(instruction.getDef()), index);
+          .new NegativeSubscriptOperator(
+              getPointerKeyForLocal(instruction.getDef()), index, instruction.iIndex());
       int objectVn = instruction.getObjectRef();
       PointerKey objectKey = getPointerKeyForLocal(objectVn);
       if (contentsAreInvariant(symtab, du, objectVn) || system.isImplicit(objectKey)) {
@@ -8548,23 +8549,37 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   }
 
   /**
-   * Reads a negative constant subscript of a tuple, {@code t[-k]}, as element {@code n - k} of each
-   * tuple {@code t} may be, where {@code n} is that tuple's length (wala/ML#988). A tuple's
-   * elements are fields named by their index from {@code 0}, so the ordinary field read names a
-   * field no tuple has, and the read's result was empty. The length is taken from the tuple's
-   * allocation: the constant-index writes to the fresh tuple in the allocating method, which must
-   * be exactly {@code 0} through {@code n - 1}. A tuple whose length is not known that way, and any
-   * key that is not a tuple, contributes nothing, as before. A list is left alone, since its length
-   * can change after it is built.
+   * Reads a negative constant subscript of a list or tuple, {@code xs[-k]}, as the elements it may
+   * denote (wala/ML#988, wala/ML#1398). The elements are fields named by their index from {@code
+   * 0}, so the ordinary field read names a field no list or tuple has, and the read's result was
+   * empty; the elements kept without a position are read as for any subscript. Each key {@code xs}
+   * may be is read by its kind:
+   *
+   * <ul>
+   *   <li>A tuple of known length {@code n} gives element {@code n - k}. The length is taken from
+   *       the tuple's allocation: the constant-index writes to the fresh tuple in the allocating
+   *       method, which must be exactly {@code 0} through {@code n - 1}.
+   *   <li>A list literal of length {@code n} gives element {@code n - k} while it may hold its
+   *       literal's elements alone; see {@link LiteralNegativeRead}.
+   *   <li>A list or tuple whose length is not known that way gives every element, as a read at an
+   *       unknown index does.
+   * </ul>
+   *
+   * Any other key contributes nothing.
    */
   public final class NegativeSubscriptOperator extends UnaryOperator<PointsToSetVariable> {
     private final PointerKey resultKey;
     private final int index;
+
+    /** The program counter of the read, for the log. */
+    private final int pc;
+
     private final Set<InstanceKey> read = HashSetFactory.make();
 
-    private NegativeSubscriptOperator(PointerKey resultKey, int index) {
+    private NegativeSubscriptOperator(PointerKey resultKey, int index, int pc) {
       this.resultKey = resultKey;
       this.index = index;
+      this.pc = pc;
     }
 
     @Override
@@ -8574,21 +8589,37 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     }
 
     /**
-     * Adds the constraint reading element {@code n + index} of the given key into the result, if
-     * the key is a tuple of known length {@code n} and the element exists.
+     * Adds the constraints reading the elements of the given key that the subscript may denote.
      *
      * @param key A key the subscripted object may be.
      */
     private void read(InstanceKey key) {
       if (!read.add(key)) return;
-      if (!(key instanceof AllocationSiteInNode asin)) return;
       IClassHierarchy cha = getClassHierarchy();
+      IClass listClass = cha.lookupClass(PythonTypes.list);
       IClass tupleClass = cha.lookupClass(PythonTypes.tuple);
-      if (tupleClass == null || !key.concreteType().equals(tupleClass)) return;
-      int length = knownTupleLength(asin);
-      int element = length + index;
-      if (length < 0 || element < 0) return;
-      IField field = resolveRootField(cha, Integer.toString(element));
+      boolean isList = listClass != null && key.concreteType().equals(listClass);
+      if (!isList && (tupleClass == null || !key.concreteType().equals(tupleClass))) return;
+      int length = literalLength(key);
+      if (length < 0) {
+        logger.fine(() -> "negative subscript " + index + " of " + key + " reads every element");
+        readEvery(key);
+      } else if (isList) {
+        literalNegativeReads.add(new LiteralNegativeRead(key, this, length));
+        readElement(key, length + index);
+      } else readElement(key, length + index);
+    }
+
+    /**
+     * Adds the constraint reading the given element of the given key into the result, if the
+     * element exists.
+     *
+     * @param key A list or tuple.
+     * @param element The element's index.
+     */
+    private void readElement(InstanceKey key, int element) {
+      if (element < 0) return;
+      IField field = resolveRootField(getClassHierarchy(), Integer.toString(element));
       if (field == null) return;
       logger.fine(() -> "negative subscript " + index + " of " + key + " reads element " + element);
       getSystem()
@@ -8597,6 +8628,19 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
               assignOperator,
               ((AstPointerKeyFactory) getPointerKeyFactory())
                   .getPointerKeyForInstanceField(key, field));
+    }
+
+    /**
+     * Adds the constraints reading every element of the given key into the result, through its
+     * catalog of field names as the names arrive.
+     *
+     * @param key A list or tuple.
+     */
+    private void readEvery(InstanceKey key) {
+      getSystem()
+          .newSideEffect(
+              new ElementCopyOperator(key, resultKey, pc),
+              ((AstPointerKeyFactory) getPointerKeyFactory()).getPointerKeyForObjectCatalog(key));
     }
 
     @Override
@@ -10761,16 +10805,17 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * Solves, then revises what was read off a list literal that the program may change in a way the
    * analysis does not record, and solves again, until nothing is left to revise: each slice of such
    * a literal is widened (wala/ML#1250), and each count of one, an {@code enumerate} index or a
-   * {@code len}, may be any {@code int} (wala/ML#1246). A slice trims a literal to its elements in
-   * range, and a count takes its length, only while nothing may have grown, shrunk or reordered the
-   * list ({@link SliceResultOperator}, {@link ContainerCountOperator}), and whether something may
-   * is known only once the call graph is built: the routes include {@code extend} and {@code
-   * insert}, a slice assignment, a call that resolves to no target, and a function the call graph
-   * does not reach ({@link ContainerMutations}). It also revises the {@code training} values
-   * Keras's call context gives layers, which can be read only once the analysis is solved
-   * (wala/ML#1249). When nothing is left to revise, the mutations the last check read are recorded
-   * as those of the built call graph, but only when no solve ran after they were read; otherwise
-   * they are read again on first use.
+   * {@code len}, may be any {@code int} (wala/ML#1246), and each negative subscript of one is read
+   * as more of its elements (wala/ML#1398). A slice trims a literal to its elements in range, and a
+   * count takes its length, only while nothing may have grown, shrunk or reordered the list ({@link
+   * SliceResultOperator}, {@link ContainerCountOperator}), and whether something may is known only
+   * once the call graph is built: the routes include {@code extend} and {@code insert}, a slice
+   * assignment, a call that resolves to no target, and a function the call graph does not reach
+   * ({@link ContainerMutations}). It also revises the {@code training} values Keras's call context
+   * gives layers, which can be read only once the analysis is solved (wala/ML#1249). When nothing
+   * is left to revise, the mutations the last check read are recorded as those of the built call
+   * graph, but only when no solve ran after they were read; otherwise they are read again on first
+   * use.
    *
    * @return The solver.
    */
@@ -10803,8 +10848,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   private int scannedMutationsSolves;
 
   /**
-   * Widens each slice, and opens each count, of a list literal that the program may change
-   * unrecorded and that is not revised yet; see {@link #makeSolver}.
+   * Widens each slice, opens each count, and widens each negative subscript of a list literal that
+   * the program may change unrecorded and that is not revised yet, and grows each negative
+   * subscript of one an {@code append} is called on; see {@link #makeSolver}.
    *
    * @return {@code true} iff something was revised, so the analysis must be solved again.
    */
@@ -10832,7 +10878,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     if (revised) return true;
     List<LiteralSlice> slices = literalSlices.stream().filter(s -> !s.widened).toList();
     List<LiteralCount> counts = literalCounts.stream().filter(c -> !c.opened).toList();
-    if (slices.isEmpty() && counts.isEmpty()) return false;
+    List<LiteralNegativeRead> negatives =
+        literalNegativeReads.stream().filter(n -> !n.widened).toList();
+    if (slices.isEmpty() && counts.isEmpty() && negatives.isEmpty()) return false;
     ContainerMutations mutations = ContainerMutations.compute(this, nonResizingLibraries);
     scannedMutations = mutations;
     scannedMutationsSolves = solves;
@@ -10844,6 +10892,14 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     for (LiteralCount count : counts)
       if (mutations.mayRepositionUnappended(this, count.literal)) {
         count.open();
+        revised = true;
+      }
+    for (LiteralNegativeRead negative : negatives)
+      if (mutations.mayRepositionUnappended(this, negative.literal)) {
+        negative.widen();
+        revised = true;
+      } else if (!negative.grown && mutations.isAppended(this, negative.literal)) {
+        negative.grow();
         revised = true;
       }
     return revised;
@@ -11171,6 +11227,83 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
               new ElementCopyOperator(
                   literal, factory.getPointerKeyForInstanceField(slice, contents), pc),
               factory.getPointerKeyForObjectCatalog(literal));
+    }
+  }
+
+  /**
+   * The negative subscripts of list literals, each read as one element while the list may hold its
+   * literal's elements alone (wala/ML#1398); see {@link LiteralNegativeRead}.
+   */
+  private final Set<LiteralNegativeRead> literalNegativeReads = HashSetFactory.make();
+
+  /**
+   * A negative constant subscript {@code xs[-k]} of a list literal of length {@code n}, which reads
+   * the literal's element {@code n - k} while the list may hold its literal's elements alone
+   * (wala/ML#1398). A list can change after it is built, so the read is widened twice over:
+   *
+   * <ul>
+   *   <li>Once an {@code append} is called on the list, it is read as any of the literal's elements
+   *       from {@code n - k} on: each element appended pushes the position back by one, and the
+   *       appended elements themselves are read as for any subscript. The call is what is read, not
+   *       the list's appended contents, since an appended value whose points-to set is empty grows
+   *       the list but adds nothing to them (wala/ML#1404).
+   *   <li>Once the program may change the list by a route the analysis does not record among its
+   *       positioned elements, such as {@code insert}, {@code pop} or a call that resolves to no
+   *       target, it is read as any element ({@link ContainerMutations}).
+   * </ul>
+   *
+   * Equal for the same literal and read.
+   */
+  private final class LiteralNegativeRead {
+
+    /** The subscripted literal. */
+    private final InstanceKey literal;
+
+    /** The subscript. */
+    private final NegativeSubscriptOperator read;
+
+    /** The literal's length. */
+    private final int length;
+
+    /** Whether the read takes the literal's elements from {@code n - k} on. */
+    private boolean grown;
+
+    /** Whether the read takes every element. */
+    private boolean widened;
+
+    private LiteralNegativeRead(InstanceKey literal, NegativeSubscriptOperator read, int length) {
+      this.literal = literal;
+      this.read = read;
+      this.length = length;
+    }
+
+    /** Reads the literal's elements from {@code n - k} on. */
+    private void grow() {
+      if (grown || widened) return;
+      grown = true;
+      logger.fine(() -> "growing " + read + " over the literal " + literal);
+      for (int element = Math.max(0, length + read.index); element < length; element++)
+        read.readElement(literal, element);
+    }
+
+    /** Reads every element of the list. */
+    private void widen() {
+      if (widened) return;
+      widened = true;
+      logger.fine(() -> "widening " + read + " over the literal " + literal);
+      read.readEvery(literal);
+    }
+
+    @Override
+    public int hashCode() {
+      return literal.hashCode() * 31 + read.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof LiteralNegativeRead other
+          && literal.equals(other.literal)
+          && read.equals(other.read);
     }
   }
 

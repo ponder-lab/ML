@@ -149,27 +149,34 @@ public class TestCatalogUnreadIndex extends AbstractTensorTest {
   }
 
   /**
-   * A read at index {@code -1} of a list of a {@code (3, 7)} and a {@code (2, 5)} tensor reads no
-   * tensor: it reads a field no write names. The consumer is reached.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1398; once a read at a negative constant index reads
-   * the element it names, the consumer has one tensor parameter, {@code (2, 5)}.
+   * A read at index {@code -1} of a list of a {@code (3, 7)} and a {@code (2, 5)} tensor reads the
+   * last, {@code (2, 5)} (wala/ML#1398).
    */
   @Test
   public void testNegative() throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "consume_negative", 0, 0, Map.of());
+    test(FILE, "consume_negative", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 5))));
   }
 
   /**
    * A read at index {@code -1} of a list of a {@code (3, 7)} and a {@code (2, 5)} tensor, one of
-   * them replaced by a {@code (4, 4)} tensor, reads no tensor. The consumer is reached.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1398; once a read at a negative constant index reads
-   * the element it names, the consumer has one tensor parameter, {@code (2, 5)} or {@code (4, 4)}.
+   * them replaced by a {@code (4, 4)} tensor, reads any of the three (wala/ML#1398). The run has
+   * {@code (4, 4)}. The store at an index the analysis cannot read is in the body that builds the
+   * list, so that body does not show the list's length: a comprehension's list is filled by such
+   * stores. Every element is then read.
    */
   @Test
   public void testNegativeStored() throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "consume_negative_stored", 0, 0, Map.of());
+    test(
+        FILE,
+        "consume_negative_stored",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(FLOAT_32, 3, 7),
+                TensorType.of(FLOAT_32, 2, 5),
+                TensorType.of(FLOAT_32, 4, 4))));
   }
 
   /**

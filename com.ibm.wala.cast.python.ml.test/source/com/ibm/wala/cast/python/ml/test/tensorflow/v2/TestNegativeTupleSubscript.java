@@ -45,13 +45,12 @@ public class TestNegativeTupleSubscript extends AbstractTensorTest {
   }
 
   /**
-   * Control: a list's negative subscript is not read, since a list's length can change after it is
-   * built, so the result's shape stays unknown.
+   * A list literal's negative subscript, read as its element {@code n - k} while nothing may have
+   * changed the list (wala/ML#1398).
    */
   @Test
-  public void testListSubscriptUnread()
-      throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "consume_list", 1, 1, Map.of(2, Set.of(new TensorType(FLOAT_64, null))));
+  public void testListSubscript() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_list", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_64, 4))));
   }
 
   /**
