@@ -56,7 +56,6 @@ import com.ibm.wala.cast.python.ml.client.NpZeros;
 import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
-import com.ibm.wala.cast.python.ml.types.TensorType.SymbolicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
 import com.ibm.wala.util.CancelException;
@@ -1482,9 +1481,11 @@ public class TestConstructors extends AbstractTensorTest {
    * well, which the batch-size read cannot take (<a
    * href="https://github.com/wala/ML/issues/1337">wala/ML#1337</a>).
    *
-   * <p>The batch size is {@code bs or 2}, which keeps {@code bs}'s {@code None} among its values
-   * (<a href="https://github.com/wala/ML/issues/1338">wala/ML#1338</a>), so the batch also reads
-   * with an unknown batch axis.
+   * <p>The batch size is {@code bs or 2}, whose branch on {@code bs}'s {@code None} is decided, so
+   * {@code bs}'s {@code None} does not reach it (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>; <a
+   * href="https://github.com/wala/ML/issues/1338">wala/ML#1338</a> keeps it where the branch is not
+   * decided).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -1505,12 +1506,7 @@ public class TestConstructors extends AbstractTensorTest {
         "defaults_collision",
         1,
         1,
-        // TODO: wala/ML#1338, `TENSOR_2_3_FLOAT32` alone once `bs or 2` drops the `None`.
-        Map.of(
-            2,
-            Set.of(
-                TENSOR_2_3_FLOAT32,
-                new TensorType(FLOAT_32, asList(new SymbolicDim("?"), new NumericDim(3))))));
+        Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
     test(
         files,
         "second/tf2_test_defaults.py",
@@ -2212,8 +2208,9 @@ public class TestConstructors extends AbstractTensorTest {
   /**
    * {@code k or 7} with {@code k} of {@code 3} evaluates to {@code k}, so the range is {@code
    * (3,)}. Lowering {@code or} to a made-up {@code False} when {@code k} is truthy dropped that
-   * value and left only {@code (7,)}. The {@code 7} stays beside it: the branch on {@code k}'s
-   * truthiness is not decided.
+   * value and left only {@code (7,)}. The branch on {@code k}'s truthiness is decided, so the
+   * {@code 7} the other arm gives does not reach the range (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>).
    */
   @Test
   public void testRangeOverOrOperand()
@@ -2223,13 +2220,14 @@ public class TestConstructors extends AbstractTensorTest {
         "consume_or",
         1,
         1,
-        Map.of(2, Set.of(TensorType.of(INT_32, 3), TensorType.of(INT_32, 7))));
+        Map.of(2, Set.of(TensorType.of(INT_32, 3))));
   }
 
   /**
    * {@code k and 5} evaluates to {@code k} itself when {@code k} is falsy, so with {@code k} of
    * {@code 2} or {@code 0} the bound is {@code 5} or {@code 0}. Lowering {@code and} to a made-up
-   * {@code False} dropped the {@code 0}. The {@code 2} is the undecided branch's left operand.
+   * {@code False} dropped the {@code 0}. Each call's branch on {@code k} is decided, so the {@code
+   * 2} that the call passing {@code 2} never gives does not reach the range (wala/ML#1256).
    */
   @Test
   public void testRangeOverAndOperand()
@@ -2239,9 +2237,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume_and",
         1,
         1,
-        Map.of(
-            2,
-            Set.of(TensorType.of(INT_32, 5), TensorType.of(INT_32, 0), TensorType.of(INT_32, 2))));
+        Map.of(2, Set.of(TensorType.of(INT_32, 5), TensorType.of(INT_32, 0))));
   }
 
   /**
@@ -2296,7 +2292,8 @@ public class TestConstructors extends AbstractTensorTest {
 
   /**
    * A shape list whose first element may be the constant {@code 4} or a scalar tensor: the position
-   * keeps both, one member per possibility.
+   * keeps both, one member per possibility. The flag that picks one is one the analysis cannot read
+   * (wala/ML#1256).
    */
   @Test
   public void testZerosShapeListConstantOrTensorElement()

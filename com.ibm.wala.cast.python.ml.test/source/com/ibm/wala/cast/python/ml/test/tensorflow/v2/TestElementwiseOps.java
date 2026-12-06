@@ -3159,20 +3159,16 @@ public class TestElementwiseOps extends AbstractTensorTest {
 
   /**
    * A unary minus over a conditional expression that nothing else uses is analyzed, where it threw
-   * a {@code ClassCastException} (wala/ML#1406). The expression's members are not represented,
-   * since nothing else uses it, so the negation's dtype is also read as unknown.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1406; once the negation reads the expression's
-   * members, this reads {@code (2, 3)} of {@code float32} alone.
+   * a {@code ClassCastException} (wala/ML#1406). The call passes the constant {@code True}, so the
+   * conditional's other arm never runs and is cut from the points-to sets, and the negation reads
+   * {@code (2, 3)} of {@code float32} alone (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>). Its dtype read as unknown
+   * while the arm was cut after the analysis alone, as one whose guard only a later fold decides
+   * still is (wala/ML#1406).
    */
   @Test
   public void testNegationOfConditionalExpression()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    test(
-        "tf2_test_negate_conditional.py",
-        "f",
-        1,
-        1,
-        Map.of(2, Set.of(TENSOR_2_3_FLOAT32, TensorType.of(UNKNOWN, 2, 3))));
+    test("tf2_test_negate_conditional.py", "f", 1, 1, Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
   }
 }

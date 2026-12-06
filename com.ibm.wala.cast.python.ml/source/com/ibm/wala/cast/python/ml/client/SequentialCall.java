@@ -677,12 +677,12 @@ public class SequentialCall extends ModelCall {
 
       List<List<InstanceKey>> chains = this.getChainsOfModel(builder, selfASIN.getNode(), ir);
 
-      // Two models reaching one call site is imprecision the fold cannot resolve: their layer
-      // lists are different chains, and folding either one would report it as THE output shape.
+      // Two models reaching one call site, as one per context of a builder whose flag rules a
+      // different `add` out in each, give the call either's output: the fold unions the chains of
+      // both, rather than reporting either one as THE output shape (wala/ML#1256).
       if (chains == null) return null;
-      if (ret != null && !ret.equals(chains)) return null;
-
-      ret = chains;
+      if (ret == null) ret = new ArrayList<>(chains);
+      else for (List<InstanceKey> chain : chains) if (!ret.contains(chain)) ret.add(chain);
     }
 
     return ret;
@@ -758,9 +758,10 @@ public class SequentialCall extends ModelCall {
           chainsBuiltInFrame(builder, caller, construction, construction.getDef());
 
       if (chains == null) return null;
-      if (ret != null && !ret.equals(chains)) return null;
-
-      ret = chains;
+      // Frames that build the one model differently each give the chains their paths can build,
+      // and the model is any of them (wala/ML#1256).
+      if (ret == null) ret = new ArrayList<>(chains);
+      else for (List<InstanceKey> chain : chains) if (!ret.contains(chain)) ret.add(chain);
     }
 
     return sawCallSite ? ret : null;
@@ -808,6 +809,13 @@ public class SequentialCall extends ModelCall {
       SymbolTable symbolTable = ir.getSymbolTable();
       if (!symbolTable.isStringConstant(read.getMemberRef())) return null;
       if (!ADD_METHOD_NAME.equals(symbolTable.getStringValue(read.getMemberRef()))) continue;
+
+      // An `add` in an arm that never runs adds nothing, and the layer it would add was never made
+      // (wala/ML#1256).
+      if (Boolean.FALSE.equals(
+          TensorGenerator.computeBlockFeasibility(
+              builder, frame, ir.getControlFlowGraph().getBlockForInstruction(call.iIndex()))))
+        continue;
 
       OrdinalSet<InstanceKey> layerPTS =
           excludeClientOnlyKeys(

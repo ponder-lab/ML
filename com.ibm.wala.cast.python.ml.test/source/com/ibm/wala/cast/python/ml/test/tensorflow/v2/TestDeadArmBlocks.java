@@ -92,10 +92,14 @@ public class TestDeadArmBlocks extends AbstractTensorTest {
     test(FILE, "after_handler", 1, 1, Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
   }
 
-  /** A call in a loop in an {@code else} arm that never runs passes nothing. */
+  /**
+   * A call in a loop in an {@code else} arm that never runs is not made: the function it calls is
+   * not in the call graph, since its only call is in the arm the guard rules out (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>).
+   */
   @Test
   public void testInElseArm() throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "in_else_arm", 0, 0);
+    testUnreached(FILE, "in_else_arm");
   }
 
   /** The control: a call after an {@code else} arm that never runs. */
