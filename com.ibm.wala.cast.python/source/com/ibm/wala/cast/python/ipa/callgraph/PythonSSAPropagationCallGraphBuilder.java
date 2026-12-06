@@ -12295,9 +12295,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       if (none == other) return Truth.BOTH;
       return Truth.of(none == equal);
     }
-    if (def instanceof EachElementGetInstruction
-        || def instanceof ForElementGetInstruction
-        || def instanceof SSAUnaryOpInstruction) return Truth.BOTH;
+    if (def instanceof EachElementGetInstruction || def instanceof ForElementGetInstruction)
+      return Truth.BOTH;
     Collection<InstanceKey> keys = guardContents(node, symbolTable, du, vn);
     if (keys == null) return Truth.BOTH;
     operands.add(vn);
