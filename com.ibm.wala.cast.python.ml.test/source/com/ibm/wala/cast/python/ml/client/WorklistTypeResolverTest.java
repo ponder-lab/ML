@@ -498,7 +498,8 @@ public class WorklistTypeResolverTest {
    * keeps growing (<a href="https://github.com/wala/ML/issues/1414">wala/ML#1414</a>): the
    * requesting query adds a member its earlier rounds did not have each time it is recomputed, so
    * the joins ascend for longer than the cap allows before the member widening would end them. The
-   * demand returns, and the census counts the component.
+   * demand returns, the census counts the component, and the partner, which read the value the last
+   * round replaced, takes the unknown element rather than a value below the fixpoint.
    */
   @Test
   public void testRequestedSettlementOnGrowingCycleStopsAtCap() {
@@ -523,6 +524,7 @@ public class WorklistTypeResolverTest {
     assertNotNull(engine.demand("GROW_A", transfers.get(0), true));
     String census = engine.settlementCensus();
     assertTrue(census, census.contains("cyclic components stopped at the round cap: 1;"));
+    assertTrue(((ShapeResult) engine.demand("GROW_B", transfers.get(1), true)).hasUnknown());
   }
 
   /**

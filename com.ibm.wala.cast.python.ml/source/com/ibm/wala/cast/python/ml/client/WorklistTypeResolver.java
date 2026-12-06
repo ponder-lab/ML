@@ -1972,12 +1972,31 @@ final class WorklistTypeResolver {
         else replacedHere.clear();
         for (int round = 1; cyclic && !replacedHere.isEmpty(); round++) {
           if (round > SETTLED_CYCLE_ROUND_CAP) {
+            // The rounds ascend, so a member reading a value the last round replaced holds a value
+            // computed from smaller inputs, below the fixpoint. Each such member takes the unknown
+            // element joined into its value, an answer above any the remaining rounds could reach.
             this.settledCycleRoundCaps++;
+            for (Object key : scc)
+              if (this.readsAny(key, replacedHere)) {
+                Object settled = this.state.get(key);
+                Object top =
+                    join(
+                        settled,
+                        Boolean.TRUE.equals(this.shapeKinds.get(key))
+                            ? ShapeResult.unknown()
+                            : EnumSet.of(DType.UNKNOWN));
+                if (top.equals(settled)) continue;
+                this.putState(key, top);
+                this.stamp(key, false);
+                changed.add(key);
+                replaced++;
+              }
             LOGGER.fine(
                 () ->
                     "The settled recomputation of a cyclic component of "
                         + scc.size()
-                        + " queries stopped at the round cap.");
+                        + " queries stopped at the round cap; its readers of the last round's"
+                        + " replacements take the unknown element.");
             break;
           }
           List<Object> again = new ArrayList<>();
