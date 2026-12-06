@@ -1,5 +1,7 @@
 # Each `tf.reshape` below runs eagerly. Under `tf.function`, the ones whose shape is a scalar
 # raise "Shape must be rank 1 but is rank 0" (wala/ML#1147).
+import json
+
 import numpy as np
 import tensorflow as tf
 
@@ -73,7 +75,8 @@ def by_list_or_nested(x, flat):
 
 
 def by_list_or_vector_element(x, flat):
-    # Only the flat list is passed here; the other has a rank-1 tensor element.
+    # Only the flat list is passed here; the other has a rank-1 tensor element. The caller passes a
+    # flag the analysis cannot read, so that the other arm is not decided dead (wala/ML#1399).
     shape = [-1] if flat else [tf.constant([12])]
     return tf.reshape(x, shape)
 
@@ -107,7 +110,7 @@ assert by_either(x, False).shape == (3, 4)
 assert by_list_or_unclassified(x, True).shape == (12,)
 assert by_starred(tf.zeros([12])).shape == (12,)
 assert by_list_or_nested(x, True).shape == (12,)
-assert by_list_or_vector_element(x, True).shape == (12,)
+assert by_list_or_vector_element(x, json.loads("true")).shape == (12,)
 
 for f in (by_literal, by_keyword, by_scalar_tensor, by_numpy_scalar, by_computed_int):
     try:

@@ -2090,12 +2090,10 @@ public class TestNetworkFixtures extends AbstractTensorTest {
    * a 2D input mask, for tensor-type inference coverage. Both parameters infer concretely.
    *
    * <p>The three sizes read off the shape lists, {@code batch_size}, {@code from_seq_length} and
-   * {@code to_seq_length}, are scalar {@code int32} tensors among the locals: {@code
-   * get_shape_list} stores {@code tf.shape(tensor)[index]} into its list at an index the analysis
-   * cannot read, and that store may replace any element (<a
-   * href="https://github.com/wala/ML/issues/1394">wala/ML#1394</a>). Here every axis is static, so
-   * the store does not run and the sizes are Python integers, but where an axis is {@code None} it
-   * does.
+   * {@code to_seq_length}, are Python integers, not tensors among the locals: {@code
+   * get_shape_list} stores {@code tf.shape(tensor)[index]} into its list at the axes whose size is
+   * {@code None}, and here every axis is known, so its {@code dim is None} guard is never taken and
+   * the store does not run (<a href="https://github.com/wala/ML/issues/1399">wala/ML#1399</a>).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -2109,7 +2107,7 @@ public class TestNetworkFixtures extends AbstractTensorTest {
         "tf2_test_create_attention_mask.py",
         "create_attention_mask_from_input_mask",
         2,
-        9,
+        6,
         Map.of(
             2, Set.of(TENSOR_2_3_4_FLOAT32),
             3, Set.of(TENSOR_2_5_INT32)));
