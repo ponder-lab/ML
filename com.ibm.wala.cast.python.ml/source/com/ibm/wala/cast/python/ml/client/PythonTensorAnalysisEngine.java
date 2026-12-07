@@ -1184,6 +1184,14 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
           public boolean mayTakeUnseenValue(CGNode node, int vn) {
             return TensorGenerator.mayTakeUnseenValueDuringBuild(builder, node, vn);
           }
+
+          @Override
+          public PythonSSAPropagationCallGraphBuilder.Truth isInstance(
+              InstanceKey object,
+              InstanceKey classObject,
+              PythonSSAPropagationCallGraphBuilder.SetReader reader) {
+            return IsInstanceOracle.isInstance(object, classObject, reader);
+          }
         });
 
     // A zip's element is the structure of datasets it is given, each replaced by its element

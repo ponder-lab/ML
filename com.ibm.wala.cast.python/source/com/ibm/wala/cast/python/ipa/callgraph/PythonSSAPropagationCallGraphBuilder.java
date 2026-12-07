@@ -52,6 +52,7 @@ import com.ibm.wala.cast.python.ssa.PythonBinaryOpInstruction;
 import com.ibm.wala.cast.python.ssa.PythonInstructionVisitor;
 import com.ibm.wala.cast.python.ssa.PythonInvokeInstruction;
 import com.ibm.wala.cast.python.ssa.PythonPropertyRead;
+import com.ibm.wala.cast.python.ssa.PythonPropertyWrite;
 import com.ibm.wala.cast.python.types.PythonTypes;
 import com.ibm.wala.cast.python.util.ContainerMutations;
 import com.ibm.wala.cast.types.AstMethodReference;
@@ -11794,6 +11795,37 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
      * @return {@code true} iff such a value may reach it.
      */
     boolean mayTakeUnseenValue(CGNode node, int vn);
+
+    /**
+     * Whether an object is an instance of a class an {@code isinstance} test names (<a
+     * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>), read off the current
+     * points-to sets. Without an answer, the test decides nothing.
+     *
+     * @param object The object.
+     * @param classObject The class object.
+     * @param reader Reads another value's set, which the guard then watches and checks.
+     * @return {@link Truth#TRUE} or {@link Truth#FALSE} when the sets decide it, {@link
+     *     Truth#NEITHER} when a set the answer reads holds nothing yet, and {@link Truth#BOTH}
+     *     otherwise.
+     */
+    default Truth isInstance(InstanceKey object, InstanceKey classObject, SetReader reader) {
+      return Truth.BOTH;
+    }
+  }
+
+  /** Reads a value's points-to set for a guard (wala/ML#1053). */
+  @FunctionalInterface
+  public interface SetReader {
+
+    /**
+     * The objects a value holds now. The guard reading them is read again when the set grows, and
+     * opened once the analysis is solved if the value may take a value no set holds.
+     *
+     * @param node The node whose IR defines the value.
+     * @param vn The value.
+     * @return The objects, or {@code null} when the value has no set of its own.
+     */
+    Collection<InstanceKey> read(CGNode node, int vn);
   }
 
   /** The guard validator, or {@code null}, in which case no arm is cut (wala/ML#1256). */
@@ -11902,14 +11934,14 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     /** The edges whose φ operands were added, as source and target block numbers. */
     private final Set<Pair<Integer, Integer>> edges = HashSetFactory.make();
 
-    /** The operands whose sets a guard watches. */
-    private final Set<Integer> watched = HashSetFactory.make();
+    /** The sets a guard watches. */
+    private final Set<PointerKey> watched = HashSetFactory.make();
 
     /** The branches the guard validator opened, by instruction index. */
     private final Set<Integer> forcedOpen = HashSetFactory.make();
 
-    /** The branches that close an edge, by instruction index, with the operands they read. */
-    private final Map<Integer, Set<Integer>> closing = HashMapFactory.make();
+    /** The branches that close an edge, by instruction index, with the values they read. */
+    private final Map<Integer, Set<GuardRead>> closing = HashMapFactory.make();
 
     /** Whether a refresh is in progress, as one that registers a watch evaluates it at once. */
     private boolean refreshing;
@@ -11987,7 +12019,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         while (!work.isEmpty()) {
           ISSABasicBlock block = work.pop();
           for (ISSABasicBlock successor : Iterator2Iterable.make(cfg.getSuccNodes(block))) {
-            Set<Integer> operands = HashSetFactory.make();
+            Set<GuardRead> operands = HashSetFactory.make();
             Integer branch = closingBranch(symbolTable, du, block, successor, operands, 0);
             if (branch != null) {
               closing.computeIfAbsent(branch, k -> HashSetFactory.make()).addAll(operands);
@@ -12012,13 +12044,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
           visitor.addPhiOperands(block, successor);
         }
       }
-      Set<Integer> operands = HashSetFactory.make();
-      for (Set<Integer> read : closing.values()) operands.addAll(read);
+      Set<GuardRead> operands = HashSetFactory.make();
+      for (Set<GuardRead> read : closing.values()) operands.addAll(read);
       if (!closing.isEmpty()) {
         Set<Integer> branches = new HashSet<>(closing.keySet());
         logger.fine(() -> "Arms closed in " + node + " by the branches at " + branches + ".");
       }
-      for (int operand : operands) watch(symbolTable, du, operand);
+      for (GuardRead operand : operands) watch(symbolTable, du, operand);
       return true;
     }
 
@@ -12040,7 +12072,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         DefUse du,
         ISSABasicBlock block,
         ISSABasicBlock successor,
-        Set<Integer> operands,
+        Set<GuardRead> operands,
         int depth) {
       if (block.getLastInstructionIndex() < 0
           || block.getLastInstructionIndex() < block.getFirstInstructionIndex()
@@ -12067,7 +12099,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         SymbolTable symbolTable,
         DefUse du,
         SSAPhiInstruction phi,
-        Set<Integer> operands,
+        Set<GuardRead> operands,
         int depth) {
       for (ISSABasicBlock block : cfg)
         for (SSAPhiInstruction candidate : Iterator2Iterable.make(block.iteratePhis()))
@@ -12086,12 +12118,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       return null;
     }
 
-    /** Watches an operand's set, unless it is fixed. */
-    private void watch(SymbolTable symbolTable, DefUse du, int vn) {
-      PointerKey key = getPointerKeyForLocal(node, vn);
-      if (contentsAreInvariant(symbolTable, du, vn) || system.isImplicit(key) || !watched.add(vn))
-        return;
-      system.newSideEffect(new GuardWatch(node, vn), key);
+    /** Watches a read value's set, unless it is fixed. */
+    private void watch(SymbolTable symbolTable, DefUse du, GuardRead read) {
+      PointerKey key = getPointerKeyForLocal(read.node(), read.vn());
+      if ((read.node().equals(node) && contentsAreInvariant(symbolTable, du, read.vn()))
+          || system.isImplicit(key)
+          || !watched.add(key)) return;
+      system.newSideEffect(new GuardWatch(node, key), key);
     }
 
     /**
@@ -12101,9 +12134,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
      */
     private boolean validate() {
       boolean opened = false;
-      for (Map.Entry<Integer, Set<Integer>> guard : new ArrayList<>(closing.entrySet()))
-        for (int operand : guard.getValue())
-          if (guardValidator.mayTakeUnseenValue(node, operand)) {
+      for (Map.Entry<Integer, Set<GuardRead>> guard : new ArrayList<>(closing.entrySet()))
+        for (GuardRead operand : guard.getValue())
+          if (guardValidator.mayTakeUnseenValue(operand.node(), operand.vn())) {
             forcedOpen.add(guard.getKey());
             opened = true;
             logger.fine(
@@ -12122,14 +12155,23 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     }
   }
 
-  /** Reads a node's guards again when an operand's set grows (wala/ML#1256). */
+  /**
+   * A value a node's guards read: a local of the node, or of another node whose set a guard reads
+   * through, as the input of a call that made an object the guard tests (wala/ML#1053).
+   *
+   * @param node The node whose IR defines the value.
+   * @param vn The value.
+   */
+  private record GuardRead(CGNode node, int vn) {}
+
+  /** Reads a node's guards again when a set they read grows (wala/ML#1256). */
   private final class GuardWatch extends UnaryOperator<PointsToSetVariable> {
     private final CGNode node;
-    private final int vn;
+    private final PointerKey key;
 
-    private GuardWatch(CGNode node, int vn) {
+    private GuardWatch(CGNode node, PointerKey key) {
       this.node = node;
-      this.vn = vn;
+      this.key = key;
     }
 
     @Override
@@ -12141,17 +12183,17 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
 
     @Override
     public int hashCode() {
-      return node.hashCode() * 31 + vn;
+      return node.hashCode() * 31 + key.hashCode();
     }
 
     @Override
     public boolean equals(Object o) {
-      return o instanceof GuardWatch other && node.equals(other.node) && vn == other.vn;
+      return o instanceof GuardWatch other && node.equals(other.node) && key.equals(other.key);
     }
 
     @Override
     public String toString() {
-      return "guard watch of " + vn + " in " + node;
+      return "guard watch of " + key + " for " + node;
     }
   }
 
@@ -12159,26 +12201,26 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * What the current points-to sets say of a condition's truth (wala/ML#1256): known true or false,
    * either, or not yet anything, when a set it reads holds nothing yet.
    */
-  private enum Truth {
+  public enum Truth {
     TRUE,
     FALSE,
     BOTH,
     NEITHER;
 
     /** The truth of a {@code bool}. */
-    static Truth of(boolean b) {
+    public static Truth of(boolean b) {
       return b ? TRUE : FALSE;
     }
 
     /** The truth of one value or another: the join, with {@link #NEITHER} at the bottom. */
-    Truth or(Truth other) {
+    public Truth or(Truth other) {
       if (this == NEITHER) return other;
       if (other == NEITHER || this == other) return this;
       return BOTH;
     }
 
     /** The truth of the negation. */
-    Truth not() {
+    public Truth not() {
       return this == TRUE ? FALSE : this == FALSE ? TRUE : this;
     }
   }
@@ -12202,7 +12244,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       SymbolTable symbolTable,
       DefUse du,
       SSAConditionalBranchInstruction branch,
-      Set<Integer> operands,
+      Set<GuardRead> operands,
       ArmPruning pruning,
       int depth) {
     if (!(branch.getOperator() instanceof IConditionalBranchInstruction.Operator operator)
@@ -12243,7 +12285,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       SymbolTable symbolTable,
       DefUse du,
       int vn,
-      Set<Integer> operands,
+      Set<GuardRead> operands,
       ArmPruning pruning,
       int depth) {
     if (vn <= 0 || depth > 4) return Truth.BOTH;
@@ -12284,7 +12326,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
           || testedDef instanceof ForElementGetInstruction) return Truth.BOTH;
       Collection<InstanceKey> keys = guardContents(node, symbolTable, du, tested);
       if (keys == null) return Truth.BOTH;
-      operands.add(tested);
+      operands.add(new GuardRead(node, tested));
       if (keys.isEmpty()) return Truth.NEITHER;
       boolean none = false, other = false;
       for (InstanceKey key : keys) {
@@ -12295,11 +12337,15 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       if (none == other) return Truth.BOTH;
       return Truth.of(none == equal);
     }
+    if (def instanceof PythonInvokeInstruction call) {
+      Truth truth = isInstanceTruth(node, symbolTable, du, call, operands);
+      if (truth != null) return truth;
+    }
     if (def instanceof EachElementGetInstruction || def instanceof ForElementGetInstruction)
       return Truth.BOTH;
     Collection<InstanceKey> keys = guardContents(node, symbolTable, du, vn);
     if (keys == null) return Truth.BOTH;
-    operands.add(vn);
+    operands.add(new GuardRead(node, vn));
     if (keys.isEmpty()) return Truth.NEITHER;
     Truth truth = Truth.NEITHER;
     for (InstanceKey key : keys) {
@@ -12309,6 +12355,136 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       truth = truth.or(Truth.of(member));
     }
     return truth;
+  }
+
+  /** The type of the {@code isinstance} builtin's function object. */
+  private static final String ISINSTANCE_BUILTIN_TYPE_NAME = "Lwala/builtin/isinstance";
+
+  /**
+   * The truth of {@code isinstance(x, C)} off the current points-to sets (<a
+   * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>), where {@code C} is a class or
+   * a tuple literal of classes, as the guard validator answers whether each object {@code x} may be
+   * is an instance of each class. An object is an instance when it is one of some class; the test
+   * holds when every object is, fails when none is, and is {@link Truth#NEITHER} while {@code x}, a
+   * class, or a set an answer reads holds nothing yet.
+   *
+   * @return The truth, or {@code null} when the call is not such a test.
+   */
+  private Truth isInstanceTruth(
+      CGNode node,
+      SymbolTable symbolTable,
+      DefUse du,
+      PythonInvokeInstruction call,
+      Set<GuardRead> operands) {
+    if (guardValidator == null
+        || call.getNumberOfUses() != 3
+        || call.getNumberOfKeywordParameters() != 0
+        || call.firstStarredPosition() != -1) return null;
+    Collection<InstanceKey> callees = guardContents(node, symbolTable, du, call.getUse(0));
+    if (callees == null || callees.isEmpty()) return null;
+    for (InstanceKey callee : callees)
+      if (!ISINSTANCE_BUILTIN_TYPE_NAME.equals(
+          callee.concreteType().getReference().getName().toString())) return null;
+    Collection<InstanceKey> objects = guardContents(node, symbolTable, du, call.getUse(1));
+    if (objects == null) return Truth.BOTH;
+    operands.add(new GuardRead(node, call.getUse(1)));
+    List<Integer> classValues = classValues(symbolTable, du, call.getUse(2));
+    if (classValues == null) return Truth.BOTH;
+    boolean empty = objects.isEmpty();
+    List<Collection<InstanceKey>> classes = new ArrayList<>();
+    for (int classValue : classValues) {
+      Collection<InstanceKey> read = guardContents(node, symbolTable, du, classValue);
+      if (read == null) return Truth.BOTH;
+      operands.add(new GuardRead(node, classValue));
+      if (read.isEmpty()) empty = true;
+      classes.add(read);
+    }
+    if (empty) return Truth.NEITHER;
+    SetReader reader =
+        (n, v) -> {
+          PointerKey key = getPointerKeyForLocal(n, v);
+          if (system.isImplicit(key)) return null;
+          operands.add(new GuardRead(n, v));
+          List<InstanceKey> keys = new ArrayList<>();
+          IntSet set = system.findOrCreatePointsToSet(key).getValue();
+          if (set != null) set.foreach(i -> keys.add(system.getInstanceKey(i)));
+          return keys;
+        };
+    Truth truth = Truth.NEITHER;
+    for (InstanceKey object : objects) {
+      // An instance of one element of the tuple is an instance of the tuple; else any element's
+      // doubt is the object's, and a set still to fill makes it wait.
+      Truth member = Truth.FALSE;
+      for (Collection<InstanceKey> classValue : classes) {
+        Truth answer = instanceOfOneOf(object, classValue, reader);
+        if (answer == Truth.TRUE) {
+          member = Truth.TRUE;
+          break;
+        }
+        if (answer == Truth.BOTH) member = Truth.BOTH;
+        else if (answer == Truth.NEITHER && member == Truth.FALSE) member = Truth.NEITHER;
+      }
+      truth = truth.or(member);
+      if (truth == Truth.BOTH) break;
+    }
+    return truth;
+  }
+
+  /**
+   * Whether an object is an instance of the class a value holds, where the value holds one of
+   * several class objects at run time, unknown which: it is when it is an instance of each, is not
+   * when it is an instance of none, and is either way otherwise.
+   *
+   * @param object The object.
+   * @param classObjects The class objects the value may be.
+   * @param reader Reads another value's set.
+   * @return The answer, {@link Truth#NEITHER} while one it reads holds nothing yet.
+   */
+  private Truth instanceOfOneOf(
+      InstanceKey object, Collection<InstanceKey> classObjects, SetReader reader) {
+    boolean isOne = false, isNotOne = false, pending = false;
+    for (InstanceKey classObject : classObjects) {
+      Truth answer = guardValidator.isInstance(object, classObject, reader);
+      if (answer == Truth.BOTH) return Truth.BOTH;
+      if (answer == Truth.TRUE) isOne = true;
+      else if (answer == Truth.FALSE) isNotOne = true;
+      else pending = true;
+    }
+    if (isOne && isNotOne) return Truth.BOTH;
+    if (pending) return Truth.NEITHER;
+    return Truth.of(isOne);
+  }
+
+  /**
+   * The values an {@code isinstance} test's class operand names: the elements of a tuple literal
+   * the node builds, or the operand itself when it is no literal.
+   *
+   * @return The values, or {@code null} for a literal whose elements cannot be read, as a starred
+   *     one.
+   */
+  private static List<Integer> classValues(SymbolTable symbolTable, DefUse du, int vn) {
+    if (!(du.getDef(vn) instanceof SSANewInstruction literal)
+        || !literal.getConcreteType().equals(PythonTypes.tuple)) return List.of(vn);
+    List<Integer> elements = new ArrayList<>();
+    for (Iterator<SSAInstruction> uses = du.getUses(vn); uses.hasNext(); ) {
+      SSAInstruction use = uses.next();
+      if (use instanceof SSAPutInstruction put && !put.isStatic() && put.getRef() == vn) {
+        if (!isPosition(put.getDeclaredField().getName().toString())) return null;
+        elements.add(put.getVal());
+      } else if (use instanceof PythonPropertyWrite write && write.getObjectRef() == vn) {
+        int member = write.getMemberRef();
+        if (!symbolTable.isNumberConstant(member)
+            && !(symbolTable.isStringConstant(member)
+                && isPosition(symbolTable.getStringValue(member)))) return null;
+        elements.add(write.getValue());
+      }
+    }
+    return elements.isEmpty() ? null : elements;
+  }
+
+  /** Whether a field name is a non-negative integer, a position in a tuple. */
+  private static boolean isPosition(String name) {
+    return !name.isEmpty() && name.chars().allMatch(Character::isDigit);
   }
 
   /**
