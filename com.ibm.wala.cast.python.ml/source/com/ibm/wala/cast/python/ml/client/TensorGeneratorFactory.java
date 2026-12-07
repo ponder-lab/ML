@@ -16,6 +16,7 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ADJUST_HUE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ADJUST_SATURATION;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ARGMAX;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ARGMIN;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ARGSORT;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ARRAY_OPS_RESHAPE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ASIN;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ASINH;
@@ -52,6 +53,7 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.CONV2D_TRANSPOSE
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.CONVERT_TO_TENSOR;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.COS;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.COSH;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.CUMSUM;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATASET;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATASET_APPLY_TYPE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATASET_BATCH_TYPE;
@@ -216,6 +218,11 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.RNN_STEP;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ROUND;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.RSQRT;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SCATTER_ND;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SEGMENT_MAX;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SEGMENT_MEAN;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SEGMENT_MIN;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SEGMENT_PROD;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SEGMENT_SUM;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SEQUENCE_MASK;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SEQUENTIAL_CALL;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SHAPE_OF;
@@ -1013,6 +1020,16 @@ public class TensorGeneratorFactory {
         || isType(type, UNSORTED_SEGMENT_MAX.getDeclaringClass())
         || isType(type, UNSORTED_SEGMENT_MEAN.getDeclaringClass()))
       return anchor.makeGenerator(UnsortedSegmentReduction::new, UnsortedSegmentReduction::new);
+    if (isType(type, SEGMENT_SUM.getDeclaringClass())
+        || isType(type, SEGMENT_MAX.getDeclaringClass())
+        || isType(type, SEGMENT_MEAN.getDeclaringClass())
+        || isType(type, SEGMENT_MIN.getDeclaringClass())
+        || isType(type, SEGMENT_PROD.getDeclaringClass()))
+      return anchor.makeGenerator(SegmentReduction::new, SegmentReduction::new);
+    if (isType(type, CUMSUM.getDeclaringClass()))
+      return anchor.makeGenerator(Cumsum::new, Cumsum::new);
+    if (isType(type, ARGSORT.getDeclaringClass()))
+      return anchor.makeGenerator(Argsort::new, Argsort::new);
 
     // The keras dataset loaders also dispatch from the allocation-type prelude of the
     // three-argument createManualGenerator overload; these arms serve the declaring-class and

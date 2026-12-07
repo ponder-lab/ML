@@ -1507,6 +1507,69 @@ public class TensorFlowTypes extends PythonTypes {
 
   private static final String UNSORTED_SEGMENT_MEAN_SIGNATURE = "tf.math.unsorted_segment_mean()";
 
+  /** https://www.tensorflow.org/api_docs/python/tf/math/segment_sum. */
+  public static final MethodReference SEGMENT_SUM =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader, TypeName.string2TypeName("Ltensorflow/math/segment_sum")),
+          AstMethodReference.fnSelector);
+
+  private static final String SEGMENT_SUM_SIGNATURE = "tf.math.segment_sum()";
+
+  /** https://www.tensorflow.org/api_docs/python/tf/math/segment_max. */
+  public static final MethodReference SEGMENT_MAX =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader, TypeName.string2TypeName("Ltensorflow/math/segment_max")),
+          AstMethodReference.fnSelector);
+
+  private static final String SEGMENT_MAX_SIGNATURE = "tf.math.segment_max()";
+
+  /** https://www.tensorflow.org/api_docs/python/tf/math/segment_mean. */
+  public static final MethodReference SEGMENT_MEAN =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader, TypeName.string2TypeName("Ltensorflow/math/segment_mean")),
+          AstMethodReference.fnSelector);
+
+  private static final String SEGMENT_MEAN_SIGNATURE = "tf.math.segment_mean()";
+
+  /** https://www.tensorflow.org/api_docs/python/tf/math/segment_min. */
+  public static final MethodReference SEGMENT_MIN =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader, TypeName.string2TypeName("Ltensorflow/math/segment_min")),
+          AstMethodReference.fnSelector);
+
+  private static final String SEGMENT_MIN_SIGNATURE = "tf.math.segment_min()";
+
+  /** https://www.tensorflow.org/api_docs/python/tf/math/segment_prod. */
+  public static final MethodReference SEGMENT_PROD =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader, TypeName.string2TypeName("Ltensorflow/math/segment_prod")),
+          AstMethodReference.fnSelector);
+
+  private static final String SEGMENT_PROD_SIGNATURE = "tf.math.segment_prod()";
+
+  /** https://www.tensorflow.org/api_docs/python/tf/math/cumsum. */
+  public static final MethodReference CUMSUM =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader, TypeName.string2TypeName("Ltensorflow/math/cumsum")),
+          AstMethodReference.fnSelector);
+
+  private static final String CUMSUM_SIGNATURE = "tf.math.cumsum()";
+
+  /** https://www.tensorflow.org/api_docs/python/tf/argsort. */
+  public static final MethodReference ARGSORT =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader, TypeName.string2TypeName("Ltensorflow/functions/argsort")),
+          AstMethodReference.fnSelector);
+
+  private static final String ARGSORT_SIGNATURE = "tf.argsort()";
+
   /** https://www.tensorflow.org/api_docs/python/tf/math/reduce_all. */
   public static final MethodReference REDUCE_ALL =
       MethodReference.findOrCreate(
@@ -3721,6 +3784,13 @@ public class TensorFlowTypes extends PythonTypes {
           Map.entry(UNSORTED_SEGMENT_SUM.getDeclaringClass(), UNSORTED_SEGMENT_SUM_SIGNATURE),
           Map.entry(UNSORTED_SEGMENT_MAX.getDeclaringClass(), UNSORTED_SEGMENT_MAX_SIGNATURE),
           Map.entry(UNSORTED_SEGMENT_MEAN.getDeclaringClass(), UNSORTED_SEGMENT_MEAN_SIGNATURE),
+          Map.entry(SEGMENT_SUM.getDeclaringClass(), SEGMENT_SUM_SIGNATURE),
+          Map.entry(SEGMENT_MAX.getDeclaringClass(), SEGMENT_MAX_SIGNATURE),
+          Map.entry(SEGMENT_MEAN.getDeclaringClass(), SEGMENT_MEAN_SIGNATURE),
+          Map.entry(SEGMENT_MIN.getDeclaringClass(), SEGMENT_MIN_SIGNATURE),
+          Map.entry(SEGMENT_PROD.getDeclaringClass(), SEGMENT_PROD_SIGNATURE),
+          Map.entry(CUMSUM.getDeclaringClass(), CUMSUM_SIGNATURE),
+          Map.entry(ARGSORT.getDeclaringClass(), ARGSORT_SIGNATURE),
           Map.entry(REDUCE_ALL.getDeclaringClass(), REDUCE_ALL_SIGNATURE),
           Map.entry(REDUCE_ANY.getDeclaringClass(), REDUCE_ANY_SIGNATURE),
           Map.entry(IS_NAN.getDeclaringClass(), IS_NAN_SIGNATURE),
