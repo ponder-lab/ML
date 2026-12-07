@@ -232,6 +232,7 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SOFTSIGN;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_ADD;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_CATEGORICAL_CROSSENTROPY;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_CATEGORICAL_CROSSENTROPY_CALL;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_DENSE_MATMUL;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_EYE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_FROM_DENSE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_REORDER;
@@ -768,6 +769,8 @@ public class TensorGeneratorFactory {
       return anchor.makeGenerator(SparseToDense::new, SparseToDense::new);
     if (isType(type, SPARSE_REORDER.getDeclaringClass()))
       return anchor.makeGenerator(SparseReorder::new, SparseReorder::new);
+    if (isType(type, SPARSE_DENSE_MATMUL.getDeclaringClass()))
+      return anchor.makeGenerator(SparseDenseMatMul::new, SparseDenseMatMul::new);
     if (isType(type, SPARSE_EYE.getDeclaringClass()))
       return anchor.makeGenerator(SparseEye::new, SparseEye::new);
 
