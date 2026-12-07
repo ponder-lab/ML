@@ -49,12 +49,7 @@ public class TestWithheldInterimUnknown extends AbstractTensorTest {
         true, () -> test(FILE, "consume_looped", 1, 1, Map.of(2, Set.of(TENSOR_3_3_FLOAT32))));
   }
 
-  /**
-   * With the withholding off, the product in the loop keeps a member of unknown shape.
-   *
-   * <p>TODO: wala/ML#680: {@code (3, 3)} of {@code float32} alone once the withholding is on by
-   * default.
-   */
+  /** With the withholding turned off, the product in the loop keeps a member of unknown shape. */
   @Test
   public void testLoopedOff() throws Exception {
     withWithholding(
@@ -66,6 +61,19 @@ public class TestWithheldInterimUnknown extends AbstractTensorTest {
                 1,
                 1,
                 Map.of(2, Set.of(TENSOR_3_3_FLOAT32, TENSOR_UNKNOWN_SHAPE_FLOAT32))));
+  }
+
+  /** By default, with no property set, the withholding is on. */
+  @Test
+  public void testLoopedByDefault() throws Exception {
+    String before = System.getProperty(WorklistTypeResolver.WITHHOLD_INTERIM_UNKNOWN_PROPERTY);
+    System.clearProperty(WorklistTypeResolver.WITHHOLD_INTERIM_UNKNOWN_PROPERTY);
+    try {
+      test(FILE, "consume_looped", 1, 1, Map.of(2, Set.of(TENSOR_3_3_FLOAT32)));
+    } finally {
+      if (before != null)
+        System.setProperty(WorklistTypeResolver.WITHHOLD_INTERIM_UNKNOWN_PROPERTY, before);
+    }
   }
 
   /** Control: the same product once, outside a loop, with the withholding on. */
