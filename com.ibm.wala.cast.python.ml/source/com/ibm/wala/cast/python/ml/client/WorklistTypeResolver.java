@@ -252,6 +252,44 @@ final class WorklistTypeResolver {
   private final Deque<Object> evaluating = new ArrayDeque<>();
 
   /**
+   * The system property that turns on {@link #withholdInterimUnknown}: clause 3 of wala/ML#758 as
+   * an engine rule (wala/ML#680).
+   */
+  static final String WITHHOLD_INTERIM_UNKNOWN_PROPERTY =
+      "ariadne.typeResolution.withholdInterimUnknown";
+
+  /**
+   * Whether a memberless unknown shape that an evaluation computed after reading an interim ⊥ is
+   * withheld until the settlement pass (wala/ML#680). Inside a loop, a transfer that answers ⊤ for
+   * an operand still at ⊥ freezes a mark no settled operand justifies, and once every member of the
+   * cycle carries it, the settled recomputation reproduces it from the members' settled values. The
+   * engine instead stores ⊥ for such a result and requests the key's settled recomputation, which
+   * restores ⊤ where the operands finally resolve nothing, as {@link
+   * TensorGenerator#isObservationFinal} does per transfer. A partial result keeps its mark: a fold
+   * that decides from its members would memoize a block verdict the restored mark could not undo.
+   */
+  private final boolean withholdInterimUnknown =
+      Boolean.getBoolean(WITHHOLD_INTERIM_UNKNOWN_PROPERTY);
+
+  /**
+   * Parallel to {@link #evaluating}: whether each evaluation in progress has read an interim ⊥, per
+   * {@link #noteInterimBottomRead}.
+   */
+  private final Deque<boolean[]> interimBottomReads = new ArrayDeque<>();
+
+  /** The queries whose memberless unknown result the fixpoint withheld; cleared by settlement. */
+  private final Set<Object> withheld = HashSetFactory.make();
+
+  /** How many results {@link #withholdInterimUnknown} withheld. */
+  private long withheldResults;
+
+  /**
+   * How many times {@link #mayObserveInterim} held only because a withheld key's ⊥ was pending,
+   * with no cycle seen and an empty worklist.
+   */
+  private long interimOnlyByWithheld;
+
+  /**
    * The logical clock of state writes, for the settlement pass's skip of a query whose inputs have
    * not changed since its last settled recomputation. See {@link #cyclicCause}.
    */
@@ -585,6 +623,14 @@ final class WorklistTypeResolver {
     if (engine == null) return null;
     SETTLEMENT_CENSUS.fine(() -> "Settlement census: " + engine.settlementCensus() + ".");
     SETTLEMENT_CENSUS.fine(() -> "Walk census: " + engine.walkCensus() + ".");
+    SETTLEMENT_CENSUS.fine(
+        () ->
+            "Interim unknowns withheld (wala/ML#680): "
+                + (engine.withholdInterimUnknown ? "on, " : "off, ")
+                + engine.withheldResults
+                + " results; "
+                + engine.interimOnlyByWithheld
+                + " reads interim only because a withheld value was pending.");
     SETTLEMENT_CENSUS.fine(
         () ->
             "Tracked values: "
@@ -1125,6 +1171,34 @@ final class WorklistTypeResolver {
       this.cycleSeen = true;
     this.recordConsumedVersion(reader, key);
     this.track(key);
+    this.noteInterimBottomRead(key);
+  }
+
+  /**
+   * Marks the evaluation in progress as having read an interim ⊥ when the key's value is ⊥ and may
+   * still grow: the key is on the stack, pending an unwind, enqueued, stale, or itself withheld.
+   * Off while settling, when every read is final.
+   *
+   * @param key The query read.
+   */
+  private void noteInterimBottomRead(Object key) {
+    if (!this.withholdInterimUnknown || this.settling) return;
+    boolean[] frame = this.interimBottomReads.peek();
+    if (frame == null || frame[0] || !isBottomValue(this.state.get(key))) return;
+    if (this.inStack.contains(key)
+        || this.unwindPending.containsKey(key)
+        || this.enqueued.contains(key)
+        || this.staleReaders.contains(key)
+        || this.withheld.contains(key)) frame[0] = true;
+  }
+
+  /**
+   * How many results {@link #withholdInterimUnknown} withheld.
+   *
+   * @return The count.
+   */
+  long withheldResults() {
+    return this.withheldResults;
   }
 
   /**
@@ -1232,6 +1306,7 @@ final class WorklistTypeResolver {
     // pre-completion version, which lags as soon as the read value grows.
     this.recordConsumedVersion(reader, key);
     this.track(key);
+    this.noteInterimBottomRead(key);
     Object value = this.state.get(key);
     if (value == NULL_DTYPE) return null;
     if (value != null) return value;
@@ -1241,13 +1316,17 @@ final class WorklistTypeResolver {
   /**
    * Returns whether an evaluation running now could observe an interim (still-converging) value.
    * Interim values are observable only through an on-stack read (a cycle, which sets the cycle
-   * flag) or a read of an enqueued key (a nonempty worklist); without either, hybrid inline
+   * flag), a read of an enqueued key (a nonempty worklist), or a read of a withheld key, whose ⊥
+   * stands until the settlement pass restores it (wala/ML#680); without any, hybrid inline
    * scheduling makes every read final on return.
    *
    * @return {@code true} iff a value read now may later grow.
    */
   boolean mayObserveInterim() {
-    return this.cycleSeen || !this.worklist.isEmpty();
+    if (this.cycleSeen || !this.worklist.isEmpty()) return true;
+    if (this.withheld.isEmpty()) return false;
+    this.interimOnlyByWithheld++;
+    return true;
   }
 
   /**
@@ -1792,6 +1871,7 @@ final class WorklistTypeResolver {
       this.staleReaders.clear();
       this.settlementRequested.clear();
       this.reentryDeferredAtSettlement.clear();
+      this.withheld.clear();
     }
     if (replaced == 0) this.unchangedSettlementPasses++;
     if (replaced > 0) {
@@ -2812,8 +2892,22 @@ final class WorklistTypeResolver {
     boolean unwound = false;
     this.evaluating.push(key);
     this.inStack.add(key);
+    boolean[] frame = {false};
+    this.interimBottomReads.push(frame);
     try {
       result = transfer.get();
+      // A memberless unknown shape computed after an interim ⊥ read is withheld until settlement
+      // (wala/ML#680); an exception's ⊤ below is not, so a genuine unknown call is never stripped.
+      if (frame[0]
+          && !this.settling
+          && Boolean.TRUE.equals(this.shapeKinds.get(key))
+          && (result == null
+              || (result instanceof ShapeResult r && r.members().isEmpty() && r.hasUnknown()))) {
+        result = ShapeResult.bottom();
+        this.withheld.add(key);
+        this.withheldResults++;
+        this.requestSettledRecomputation();
+      }
     } catch (DepthUnwind e) {
       // An unwound evaluation leaves no value and stays unevaluated; it reruns once the chain under
       // it has been evaluated.
@@ -2836,6 +2930,7 @@ final class WorklistTypeResolver {
       result = this.shapeKinds.get(key) ? ShapeResult.unknown() : EnumSet.of(DType.UNKNOWN);
       this.caughtQueryExceptions++;
     } finally {
+      this.interimBottomReads.pop();
       this.evaluating.pop();
       this.inStack.remove(key);
       if (!unwound) this.evaluated.add(key);
