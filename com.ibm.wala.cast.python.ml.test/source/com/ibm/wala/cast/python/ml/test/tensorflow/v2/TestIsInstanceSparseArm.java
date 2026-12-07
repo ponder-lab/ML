@@ -37,6 +37,16 @@ public class TestIsInstanceSparseArm extends AbstractTensorTest {
   }
 
   /**
+   * A class operand that holds one of two classes, {@code tf.sparse.SparseTensor} or {@code list},
+   * at run time: a {@code SparseTensor} is an instance of the first and not the second, so the test
+   * decides nothing and both arms are kept.
+   */
+  @Test
+  public void testClassValue() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_class_value", 1, 1, Map.of(2, Set.of(TENSOR_2_FLOAT32, TENSOR_3_FLOAT32)));
+  }
+
+  /**
    * A cast of a value no summary models ({@code tf.roll}): what the cast's input holds is not seen,
    * so the test decides nothing and both arms are kept, the sparse arm's product beside the dense
    * one. The cast's input is among the values the guard reads, so the check after the analysis
