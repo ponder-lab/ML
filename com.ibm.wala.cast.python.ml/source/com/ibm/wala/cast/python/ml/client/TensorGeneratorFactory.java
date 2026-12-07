@@ -5168,32 +5168,33 @@ public class TensorGeneratorFactory {
       // Specific dispatch entries are checked first; this only fires when
       // nothing in the table matched.
       //
-      // The trampoline lookup is restricted to the `Ltensorflow/` namespace
+      // The trampolines searched are restricted to the `Ltensorflow/` namespace
       // so that `np.argmax(...)` and similar non-TF property reads aren't
       // misclassified even if a future numpy.xml ever introduces an
       // `argmax` class. All candidate constant-string member-names from the
       // points-to set are checked, not just the first, to avoid
       // iteration-order-dependent behavior on multi-candidate sites.
       //
-      // The match is by member name alone, so a callee another library's summary models, such as
-      // `tf_sparse.eye`, would match `tf.eye`'s trampoline; the fallback is for a callee in a
-      // tensor-library namespace only (wala/ML#1053).
-      for (String propertyName : getPropertyReadMemberNames(source, builder)) {
-        if (!isInTensorLibrary(calledFunction)) break;
-        if (!getTensorflowReadDataPropertyNames(builder).contains(propertyName)) continue;
-        final String capturedName = propertyName;
-        final TypeReference capturedFunction = calledFunction;
-        LOGGER.fine(
-            () ->
-                "TensorGeneratorFactory: dispatching `."
-                    + capturedName
-                    + "(...)` (calledFunction="
-                    + capturedFunction
-                    + ") via `read_data`-pattern trampoline-class lookup;"
-                    + " no dispatch-table entry — falling back to generic ⊤-shape /"
-                    + " UNKNOWN-dtype tensor source.");
-        return new ReadDataFallback(source);
-      }
+      // That restricts the trampoline, not the callee: the match is by member name alone, so a
+      // callee another library's summary models, such as `tf_sparse.eye`, would match `tf.eye`'s
+      // trampoline. The callee must therefore be in a tensor-library namespace too
+      // (wala/ML#1053).
+      if (isInTensorLibrary(calledFunction))
+        for (String propertyName : getPropertyReadMemberNames(source, builder)) {
+          if (!getTensorflowReadDataPropertyNames(builder).contains(propertyName)) continue;
+          final String capturedName = propertyName;
+          final TypeReference capturedFunction = calledFunction;
+          LOGGER.fine(
+              () ->
+                  "TensorGeneratorFactory: dispatching `."
+                      + capturedName
+                      + "(...)` (calledFunction="
+                      + capturedFunction
+                      + ") via `read_data`-pattern trampoline-class lookup;"
+                      + " no dispatch-table entry — falling back to generic ⊤-shape /"
+                      + " UNKNOWN-dtype tensor source.");
+          return new ReadDataFallback(source);
+        }
       throw new IllegalArgumentException(
           "Unknown call: " + calledFunction + " for source: " + describe(source) + ".");
     }
