@@ -12,25 +12,38 @@ import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
 import com.ibm.wala.ipa.callgraph.propagation.ConcreteTypeKey;
 import com.ibm.wala.ipa.callgraph.propagation.ConstantKey;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
+import com.ibm.wala.types.TypeName;
 import com.ibm.wala.types.TypeReference;
 import com.ibm.wala.util.collections.HashSetFactory;
 import java.util.Collection;
+import java.util.Map;
 import java.util.Set;
 
 /**
  * Answers whether an object is an instance of a class an {@code isinstance} test names, for the
  * pointer analysis's guard reading (<a
- * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>). Only {@code
- * tf.sparse.SparseTensor} is decided. A summary may allocate a sparse value as a dense {@code
- * Tensor} (<a href="https://github.com/wala/ML/issues/1353">wala/ML#1353</a>), and an op such as
- * {@code tf.cast} returns a sparse value for a sparse input, so a {@code Tensor} is read as dense
- * only when the op that allocates it never returns a sparse value, or, for {@code tf.cast}, when
- * its input is dense.
+ * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>). Two classes are decided: {@code
+ * tf.sparse.SparseTensor} and {@code tf_sparse.SparseMatrix}. A summary may allocate a sparse value
+ * as a dense {@code Tensor} (<a href="https://github.com/wala/ML/issues/1353">wala/ML#1353</a>),
+ * and an op such as {@code tf.cast} returns a sparse value for a sparse input, so a {@code Tensor}
+ * is read as an instance of neither only when the op that allocates it never returns a sparse
+ * value, or, for {@code tf.cast}, when its input is an instance of neither.
  */
 final class IsInstanceOracle {
 
-  /** The type of {@code tf.sparse.SparseTensor}'s class object. */
-  private static final String SPARSE_TENSOR_CLASS_NAME = "Ltensorflow/functions/SparseTensor";
+  /** The instance type of {@code tf_sparse.SparseMatrix}. */
+  private static final TypeReference SPARSE_MATRIX_TYPE =
+      TypeReference.findOrCreate(
+          PythonTypes.pythonLoader,
+          TypeName.string2TypeName("Ltf_sparse/sparse_matrix/SparseMatrix"));
+
+  /** Each class object's type, mapped to the type of its instances. */
+  private static final Map<String, TypeReference> INSTANCE_TYPE_OF_CLASS =
+      Map.of(
+          "Ltensorflow/functions/SparseTensor",
+          TensorFlowTypes.SPARSE_TENSOR_TYPE,
+          "Ltf_sparse/SparseMatrix",
+          SPARSE_MATRIX_TYPE);
 
   /**
    * The summaries whose {@code Tensor} is never sparse: each returns a dense tensor, or fails on a
@@ -46,7 +59,7 @@ final class IsInstanceOracle {
           "Ltensorflow/functions/ones",
           "Ltensorflow/functions/range");
 
-  /** The summary of {@code tf.cast}, whose result is sparse iff its input is. */
+  /** The summary of {@code tf.cast}, whose result is a {@code SparseTensor} iff its input is. */
   private static final String CAST_OP = "Ltensorflow/functions/cast";
 
   /** The value of {@code tf.cast}'s input in its summary: the parameter after the receiver. */
@@ -55,9 +68,14 @@ final class IsInstanceOracle {
   /** How many casts deep an answer reads. */
   private static final int MAX_DEPTH = 4;
 
-  /** The types no object of which is a {@code SparseTensor}. */
-  private static final Set<TypeReference> NEVER_SPARSE_TYPES =
+  /**
+   * The types whose objects are instances of no class this decides but their own: the decided
+   * instance types, and types no object of which is either.
+   */
+  private static final Set<TypeReference> KNOWN_TYPES =
       Set.of(
+          TensorFlowTypes.SPARSE_TENSOR_TYPE,
+          SPARSE_MATRIX_TYPE,
           TensorFlowTypes.VARIABLES_VARIABLE,
           TensorFlowTypes.NDARRAY_TYPE,
           NumpyTypes.NDARRAY_TYPE,
@@ -76,18 +94,20 @@ final class IsInstanceOracle {
    * @return The answer, {@link Truth#BOTH} for a class this does not decide.
    */
   static Truth isInstance(InstanceKey object, InstanceKey classObject, SetReader reader) {
-    if (!SPARSE_TENSOR_CLASS_NAME.equals(
-        classObject.concreteType().getReference().getName().toString())) return Truth.BOTH;
+    TypeReference instanceType =
+        INSTANCE_TYPE_OF_CLASS.get(classObject.concreteType().getReference().getName().toString());
+    if (instanceType == null) return Truth.BOTH;
     boolean[] pending = {false};
-    Truth sparse = isSparseTensor(object, reader, HashSetFactory.make(), 0, pending);
+    Truth answer = isA(object, instanceType, reader, HashSetFactory.make(), 0, pending);
     // An object whose every input is a cast already on the walk is made from nothing else.
-    return sparse == Truth.NEITHER && !pending[0] ? Truth.FALSE : sparse;
+    return answer == Truth.NEITHER && !pending[0] ? Truth.FALSE : answer;
   }
 
   /**
-   * Whether an object is a {@code SparseTensor}.
+   * Whether an object is of an instance type.
    *
    * @param object The object.
+   * @param instanceType The instance type.
    * @param reader Reads a cast's input.
    * @param casts The casts on the walk.
    * @param depth How many casts deep the walk is.
@@ -95,13 +115,18 @@ final class IsInstanceOracle {
    * @return The answer: {@link Truth#NEITHER} for a cast on the walk, which adds nothing to what
    *     its other inputs say, and for a cast whose input holds nothing yet.
    */
-  private static Truth isSparseTensor(
-      InstanceKey object, SetReader reader, Set<CGNode> casts, int depth, boolean[] pending) {
+  private static Truth isA(
+      InstanceKey object,
+      TypeReference instanceType,
+      SetReader reader,
+      Set<CGNode> casts,
+      int depth,
+      boolean[] pending) {
     if (object instanceof ConstantKey || isPythonScalarKey(object)) return Truth.FALSE;
     TypeReference type = allocatedType(object);
     if (type == null) return Truth.BOTH;
-    if (type.equals(TensorFlowTypes.SPARSE_TENSOR_TYPE)) return Truth.TRUE;
-    if (NEVER_SPARSE_TYPES.contains(type)) return Truth.FALSE;
+    if (type.equals(instanceType)) return Truth.TRUE;
+    if (KNOWN_TYPES.contains(type)) return Truth.FALSE;
     if (!type.equals(TensorFlowTypes.TENSOR_TYPE) || !(object instanceof AllocationSiteInNode site))
       return Truth.BOTH;
     CGNode op = site.getNode();
@@ -117,7 +142,11 @@ final class IsInstanceOracle {
     }
     Truth truth = Truth.NEITHER;
     for (InstanceKey input : inputs) {
-      truth = truth.or(isSparseTensor(input, reader, casts, depth + 1, pending));
+      Truth answer = isA(input, instanceType, reader, casts, depth + 1, pending);
+      // A cast keeps a SparseTensor sparse; what it makes of another instance is not read.
+      if (answer == Truth.TRUE && !instanceType.equals(TensorFlowTypes.SPARSE_TENSOR_TYPE))
+        answer = Truth.BOTH;
+      truth = truth.or(answer);
       if (truth == Truth.BOTH) break;
     }
     return truth;

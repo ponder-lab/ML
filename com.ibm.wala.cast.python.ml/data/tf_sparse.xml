@@ -1,0 +1,55 @@
+<?xml version="1.0" ?>
+<!DOCTYPE summary-spec>
+<!-- The `tf_sparse` library (https://github.com/CrawlScript/tf_sparse): a `SparseMatrix` class and the functions that make one. Only what an `isinstance` test needs is modeled (wala/ML#1053): the class object, and an allocation of its instance type at each call that returns one, so a test of whether a value is a `SparseMatrix` reads the objects the value may be. A `SparseMatrix`'s shape, dtype and methods are not modeled. -->
+<summary-spec>
+  <classloader name="PythonLoader">
+    <class name="tf_sparse" allocatable="true">
+      <method name="import" static="true" descriptor="()Ltf_sparse;">
+        <new def="x" class="Ltf_sparse"/>
+        <new def="SparseMatrix" class="Ltf_sparse/SparseMatrix"/>
+        <putfield class="LRoot" field="SparseMatrix" fieldType="LRoot" ref="x" value="SparseMatrix"/>
+        <new def="eye" class="Ltf_sparse/eye"/>
+        <putfield class="LRoot" field="eye" fieldType="LRoot" ref="x" value="eye"/>
+        <new def="diags" class="Ltf_sparse/diags"/>
+        <putfield class="LRoot" field="diags" fieldType="LRoot" ref="x" value="diags"/>
+        <new def="concat" class="Ltf_sparse/concat"/>
+        <putfield class="LRoot" field="concat" fieldType="LRoot" ref="x" value="concat"/>
+        <return value="x"/>
+      </method>
+    </class>
+    <package name="tf_sparse">
+      <!-- The `SparseMatrix` class object: calling it constructs a `SparseMatrix`. -->
+      <class name="SparseMatrix" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="6" paramNames="self index value shape merge is_diag">
+          <new def="res" class="Ltf_sparse/sparse_matrix/SparseMatrix"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <!-- `tf_sparse.eye(num_nodes)`: an identity `SparseMatrix`. -->
+      <class name="eye" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="2" paramNames="self num_nodes">
+          <new def="res" class="Ltf_sparse/sparse_matrix/SparseMatrix"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <!-- `tf_sparse.diags(diagonals)`: a diagonal `SparseMatrix`. -->
+      <class name="diags" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="2" paramNames="self diagonals">
+          <new def="res" class="Ltf_sparse/sparse_matrix/SparseMatrix"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <!-- `tf_sparse.concat(items, axis)`: the `SparseMatrix` of its items joined along an axis. -->
+      <class name="concat" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="3" paramNames="self items axis">
+          <new def="res" class="Ltf_sparse/sparse_matrix/SparseMatrix"/>
+          <return value="res"/>
+        </method>
+      </class>
+    </package>
+    <package name="tf_sparse/sparse_matrix">
+      <!-- The instance type of `SparseMatrix`, at the module path it has at run time. -->
+      <class name="SparseMatrix" allocatable="true"></class>
+    </package>
+  </classloader>
+</summary-spec>
