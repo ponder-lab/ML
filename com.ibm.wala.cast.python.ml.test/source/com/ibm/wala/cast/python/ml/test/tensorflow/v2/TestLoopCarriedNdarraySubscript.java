@@ -38,18 +38,12 @@ public class TestLoopCarriedNdarraySubscript extends AbstractTensorTest {
 
   /**
    * A sampling helper whose NumPy arm subscripts the value it converts, around a loop. The arm a
-   * tensor never takes adds a member of unknown shape.
-   *
-   * <p>TODO: wala/ML#1415 and wala/ML#1256: {@code (2)} of {@code int32} alone once the {@code
-   * tf.is_tensor} guard is decided for a value its own arm's result does not reach.
+   * tensor never takes still runs here, since the {@code tf.is_tensor} guard is not decided
+   * (wala/ML#1415), but the helper's {@code tf.gather} no longer reads the value the loop feeds
+   * back as unknown while it converges (wala/ML#1421), so the arm adds no member of unknown shape.
    */
   @Test
   public void testSampled() throws ClassHierarchyException, CancelException, IOException {
-    test(
-        FILE,
-        "consume_sampled",
-        1,
-        1,
-        Map.of(2, Set.of(TENSOR_INT32_UNKNOWN_SHAPE, TensorType.of(INT_32, 2))));
+    test(FILE, "consume_sampled", 1, 1, Map.of(2, Set.of(TensorType.of(INT_32, 2))));
   }
 }
