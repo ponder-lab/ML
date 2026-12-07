@@ -232,6 +232,7 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SOFTSIGN;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_ADD;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_CATEGORICAL_CROSSENTROPY;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_CATEGORICAL_CROSSENTROPY_CALL;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_DENSE_MATMUL;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_EYE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_FROM_DENSE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_REORDER;
@@ -768,6 +769,8 @@ public class TensorGeneratorFactory {
       return anchor.makeGenerator(SparseToDense::new, SparseToDense::new);
     if (isType(type, SPARSE_REORDER.getDeclaringClass()))
       return anchor.makeGenerator(SparseReorder::new, SparseReorder::new);
+    if (isType(type, SPARSE_DENSE_MATMUL.getDeclaringClass()))
+      return anchor.makeGenerator(SparseDenseMatMul::new, SparseDenseMatMul::new);
     if (isType(type, SPARSE_EYE.getDeclaringClass()))
       return anchor.makeGenerator(SparseEye::new, SparseEye::new);
 
@@ -3432,6 +3435,47 @@ public class TensorGeneratorFactory {
     return true;
   }
 
+  /** How many callers deep {@link #neverRuns} looks for a call that may run. */
+  private static final int NEVER_RUNS_CALLER_DEPTH = 3;
+
+  /**
+   * Whether a call-graph node never runs: every call of it is in a block the branch fold rules out
+   * ({@link TensorGenerator#computeBlockFeasibility}), or in a caller that never runs, within
+   * {@code depth} callers (wala/ML#1417). An edge that no invoke instruction of the caller makes,
+   * such as the call a subscript makes of {@code __getitem__}, or that no call site of the caller
+   * makes, may run, as may a node with no caller, and a node past the depth.
+   *
+   * @param builder The builder.
+   * @param node The node.
+   * @param depth How many callers deep to look.
+   * @return {@code true} iff the node never runs by the above.
+   */
+  private static boolean neverRuns(PropagationCallGraphBuilder builder, CGNode node, int depth) {
+    CallGraph cg = builder.getCallGraph();
+    if (depth == 0 || cg.getPredNodeCount(node) == 0) return false;
+    for (Iterator<CGNode> callers = cg.getPredNodes(node); callers.hasNext(); ) {
+      CGNode caller = callers.next();
+      IR ir = caller.getIR();
+      if (ir == null) return false;
+      Boolean callerNeverRuns = null;
+      Iterator<CallSiteReference> sites = cg.getPossibleSites(caller, node);
+      // An edge with no site of the caller may run, as the engine's dead-node pass reads it.
+      if (!sites.hasNext()) return false;
+      while (sites.hasNext()) {
+        SSAAbstractInvokeInstruction[] calls = ir.getCalls(sites.next());
+        if (calls.length == 0) return false;
+        for (SSAAbstractInvokeInstruction call : calls) {
+          if (Boolean.FALSE.equals(
+              TensorGenerator.computeBlockFeasibility(
+                  builder, caller, ir.getBasicBlockForInstruction(call)))) continue;
+          if (callerNeverRuns == null) callerNeverRuns = neverRuns(builder, caller, depth - 1);
+          if (!callerNeverRuns) return false;
+        }
+      }
+    }
+    return true;
+  }
+
   /** How many property reads {@link #readsNonTensorAttribute} follows toward the receiver. */
   private static final int NON_TENSOR_ATTRIBUTE_READ_HOPS = 4;
 
@@ -3743,6 +3787,11 @@ public class TensorGeneratorFactory {
         // internal: a binop over it is sparse-matrix algebra, not a tensor op. Only its dense
         // `dot` product boundary is typed (`SparseMatrixDot`).
         if (allocated.equals(ScipyTypes.SPARSE_MATRIX_TYPE)) continue;
+        // An allocation in a node that never runs, as a call in a store the branch fold rules out
+        // makes, reaches the operand only through an edge the tensor analysis cuts, so the operand
+        // it reaches reads as no tensor there (wala/ML#1417).
+        if (neverRuns(builder, ((AllocationSiteInNode) ik).getNode(), NEVER_RUNS_CALLER_DEPTH))
+          continue;
       }
       if (libraryAllocationsOnly) {
         // Only a tensor value counts. A library object that is not one, such as the class object
