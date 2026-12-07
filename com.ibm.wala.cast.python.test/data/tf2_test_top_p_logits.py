@@ -2,9 +2,9 @@
 # `akanyaani/gpt-2-tensorflow2.0/sample.py`. The function's body exercises
 # several ops currently routed through `ReadDataFallback` per wala/ML#449
 # (`tf.sort`, `tf.stack`, `tf.range`, `tf.gather_nd`, `tf.where`), and
-# `tf.cumsum`, which wala/ML#1420 models; the fixture lets `TestTensorflow2Model.testTopPLogits` pin
-# the parameter type of `logits` and verify that body-op precision isn't
-# load-bearing for caller-side type propagation.
+# `tf.cumsum`, which wala/ML#1420 models; the fixture lets
+# `TestMathOps.testTopPLogits` pin the parameter type of `logits` and verify
+# that body-op precision isn't load-bearing for caller-side type propagation.
 import tensorflow as tf
 
 
