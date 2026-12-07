@@ -8,6 +8,11 @@ def consume_product(x):
     assert x.dtype == tf.float32
 
 
+def consume_keywords(x):
+    assert x.shape == (2, 4)
+    assert x.dtype == tf.float32
+
+
 def consume_reordered(x):
     assert x.shape == (2, 4)
     assert x.dtype == tf.float32
@@ -25,6 +30,7 @@ def consume_adjoint_b(x):
 
 sp = tf.SparseTensor(indices=[[0, 0], [1, 2]], values=[1.0, 2.0], dense_shape=[2, 3])
 consume_product(tf.sparse.sparse_dense_matmul(sp, tf.ones([3, 4])))
+consume_keywords(tf.sparse.sparse_dense_matmul(sp_a=sp, b=tf.ones([3, 4])))
 
 unordered = tf.SparseTensor(
     indices=[[1, 0], [0, 2]], values=[1.0, 2.0], dense_shape=[2, 3]

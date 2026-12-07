@@ -330,6 +330,25 @@ public class TestSparseTensors extends AbstractTensorTest {
   }
 
   /**
+   * {@code tf.sparse.sparse_dense_matmul} with its operands passed by the {@code sp_a} and {@code
+   * b} keywords.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testSparseDenseMatMulKeywords()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_sparse_dense_matmul.py",
+        "consume_keywords",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_4_FLOAT32)));
+  }
+
+  /**
    * {@code tf.sparse.sparse_dense_matmul} of a {@code tf.sparse.reorder} result.
    *
    * @throws ClassHierarchyException if the class hierarchy cannot be built.
