@@ -12391,13 +12391,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     List<Integer> classValues = classValues(symbolTable, du, call.getUse(2));
     if (classValues == null) return Truth.BOTH;
     boolean empty = objects.isEmpty();
-    List<InstanceKey> classes = new ArrayList<>();
+    List<Collection<InstanceKey>> classes = new ArrayList<>();
     for (int classValue : classValues) {
       Collection<InstanceKey> read = guardContents(node, symbolTable, du, classValue);
       if (read == null) return Truth.BOTH;
       operands.add(new GuardRead(node, classValue));
       if (read.isEmpty()) empty = true;
-      classes.addAll(read);
+      classes.add(read);
     }
     if (empty) return Truth.NEITHER;
     SetReader reader =
@@ -12412,11 +12412,11 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         };
     Truth truth = Truth.NEITHER;
     for (InstanceKey object : objects) {
-      // An instance of one class is an instance of the tuple; else any class's doubt is the
-      // object's, and a set still to fill makes it wait.
+      // An instance of one element of the tuple is an instance of the tuple; else any element's
+      // doubt is the object's, and a set still to fill makes it wait.
       Truth member = Truth.FALSE;
-      for (InstanceKey classObject : classes) {
-        Truth answer = guardValidator.isInstance(object, classObject, reader);
+      for (Collection<InstanceKey> classValue : classes) {
+        Truth answer = instanceOfOneOf(object, classValue, reader);
         if (answer == Truth.TRUE) {
           member = Truth.TRUE;
           break;
@@ -12428,6 +12428,31 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       if (truth == Truth.BOTH) break;
     }
     return truth;
+  }
+
+  /**
+   * Whether an object is an instance of the class a value holds, where the value holds one of
+   * several class objects at run time, unknown which: it is when it is an instance of each, is not
+   * when it is an instance of none, and is either way otherwise.
+   *
+   * @param object The object.
+   * @param classObjects The class objects the value may be.
+   * @param reader Reads another value's set.
+   * @return The answer, {@link Truth#NEITHER} while one it reads holds nothing yet.
+   */
+  private Truth instanceOfOneOf(
+      InstanceKey object, Collection<InstanceKey> classObjects, SetReader reader) {
+    boolean isOne = false, isNotOne = false, pending = false;
+    for (InstanceKey classObject : classObjects) {
+      Truth answer = guardValidator.isInstance(object, classObject, reader);
+      if (answer == Truth.BOTH) return Truth.BOTH;
+      if (answer == Truth.TRUE) isOne = true;
+      else if (answer == Truth.FALSE) isNotOne = true;
+      else pending = true;
+    }
+    if (isOne && isNotOne) return Truth.BOTH;
+    if (pending) return Truth.NEITHER;
+    return Truth.of(isOne);
   }
 
   /**

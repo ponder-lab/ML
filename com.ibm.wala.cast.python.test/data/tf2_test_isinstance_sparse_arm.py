@@ -27,6 +27,11 @@ def consume_unmodeled(x):
     assert not isinstance(x, tf.sparse.SparseTensor)
 
 
+def consume_class_value(x):
+    assert x.shape in ((2,), (3,))
+    assert x.dtype == tf.float32
+
+
 def consume_from_dense(x):
     assert isinstance(x, tf.sparse.SparseTensor)
     assert x.shape == (3,)
@@ -63,6 +68,12 @@ def sample_unmodeled(data, index):
     else:
         data = tf.gather(data, index)
     return data
+
+
+def pick(x, cls):
+    if isinstance(x, cls):
+        return tf.ones([2])
+    return tf.zeros([3])
 
 
 def sample_from_dense(data, index):
@@ -107,3 +118,8 @@ unmodeled = tf.cast(
     tf.roll(tf.constant([5, 6, 7], dtype=tf.int32), shift=1, axis=0), tf.int32
 )
 consume_unmodeled(sample_unmodeled(unmodeled, index))
+
+# A class value that holds one of two classes: an instance of one is not an instance of the class
+# the value holds.
+for cls in [tf.sparse.SparseTensor, list]:
+    consume_class_value(pick(sparse, cls))
