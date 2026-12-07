@@ -252,8 +252,8 @@ final class WorklistTypeResolver {
   private final Deque<Object> evaluating = new ArrayDeque<>();
 
   /**
-   * The system property that turns on {@link #withholdInterimUnknown}: clause 3 of wala/ML#758 as
-   * an engine rule (wala/ML#680).
+   * The system property that turns off {@link #withholdInterimUnknown}, clause 3 of wala/ML#758 as
+   * an engine rule (wala/ML#680), when set to {@code false}; the withholding is on otherwise.
    */
   static final String WITHHOLD_INTERIM_UNKNOWN_PROPERTY =
       "ariadne.typeResolution.withholdInterimUnknown";
@@ -267,9 +267,10 @@ final class WorklistTypeResolver {
    * restores ⊤ where the operands finally resolve nothing, as {@link
    * TensorGenerator#isObservationFinal} does per transfer. A partial result keeps its mark: a fold
    * that decides from its members would memoize a block verdict the restored mark could not undo.
+   * On unless {@link #WITHHOLD_INTERIM_UNKNOWN_PROPERTY} is {@code false}.
    */
   private final boolean withholdInterimUnknown =
-      Boolean.getBoolean(WITHHOLD_INTERIM_UNKNOWN_PROPERTY);
+      Boolean.parseBoolean(System.getProperty(WITHHOLD_INTERIM_UNKNOWN_PROPERTY, "true"));
 
   /**
    * Parallel to {@link #evaluating}: whether each evaluation in progress has read an interim ⊥, per
