@@ -1,0 +1,72 @@
+package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
+
+import com.ibm.wala.ipa.cha.ClassHierarchyException;
+import com.ibm.wala.util.CancelException;
+import java.io.IOException;
+import java.util.Map;
+import java.util.Set;
+import org.junit.Test;
+
+/**
+ * An {@code isinstance} test against {@code tf.sparse.SparseTensor} (<a
+ * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>), on {@code
+ * tf2_test_isinstance_sparse_arm.py}. Each loop feeds a function's result back as its argument, so
+ * the sparse arm's result would reach the test that guards it; only a test decided while the
+ * pointer analysis runs rules that arm out for a dense argument.
+ */
+public class TestIsInstanceSparseArm extends AbstractTensorTest {
+
+  private static final String FILE = "tf2_test_isinstance_sparse_arm.py";
+
+  /** A dense argument never takes the sparse arm. */
+  @Test
+  public void testDense() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_dense", 1, 1, Map.of(2, Set.of(TENSOR_3_INT32)));
+  }
+
+  /** A tuple of classes is tested class by class. */
+  @Test
+  public void testTuple() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_tuple", 1, 1, Map.of(2, Set.of(TENSOR_3_INT32)));
+  }
+
+  /** A sparse argument takes the sparse arm alone. */
+  @Test
+  public void testSparse() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_sparse", 1, 1, Map.of(2, Set.of(TENSOR_3_INT32.asSparse())));
+  }
+
+  /**
+   * A cast of a value no summary models ({@code tf.roll}): what the cast's input holds is not seen,
+   * so the test decides nothing and both arms are kept, the sparse arm's product beside the dense
+   * one. The cast's input is among the values the guard reads, so the check after the analysis
+   * opens the guard; without that, the guard would wait on the empty input and close both arms.
+   * Should {@code tf.roll} be modeled, another call no summary models takes its place.
+   */
+  @Test
+  public void testUnmodeledCastInput()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_unmodeled",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_INT32_UNKNOWN_SHAPE, TENSOR_INT32_UNKNOWN_SHAPE.asSparse())));
+  }
+
+  /**
+   * A sparse argument {@code tf.sparse.from_dense} makes, which the model allocates as a dense
+   * tensor, decides nothing, so both arms are taken.
+   */
+  @Test
+  public void testFromDense() throws ClassHierarchyException, CancelException, IOException {
+    // TODO: wala/ML#1353: TENSOR_3_INT32.asSparse() alone once `tf.sparse.from_dense` allocates a
+    // `SparseTensor`.
+    test(
+        FILE,
+        "consume_from_dense",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_3_INT32.asSparse(), TENSOR_3_INT32)));
+  }
+}
