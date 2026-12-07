@@ -938,6 +938,10 @@
         <new def="sort" class="Ltensorflow/functions/sort"/>
         <putfield class="LRoot" field="sort" fieldType="LRoot" ref="x" value="sort"/>
         <putfield class="LRoot" field="sort" fieldType="LRoot" ref="sort_ops" value="sort"/>
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/argsort -->
+        <new def="argsort" class="Ltensorflow/functions/argsort"/>
+        <putfield class="LRoot" field="argsort" fieldType="LRoot" ref="x" value="argsort"/>
+        <putfield class="LRoot" field="argsort" fieldType="LRoot" ref="sort_ops" value="argsort"/>
         <new def="range" class="Ltensorflow/functions/range"/>
         <putfield class="LRoot" field="range" fieldType="LRoot" ref="x" value="range"/>
         <putfield class="LRoot" field="range" fieldType="LRoot" ref="math_ops" value="range"/>
@@ -1082,6 +1086,31 @@
         <new def="unsorted_segment_mean" class="Ltensorflow/math/unsorted_segment_mean"/>
         <putfield class="LRoot" field="unsorted_segment_mean" fieldType="LRoot" ref="math" value="unsorted_segment_mean"/>
         <putfield class="LRoot" field="unsorted_segment_mean" fieldType="LRoot" ref="math_ops" value="unsorted_segment_mean"/>
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/math/segment_sum -->
+        <new def="segment_sum" class="Ltensorflow/math/segment_sum"/>
+        <putfield class="LRoot" field="segment_sum" fieldType="LRoot" ref="math" value="segment_sum"/>
+        <putfield class="LRoot" field="segment_sum" fieldType="LRoot" ref="math_ops" value="segment_sum"/>
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/math/segment_max -->
+        <new def="segment_max" class="Ltensorflow/math/segment_max"/>
+        <putfield class="LRoot" field="segment_max" fieldType="LRoot" ref="math" value="segment_max"/>
+        <putfield class="LRoot" field="segment_max" fieldType="LRoot" ref="math_ops" value="segment_max"/>
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/math/segment_mean -->
+        <new def="segment_mean" class="Ltensorflow/math/segment_mean"/>
+        <putfield class="LRoot" field="segment_mean" fieldType="LRoot" ref="math" value="segment_mean"/>
+        <putfield class="LRoot" field="segment_mean" fieldType="LRoot" ref="math_ops" value="segment_mean"/>
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/math/segment_min -->
+        <new def="segment_min" class="Ltensorflow/math/segment_min"/>
+        <putfield class="LRoot" field="segment_min" fieldType="LRoot" ref="math" value="segment_min"/>
+        <putfield class="LRoot" field="segment_min" fieldType="LRoot" ref="math_ops" value="segment_min"/>
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/math/segment_prod -->
+        <new def="segment_prod" class="Ltensorflow/math/segment_prod"/>
+        <putfield class="LRoot" field="segment_prod" fieldType="LRoot" ref="math" value="segment_prod"/>
+        <putfield class="LRoot" field="segment_prod" fieldType="LRoot" ref="math_ops" value="segment_prod"/>
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/math/cumsum -->
+        <new def="cumsum" class="Ltensorflow/math/cumsum"/>
+        <putfield class="LRoot" field="cumsum" fieldType="LRoot" ref="x" value="cumsum"/>
+        <putfield class="LRoot" field="cumsum" fieldType="LRoot" ref="math" value="cumsum"/>
+        <putfield class="LRoot" field="cumsum" fieldType="LRoot" ref="math_ops" value="cumsum"/>
         <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/acos -->
         <new def="acos" class="Ltensorflow/math/acos"/>
         <putfield class="LRoot" field="acos" fieldType="LRoot" ref="x" value="acos"/>
@@ -2169,6 +2198,48 @@
           <return value="res"/>
         </method>
       </class>
+      <class name="segment_sum" allocatable="true">
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/math/segment_sum. `<new>+<return>` paired with the `SegmentReduction` generator: dtype from `data`; shape `[n] ++ data.shape[1:]`, where `n`, the largest segment id plus one, is a `Dynamic` axis, as TensorFlow's static shape leaves it `None` (wala/ML#1420). -->
+        <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self data segment_ids name">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <class name="segment_max" allocatable="true">
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/math/segment_max. See `segment_sum` above; same `<new>+<return>` + `SegmentReduction` modeling (wala/ML#1420). -->
+        <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self data segment_ids name">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <class name="segment_mean" allocatable="true">
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/math/segment_mean. See `segment_sum` above; same `<new>+<return>` + `SegmentReduction` modeling (wala/ML#1420). -->
+        <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self data segment_ids name">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <class name="segment_min" allocatable="true">
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/math/segment_min. See `segment_sum` above; same `<new>+<return>` + `SegmentReduction` modeling (wala/ML#1420). -->
+        <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self data segment_ids name">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <class name="segment_prod" allocatable="true">
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/math/segment_prod. See `segment_sum` above; same `<new>+<return>` + `SegmentReduction` modeling (wala/ML#1420). -->
+        <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self data segment_ids name">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <class name="cumsum" allocatable="true">
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/math/cumsum. `<new>+<return>` paired with the `Cumsum` generator: the shape and dtype are `x`'s (wala/ML#1420). -->
+        <method name="do" descriptor="()LRoot;" numArgs="6" paramNames="self x axis exclusive reverse name">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
       <class name="acos" allocatable="true">
         <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/acos -->
         <method name="do" descriptor="()LRoot;" numArgs="3" paramNames="self x name">
@@ -3032,6 +3103,13 @@
           <new def="z" class="Ltensorflow/functions/convert_to_tensor"/>
           <call class="Ltensorflow/functions/convert_to_tensor" name="do" descriptor="()LRoot;" type="virtual" arg0="z" arg1="value" numArgs="2" def="y"/>
           <return value="y"/>
+        </method>
+      </class>
+      <class name="argsort" allocatable="true">
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/argsort. `<new>+<return>` paired with the `Argsort` generator: the shape is `values`'s and the dtype is `INT32` (wala/ML#1420). -->
+        <method name="do" descriptor="()LRoot;" numArgs="6" paramNames="self values axis direction stable name">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
         </method>
       </class>
       <class name="sort" allocatable="true">
