@@ -1532,6 +1532,11 @@ public class TestNetworkFixtures extends AbstractTensorTest {
    * href="https://github.com/wala/ML/issues/1354">wala/ML#1354</a>): the sparse arm's product,
    * which had no points-to set, is now a typed dense tensor.
    *
+   * <p>It fell back to 7 when {@code isinstance} tests were decided while the pointer analysis runs
+   * (<a href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>): {@code adj} is a {@code
+   * tf.SparseTensor}, so the arm that multiplies it by {@code tf.linalg.matmul} never runs, and its
+   * product is no longer made.
+   *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
    * @throws CancelException On analysis cancellation.
@@ -1553,7 +1558,7 @@ public class TestNetworkFixtures extends AbstractTensorTest {
         "GCN.call",
         "gcn_sparse_proj",
         2,
-        8,
+        7,
         Map.of(3, Set.of(TENSOR_4_8_FLOAT32), 4, Set.of(SPARSE_TENSOR_4_4_FLOAT32)));
   }
 
