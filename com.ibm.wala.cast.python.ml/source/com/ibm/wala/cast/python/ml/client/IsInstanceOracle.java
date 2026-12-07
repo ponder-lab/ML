@@ -27,7 +27,9 @@ import java.util.Set;
  * as a dense {@code Tensor} (<a href="https://github.com/wala/ML/issues/1353">wala/ML#1353</a>),
  * and an op such as {@code tf.cast} returns a sparse value for a sparse input, so a {@code Tensor}
  * is read as an instance of neither only when the op that allocates it never returns a sparse
- * value, or, for {@code tf.cast}, when its input is an instance of neither.
+ * value, or, for {@code tf.cast}, when its input is an instance of neither. Likewise, an object of
+ * a decided type is read as an instance only when the op that allocates it makes one ({@link
+ * #INSTANCE_OPS}).
  */
 final class IsInstanceOracle {
 
@@ -38,6 +40,24 @@ final class IsInstanceOracle {
           TensorFlowTypes.SPARSE_TENSOR_TYPE,
           "Ltf_sparse/SparseMatrix",
           TfSparseTypes.SPARSE_MATRIX_TYPE);
+
+  /**
+   * The summaries whose object of a decided instance type is an instance of it. Another summary may
+   * allocate that type for a value that becomes one only later: {@code tf.io.VarLenFeature}
+   * allocates a {@code SparseTensor} for a specification, which {@code tf.io.parse_single_example}
+   * returns unchanged as the parsed value (<a
+   * href="https://github.com/wala/ML/issues/1422">wala/ML#1422</a>), so its object is read as
+   * either.
+   */
+  private static final Set<String> INSTANCE_OPS =
+      Set.of(
+          "Ltensorflow/functions/SparseTensor",
+          "Ltensorflow/functions/sparse_eye",
+          "Ltensorflow/functions/sparse_reorder",
+          "Ltf_sparse/SparseMatrix",
+          "Ltf_sparse/eye",
+          "Ltf_sparse/diags",
+          "Ltf_sparse/concat");
 
   /**
    * The summaries whose {@code Tensor} is never sparse: each returns a dense tensor, or fails on a
@@ -119,12 +139,15 @@ final class IsInstanceOracle {
     if (object instanceof ConstantKey || isPythonScalarKey(object)) return Truth.FALSE;
     TypeReference type = allocatedType(object);
     if (type == null) return Truth.BOTH;
-    if (type.equals(instanceType)) return Truth.TRUE;
+    String opName =
+        object instanceof AllocationSiteInNode site
+            ? site.getNode().getMethod().getDeclaringClass().getName().toString()
+            : null;
+    if (type.equals(instanceType))
+      return opName != null && INSTANCE_OPS.contains(opName) ? Truth.TRUE : Truth.BOTH;
     if (KNOWN_TYPES.contains(type)) return Truth.FALSE;
-    if (!type.equals(TensorFlowTypes.TENSOR_TYPE) || !(object instanceof AllocationSiteInNode site))
-      return Truth.BOTH;
-    CGNode op = site.getNode();
-    String opName = op.getMethod().getDeclaringClass().getName().toString();
+    if (!type.equals(TensorFlowTypes.TENSOR_TYPE) || opName == null) return Truth.BOTH;
+    CGNode op = ((AllocationSiteInNode) object).getNode();
     if (DENSE_OPS.contains(opName)) return Truth.FALSE;
     if (!CAST_OP.equals(opName) || depth >= MAX_DEPTH) return Truth.BOTH;
     if (!casts.add(op)) return Truth.NEITHER;
