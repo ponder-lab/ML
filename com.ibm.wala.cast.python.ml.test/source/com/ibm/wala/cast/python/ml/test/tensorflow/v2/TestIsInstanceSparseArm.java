@@ -36,6 +36,38 @@ public class TestIsInstanceSparseArm extends AbstractTensorTest {
     test(FILE, "consume_sparse", 1, 1, Map.of(2, Set.of(TENSOR_3_INT32.asSparse())));
   }
 
+  /** A cast of a dense tensor is dense, read through the cast's input. */
+  @Test
+  public void testCastDense() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_cast_dense", 1, 1, Map.of(2, Set.of(TENSOR_3_INT32)));
+  }
+
+  /**
+   * A cast of a sparse tensor is sparse, read through the cast's input, so the test takes the
+   * sparse arm alone. The {@code Cast} generator types the cast's own result as dense, so the
+   * consumer reads a dense member beside the sparse one either way: the reading is the same with
+   * the cast decided nothing, and this case covers the read-through without witnessing it.
+   */
+  @Test
+  public void testCastSparse() throws ClassHierarchyException, CancelException, IOException {
+    // TODO: wala/ML#1419: TENSOR_3_INT32.asSparse() alone once the cast keeps its input's layout.
+    test(
+        FILE,
+        "consume_cast_sparse",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_3_INT32.asSparse(), TENSOR_3_INT32)));
+  }
+
+  /**
+   * A cast whose result feeds back to its input: the cast on its own walk adds nothing, so its
+   * other input, a dense tensor, decides it.
+   */
+  @Test
+  public void testCastLoop() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_cast_loop", 1, 1, Map.of(2, Set.of(TENSOR_3_INT32)));
+  }
+
   /**
    * A class operand that holds one of two classes, {@code tf.sparse.SparseTensor} or {@code list},
    * at run time: a {@code SparseTensor} is an instance of the first and not the second, so the test

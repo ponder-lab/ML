@@ -32,6 +32,24 @@ def consume_class_value(x):
     assert x.dtype == tf.float32
 
 
+def consume_cast_dense(x):
+    assert x.shape == (3,)
+    assert x.dtype == tf.int32
+    assert not isinstance(x, tf.sparse.SparseTensor)
+
+
+def consume_cast_sparse(x):
+    assert isinstance(x, tf.sparse.SparseTensor)
+    assert x.shape == (3,)
+    assert x.dtype == tf.int32
+
+
+def consume_cast_loop(x):
+    assert x.shape == (3,)
+    assert x.dtype == tf.int32
+    assert not isinstance(x, tf.sparse.SparseTensor)
+
+
 def consume_from_dense(x):
     assert isinstance(x, tf.sparse.SparseTensor)
     assert x.shape == (3,)
@@ -63,6 +81,30 @@ def sample_sparse(data, index):
 
 
 def sample_unmodeled(data, index):
+    if isinstance(data, tf.sparse.SparseTensor):
+        data = tf.sparse.reorder(data)
+    else:
+        data = tf.gather(data, index)
+    return data
+
+
+def sample_cast_dense(data, index):
+    if isinstance(data, tf.sparse.SparseTensor):
+        data = tf.sparse.reorder(data)
+    else:
+        data = tf.gather(data, index)
+    return data
+
+
+def sample_cast_sparse(data, index):
+    if isinstance(data, tf.sparse.SparseTensor):
+        data = tf.sparse.reorder(data)
+    else:
+        data = tf.gather(data, index)
+    return data
+
+
+def sample_cast_loop(data, index):
     if isinstance(data, tf.sparse.SparseTensor):
         data = tf.sparse.reorder(data)
     else:
@@ -123,3 +165,25 @@ consume_unmodeled(sample_unmodeled(unmodeled, index))
 # the value holds.
 for cls in [tf.sparse.SparseTensor, list]:
     consume_class_value(pick(sparse, cls))
+
+# A cast keeps a sparse tensor sparse and a dense one dense, so the test reads through it.
+cast_dense = tf.cast(tf.constant([5, 6, 7], dtype=tf.int64), tf.int32)
+for _ in range(2):
+    cast_dense = sample_cast_dense(cast_dense, index)
+consume_cast_dense(cast_dense)
+
+cast_sparse = tf.cast(
+    tf.sparse.SparseTensor(
+        indices=[[0], [2]], values=tf.constant([5, 7], dtype=tf.int64), dense_shape=[3]
+    ),
+    tf.int32,
+)
+for _ in range(2):
+    cast_sparse = sample_cast_sparse(cast_sparse, index)
+consume_cast_sparse(cast_sparse)
+
+# The cast's result feeds back to its own input, so the cast is on its own walk.
+cast_loop = tf.constant([5, 6, 7], dtype=tf.int32)
+for _ in range(2):
+    cast_loop = sample_cast_loop(tf.cast(cast_loop, tf.int32), index)
+consume_cast_loop(cast_loop)
