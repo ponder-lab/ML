@@ -83,11 +83,17 @@ public class TestMathOps extends AbstractTensorTest {
    * <p>The count rose from fifteen to sixteen when comparison operators were typed (wala/ML#1074):
    * the {@code logits < min_values} condition of the closing {@code tf.where} is a {@code bool}
    * tensor, as at run time.
+   *
+   * <p>The count rose from sixteen to eighteen when {@code tf.cumsum} was modeled (wala/ML#1420):
+   * {@code cumulative_probs} is a {@code (1, 5)} {@code float32} tensor and {@code cumulative_probs
+   * <= p} a {@code (1, 5)} {@code bool} one, and the values computed from them, through {@code
+   * indices} and {@code min_values}, take their run-time shapes, where an axis read unknown or
+   * unresolved before.
    */
   @Test
   public void testTopPLogits()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    test("tf2_test_top_p_logits.py", "top_p_logits", 1, 16, Map.of(2, Set.of(TENSOR_1_5_FLOAT32)));
+    test("tf2_test_top_p_logits.py", "top_p_logits", 1, 18, Map.of(2, Set.of(TENSOR_1_5_FLOAT32)));
   }
 
   /**
