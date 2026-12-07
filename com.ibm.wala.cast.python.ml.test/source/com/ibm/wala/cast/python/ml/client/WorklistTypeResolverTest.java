@@ -1935,4 +1935,58 @@ public class WorklistTypeResolverTest {
     if (value == null) System.clearProperty(property);
     else System.setProperty(property, value);
   }
+
+  /**
+   * A two-query ring in which {@code A} answers ⊤ for {@code B} while {@code B} is still ⊥, and
+   * {@code B} joins a scalar base with {@code A} (wala/ML#680). Demanding {@code B} reads {@code A}
+   * inline, which reads {@code B} on the stack.
+   *
+   * @param engine The engine.
+   * @return {@code B}'s value.
+   */
+  private static Object interimUnknownRing(WorklistTypeResolver engine) {
+    ShapeResult scalar = ShapeResult.of(Set.of(List.of()));
+    Supplier<Object> a =
+        () -> {
+          ShapeResult b = (ShapeResult) engine.read("B", () -> scalar, true);
+          return b.isBottom() ? ShapeResult.unknown() : b;
+        };
+    return engine.demand("B", () -> scalar.union((ShapeResult) engine.read("A", a, true)), true);
+  }
+
+  /**
+   * Without the withholding, the interim ⊤ {@code A} answers joins into {@code B}, and the
+   * settlement pass's recomputation from settled values, every one marked, keeps the mark.
+   */
+  @Test
+  public void testInterimUnknownStaysWithoutWithholding() {
+    String before = System.getProperty(WorklistTypeResolver.WITHHOLD_INTERIM_UNKNOWN_PROPERTY);
+    System.setProperty(WorklistTypeResolver.WITHHOLD_INTERIM_UNKNOWN_PROPERTY, "false");
+    try {
+      WorklistTypeResolver engine = WorklistTypeResolver.install(null);
+      ShapeResult b = (ShapeResult) interimUnknownRing(engine);
+      assertTrue("The interim mark stays: " + b, b.hasUnknown());
+      assertEquals(0, engine.withheldResults());
+    } finally {
+      restore(WorklistTypeResolver.WITHHOLD_INTERIM_UNKNOWN_PROPERTY, before);
+    }
+  }
+
+  /**
+   * With the withholding, {@code A}'s interim ⊤ is withheld as ⊥, {@code B} settles to its base,
+   * and the settled recomputation of {@code A} reads that base (wala/ML#680).
+   */
+  @Test
+  public void testInterimUnknownWithheld() {
+    String before = System.getProperty(WorklistTypeResolver.WITHHOLD_INTERIM_UNKNOWN_PROPERTY);
+    System.setProperty(WorklistTypeResolver.WITHHOLD_INTERIM_UNKNOWN_PROPERTY, "true");
+    try {
+      WorklistTypeResolver engine = WorklistTypeResolver.install(null);
+      ShapeResult b = (ShapeResult) interimUnknownRing(engine);
+      assertEquals(ShapeResult.of(Set.of(List.of())), b);
+      assertTrue(engine.withheldResults() > 0);
+    } finally {
+      restore(WorklistTypeResolver.WITHHOLD_INTERIM_UNKNOWN_PROPERTY, before);
+    }
+  }
 }

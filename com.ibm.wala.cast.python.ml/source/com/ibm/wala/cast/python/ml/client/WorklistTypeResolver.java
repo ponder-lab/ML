@@ -284,6 +284,12 @@ final class WorklistTypeResolver {
   private long withheldResults;
 
   /**
+   * How many times {@link #mayObserveInterim} held only because a withheld key's ⊥ was pending,
+   * with no cycle seen and an empty worklist.
+   */
+  private long interimOnlyByWithheld;
+
+  /**
    * The logical clock of state writes, for the settlement pass's skip of a query whose inputs have
    * not changed since its last settled recomputation. See {@link #cyclicCause}.
    */
@@ -622,7 +628,9 @@ final class WorklistTypeResolver {
             "Interim unknowns withheld (wala/ML#680): "
                 + (engine.withholdInterimUnknown ? "on, " : "off, ")
                 + engine.withheldResults
-                + " results.");
+                + " results; "
+                + engine.interimOnlyByWithheld
+                + " reads interim only because a withheld value was pending.");
     SETTLEMENT_CENSUS.fine(
         () ->
             "Tracked values: "
@@ -1308,13 +1316,17 @@ final class WorklistTypeResolver {
   /**
    * Returns whether an evaluation running now could observe an interim (still-converging) value.
    * Interim values are observable only through an on-stack read (a cycle, which sets the cycle
-   * flag) or a read of an enqueued key (a nonempty worklist); without either, hybrid inline
+   * flag), a read of an enqueued key (a nonempty worklist), or a read of a withheld key, whose ⊥
+   * stands until the settlement pass restores it (wala/ML#680); without any, hybrid inline
    * scheduling makes every read final on return.
    *
    * @return {@code true} iff a value read now may later grow.
    */
   boolean mayObserveInterim() {
-    return this.cycleSeen || !this.worklist.isEmpty();
+    if (this.cycleSeen || !this.worklist.isEmpty()) return true;
+    if (this.withheld.isEmpty()) return false;
+    this.interimOnlyByWithheld++;
+    return true;
   }
 
   /**
