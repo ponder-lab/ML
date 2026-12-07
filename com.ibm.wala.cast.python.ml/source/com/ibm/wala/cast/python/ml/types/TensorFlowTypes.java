@@ -1177,6 +1177,16 @@ public class TensorFlowTypes extends PythonTypes {
 
   private static final String SPARSE_REORDER_SIGNATURE = "tf.sparse.reorder()";
 
+  /** https://www.tensorflow.org/api_docs/python/tf/sparse/sparse_dense_matmul. */
+  public static final MethodReference SPARSE_DENSE_MATMUL =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader,
+              TypeName.string2TypeName("Ltensorflow/functions/sparse_dense_matmul")),
+          AstMethodReference.fnSelector);
+
+  private static final String SPARSE_DENSE_MATMUL_SIGNATURE = "tf.sparse.sparse_dense_matmul()";
+
   /** https://www.tensorflow.org/api_docs/python/tf/io/VarLenFeature. */
   public static final MethodReference VAR_LEN_FEATURE =
       MethodReference.findOrCreate(
@@ -3673,6 +3683,7 @@ public class TensorFlowTypes extends PythonTypes {
           Map.entry(SPARSE_FROM_DENSE.getDeclaringClass(), SPARSE_FROM_DENSE_SIGNATURE),
           Map.entry(SPARSE_TO_DENSE.getDeclaringClass(), SPARSE_TO_DENSE_SIGNATURE),
           Map.entry(SPARSE_REORDER.getDeclaringClass(), SPARSE_REORDER_SIGNATURE),
+          Map.entry(SPARSE_DENSE_MATMUL.getDeclaringClass(), SPARSE_DENSE_MATMUL_SIGNATURE),
           Map.entry(VAR_LEN_FEATURE.getDeclaringClass(), VAR_LEN_FEATURE_SIGNATURE),
           Map.entry(FIXED_LEN_FEATURE.getDeclaringClass(), FIXED_LEN_FEATURE_SIGNATURE),
           Map.entry(ONES.getDeclaringClass(), ONES_SIGNATURE),

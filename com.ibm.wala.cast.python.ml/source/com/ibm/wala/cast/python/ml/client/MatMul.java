@@ -48,6 +48,26 @@ public class MatMul extends TensorGenerator {
     super(node);
   }
 
+  /**
+   * The position of a parameter in this operation's signature.
+   *
+   * @param parameter The parameter.
+   * @return Its position, or {@link #UNDEFINED_PARAMETER_POSITION} when the operation has none.
+   */
+  protected int getParameterPosition(Parameters parameter) {
+    return parameter.getIndex();
+  }
+
+  /**
+   * The keyword name of a parameter in this operation's signature.
+   *
+   * @param parameter The parameter.
+   * @return Its name, or {@code null} when the operation has none.
+   */
+  protected String getParameterName(Parameters parameter) {
+    return parameter.getName();
+  }
+
   @Override
   protected Set<List<Dimension<?>>> getDefaultShapes(PropagationCallGraphBuilder builder) {
     return this.getDefaultShapeResult(builder).toLegacy();
@@ -129,13 +149,21 @@ public class MatMul extends TensorGenerator {
    */
   @Override
   protected Set<DType> getDefaultDTypes(PropagationCallGraphBuilder builder) {
-    Set<DType> aDTypes = dtypesOfArg(builder, 0, "a");
+    Set<DType> aDTypes =
+        dtypesOfArg(
+            builder, this.getParameterPosition(Parameters.A), this.getParameterName(Parameters.A));
     if (isResolvedDTypes(aDTypes)) {
-      Set<DType> bDTypes = dtypesOfArg(builder, 1, "b");
+      Set<DType> bDTypes =
+          dtypesOfArg(
+              builder,
+              this.getParameterPosition(Parameters.B),
+              this.getParameterName(Parameters.B));
       if (isResolvedDTypes(bDTypes)) return commonDTypes(aDTypes, bDTypes);
       return aDTypes;
     }
-    Set<DType> bDTypes = dtypesOfArg(builder, 1, "b");
+    Set<DType> bDTypes =
+        dtypesOfArg(
+            builder, this.getParameterPosition(Parameters.B), this.getParameterName(Parameters.B));
     if (isResolvedDTypes(bDTypes)) return bDTypes;
     if (hasKnownDType(aDTypes)) return aDTypes;
     if (bDTypes != null && !bDTypes.isEmpty()) return bDTypes;
@@ -197,20 +225,22 @@ public class MatMul extends TensorGenerator {
    * The possible values of a flag: its literal values, {@code false} when no call site supplies it
    * (the API default), and both when a site supplies a value that doesn't resolve to a literal
    * {@code bool}, such as a computed {@code bool}, whose points-to set reads as empty here just as
-   * an omitted argument's does (wala/ML#865).
+   * an omitted argument's does (wala/ML#865). A flag the operation has no parameter for is {@code
+   * false}.
    *
    * @param builder The propagation call graph builder.
    * @param flag The flag.
    * @return The possible values, never empty.
    */
   private Set<Boolean> getPossibleFlagValues(PropagationCallGraphBuilder builder, Parameters flag) {
+    int position = this.getParameterPosition(flag);
+    if (position == UNDEFINED_PARAMETER_POSITION) return Set.of(false);
+    String name = this.getParameterName(flag);
     Set<Boolean> values =
-        getPossibleBooleanValues(
-            this.getArgumentPointsToSet(builder, flag.getIndex(), flag.getName()));
+        getPossibleBooleanValues(this.getArgumentPointsToSet(builder, position, name));
     if (values != null && !values.isEmpty()) return values;
     if (values != null
-        && Boolean.FALSE.equals(
-            this.isArgumentSyntacticallySupplied(builder, flag.getIndex(), flag.getName())))
+        && Boolean.FALSE.equals(this.isArgumentSyntacticallySupplied(builder, position, name)))
       return Set.of(false);
     return Set.of(false, true);
   }
@@ -227,8 +257,8 @@ public class MatMul extends TensorGenerator {
    * @return The resolved shapes, or {@code null} if neither path recovers a concrete shape.
    */
   private ShapeResult shapeResultOfArg(PropagationCallGraphBuilder builder, Parameters operand) {
-    int paramPos = operand.getIndex();
-    String paramName = operand.getName();
+    int paramPos = this.getParameterPosition(operand);
+    String paramName = this.getParameterName(operand);
     // The per-context caller walk resolves the argument at its call site, where a φ-defined
     // argument's arm feasibility prunes (wala/ML#746); the argument's points-to union cannot
     // distinguish arms (it is the union over all of them), so it serves as the floor rather than
@@ -284,8 +314,18 @@ public class MatMul extends TensorGenerator {
   protected TypeFeed getTypeFeed(PropagationCallGraphBuilder builder) {
     CGNode node = this.getNode();
     if (node == null || node.getIR() == null) return null;
-    int aVn = this.getArgumentValueNumber(builder, 0, "a", true);
-    int bVn = this.getArgumentValueNumber(builder, 1, "b", true);
+    int aVn =
+        this.getArgumentValueNumber(
+            builder,
+            this.getParameterPosition(Parameters.A),
+            this.getParameterName(Parameters.A),
+            true);
+    int bVn =
+        this.getArgumentValueNumber(
+            builder,
+            this.getParameterPosition(Parameters.B),
+            this.getParameterName(Parameters.B),
+            true);
     if (aVn <= 0 || bVn <= 0) return null;
     return new TypeFeed(
         List.of(

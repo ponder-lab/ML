@@ -310,4 +310,78 @@ public class TestSparseTensors extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TensorType.of(INT_32, 2, 2).asSparse())));
   }
+
+  /**
+   * {@code tf.sparse.sparse_dense_matmul} of a sparse and a dense matrix is their dense product (<a
+   * href="https://github.com/wala/ML/issues/1354">wala/ML#1354</a>).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testSparseDenseMatMul() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_sparse_dense_matmul.py",
+        "consume_product",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_4_FLOAT32)));
+  }
+
+  /**
+   * {@code tf.sparse.sparse_dense_matmul} of a {@code tf.sparse.reorder} result.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testSparseDenseMatMulReordered()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_sparse_dense_matmul.py",
+        "consume_reordered",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_4_FLOAT32)));
+  }
+
+  /**
+   * {@code tf.sparse.sparse_dense_matmul} with {@code adjoint_a}, which transposes the sparse
+   * operand.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testSparseDenseMatMulAdjointA()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_sparse_dense_matmul.py",
+        "consume_adjoint_a",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_6_FLOAT32)));
+  }
+
+  /**
+   * {@code tf.sparse.sparse_dense_matmul} with {@code adjoint_b}, which transposes the dense
+   * operand.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testSparseDenseMatMulAdjointB()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_sparse_dense_matmul.py",
+        "consume_adjoint_b",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_5_FLOAT32)));
+  }
 }

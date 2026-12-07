@@ -1528,6 +1528,10 @@ public class TestNetworkFixtures extends AbstractTensorTest {
    * now dispatches, so {@code outputs} (the {@code Dense} result), the residual {@code outputs +=
    * features} value, and the return alias gained tensor types &mdash; a precision gain.
    *
+   * <p>It rose from 7 to 8 when {@code tf.sparse.sparse_dense_matmul} was modeled (<a
+   * href="https://github.com/wala/ML/issues/1354">wala/ML#1354</a>): the sparse arm's product,
+   * which had no points-to set, is now a typed dense tensor.
+   *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
    * @throws CancelException On analysis cancellation.
@@ -1549,7 +1553,7 @@ public class TestNetworkFixtures extends AbstractTensorTest {
         "GCN.call",
         "gcn_sparse_proj",
         2,
-        7,
+        8,
         Map.of(3, Set.of(TENSOR_4_8_FLOAT32), 4, Set.of(SPARSE_TENSOR_4_4_FLOAT32)));
   }
 
