@@ -6,13 +6,13 @@ import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuild
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.Truth;
 import com.ibm.wala.cast.python.ml.types.NumpyTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes;
+import com.ibm.wala.cast.python.ml.types.TfSparseTypes;
 import com.ibm.wala.cast.python.types.PythonTypes;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
 import com.ibm.wala.ipa.callgraph.propagation.ConcreteTypeKey;
 import com.ibm.wala.ipa.callgraph.propagation.ConstantKey;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
-import com.ibm.wala.types.TypeName;
 import com.ibm.wala.types.TypeReference;
 import com.ibm.wala.util.collections.HashSetFactory;
 import java.util.Collection;
@@ -31,19 +31,13 @@ import java.util.Set;
  */
 final class IsInstanceOracle {
 
-  /** The instance type of {@code tf_sparse.SparseMatrix}. */
-  private static final TypeReference SPARSE_MATRIX_TYPE =
-      TypeReference.findOrCreate(
-          PythonTypes.pythonLoader,
-          TypeName.string2TypeName("Ltf_sparse/sparse_matrix/SparseMatrix"));
-
   /** Each class object's type, mapped to the type of its instances. */
   private static final Map<String, TypeReference> INSTANCE_TYPE_OF_CLASS =
       Map.of(
           "Ltensorflow/functions/SparseTensor",
           TensorFlowTypes.SPARSE_TENSOR_TYPE,
           "Ltf_sparse/SparseMatrix",
-          SPARSE_MATRIX_TYPE);
+          TfSparseTypes.SPARSE_MATRIX_TYPE);
 
   /**
    * The summaries whose {@code Tensor} is never sparse: each returns a dense tensor, or fails on a
@@ -75,7 +69,7 @@ final class IsInstanceOracle {
   private static final Set<TypeReference> KNOWN_TYPES =
       Set.of(
           TensorFlowTypes.SPARSE_TENSOR_TYPE,
-          SPARSE_MATRIX_TYPE,
+          TfSparseTypes.SPARSE_MATRIX_TYPE,
           TensorFlowTypes.VARIABLES_VARIABLE,
           TensorFlowTypes.NDARRAY_TYPE,
           NumpyTypes.NDARRAY_TYPE,

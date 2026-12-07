@@ -304,6 +304,7 @@ import com.ibm.wala.cast.python.ml.types.TensorFlowTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
+import com.ibm.wala.cast.python.ml.types.TfSparseTypes;
 import com.ibm.wala.cast.python.ssa.PythonInvokeInstruction;
 import com.ibm.wala.cast.python.ssa.PythonPropertyRead;
 import com.ibm.wala.cast.python.ssa.PythonPropertyWrite;
@@ -3543,6 +3544,19 @@ public class TensorGeneratorFactory {
   };
 
   /**
+   * Whether a type is in a modeled tensor-library namespace ({@link #TENSOR_LIBRARY_TYPE_ROOTS}).
+   *
+   * @param type The type.
+   * @return {@code true} iff the type's name is a root or lies under one.
+   */
+  private static boolean isInTensorLibrary(TypeReference type) {
+    String name = type.getName().toString();
+    for (String root : TENSOR_LIBRARY_TYPE_ROOTS)
+      if (name.equals(root) || name.startsWith(root + "/")) return true;
+    return false;
+  }
+
+  /**
    * Whether a value is the result of a call whose callee is an attribute read on a receiver that
    * the points-to analysis places in a tensor-library namespace (wala/ML#911): {@code
    * tf.some_unmodeled_op(...)}, where the receiver is the {@code tensorflow} module allocation, or
@@ -3787,6 +3801,9 @@ public class TensorGeneratorFactory {
         // internal: a binop over it is sparse-matrix algebra, not a tensor op. Only its dense
         // `dot` product boundary is typed (`SparseMatrixDot`).
         if (allocated.equals(ScipyTypes.SPARSE_MATRIX_TYPE)) continue;
+        // A `tf_sparse` sparse matrix is likewise untyped: a binop over it is the library's own
+        // sparse-matrix algebra, which returns another sparse matrix (wala/ML#1053).
+        if (allocated.equals(TfSparseTypes.SPARSE_MATRIX_TYPE)) continue;
         // An allocation in a node that never runs, as a call in a store the branch fold rules out
         // makes, reaches the operand only through an edge the tensor analysis cuts, so the operand
         // it reaches reads as no tensor there (wala/ML#1417).
@@ -5157,7 +5174,12 @@ public class TensorGeneratorFactory {
       // `argmax` class. All candidate constant-string member-names from the
       // points-to set are checked, not just the first, to avoid
       // iteration-order-dependent behavior on multi-candidate sites.
+      //
+      // The match is by member name alone, so a callee another library's summary models, such as
+      // `tf_sparse.eye`, would match `tf.eye`'s trampoline; the fallback is for a callee in a
+      // tensor-library namespace only (wala/ML#1053).
       for (String propertyName : getPropertyReadMemberNames(source, builder)) {
+        if (!isInTensorLibrary(calledFunction)) break;
         if (!getTensorflowReadDataPropertyNames(builder).contains(propertyName)) continue;
         final String capturedName = propertyName;
         final TypeReference capturedFunction = calledFunction;
