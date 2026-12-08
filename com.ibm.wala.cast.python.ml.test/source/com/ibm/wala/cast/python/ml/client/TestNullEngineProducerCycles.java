@@ -234,6 +234,20 @@ public class TestNullEngineProducerCycles extends AbstractTensorTest {
   }
 
   /**
+   * A sum a loop feeds back into itself, of a tensor that reads beside an unknown dtype and a
+   * {@code float32} one, read outside an analysis run (<a
+   * href="https://github.com/wala/ML/issues/1424">wala/ML#1424</a>): {@code (3, 4)} float32, the
+   * program's value.
+   */
+  @Test
+  public void testNarrowedLoopReadDirectly()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    assertEquals(
+        Set.of(TensorType.of(FLOAT_32, 3, 4)),
+        readDirectly("tf2_test_tensor_dtype_narrowing.py", "consume_looped"));
+  }
+
+  /**
    * The same values read inside an analysis run, where the resolver converges the cycles (<a
    * href="https://github.com/wala/ML/issues/1174">wala/ML#1174</a>).
    */

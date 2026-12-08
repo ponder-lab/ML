@@ -3872,7 +3872,7 @@ public abstract class TensorGenerator implements Cloneable {
   }
 
   /** The caller-argument mapping is ambiguous: a keyword-bearing call the position cannot cover. */
-  private static final int AMBIGUOUS_ARGUMENT = -1;
+  protected static final int AMBIGUOUS_ARGUMENT = -1;
 
   /**
    * Maps a callee parameter position to the caller-side argument value number.
@@ -5289,7 +5289,7 @@ public abstract class TensorGenerator implements Cloneable {
    * @return The argument's value number, {@code 0} when the call passes none by keyword, or {@link
    *     #AMBIGUOUS_ARGUMENT} when the call is not one whose keywords can be read.
    */
-  private static int keywordArgument(CGNode callee, int vn, SSAAbstractInvokeInstruction call) {
+  protected static int keywordArgument(CGNode callee, int vn, SSAAbstractInvokeInstruction call) {
     if (!(call instanceof PythonInvokeInstruction pyCall) || pyCall.firstStarredPosition() > 0)
       return AMBIGUOUS_ARGUMENT;
     String[] names = callee.getIR().getLocalNames(0, vn);
@@ -5358,7 +5358,7 @@ public abstract class TensorGenerator implements Cloneable {
    * @param visited The values already read; grown.
    * @return Whether such a value may reach the value.
    */
-  private static boolean mayTakeUnseenValue(
+  protected static boolean mayTakeUnseenValue(
       PropagationCallGraphBuilder builder,
       CGNode node,
       int vn,
