@@ -118,4 +118,18 @@ public class TestKerasCallInput extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_2_FLOAT32)));
   }
+
+  /**
+   * A list of a graph's tensors that a model relays through its pooling layers in a loop keeps each
+   * position's reading: the index the layer gathers stays an {@code int32} index.
+   */
+  @Test(timeout = 60_000)
+  public void testPooled() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_keras_call_input_pooled.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_32, 2))));
+  }
 }

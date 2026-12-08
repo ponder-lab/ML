@@ -59,6 +59,16 @@ public class KerasCallInput extends TensorGenerator {
     return (KerasCallInput) super.clone();
   }
 
+  /**
+   * The conversion, since every conversion one layer application makes is anchored on the same
+   * node: without it, the first conversion's memoized reading replays for the others (<a
+   * href="https://github.com/wala/ML/issues/830">wala/ML#830</a>).
+   */
+  @Override
+  protected Object operationDiscriminator() {
+    return this.key;
+  }
+
   @Override
   protected Set<List<Dimension<?>>> getDefaultShapes(PropagationCallGraphBuilder builder) {
     Set<List<Dimension<?>>> shapes = this.getShapesOfValue(builder, this.sources(builder));
