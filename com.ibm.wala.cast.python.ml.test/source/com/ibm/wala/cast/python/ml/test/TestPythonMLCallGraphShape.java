@@ -1,15 +1,23 @@
 package com.ibm.wala.cast.python.ml.test;
 
 import static java.util.Collections.emptyList;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import com.ibm.wala.cast.ipa.callgraph.CAstCallGraphUtil;
+import com.ibm.wala.cast.lsp.AnalysisError;
 import com.ibm.wala.cast.python.client.PythonAnalysisEngine;
+import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.ml.analysis.TensorTypeAnalysis;
+import com.ibm.wala.cast.python.ml.analysis.TensorTypeAnalysis.ConvError;
+import com.ibm.wala.cast.python.ml.analysis.TensorTypeAnalysis.ReshapeError;
 import com.ibm.wala.cast.python.ml.analysis.TensorVariable;
 import com.ibm.wala.cast.python.ml.client.PythonTensorAnalysisEngine;
 import com.ibm.wala.cast.python.test.TestJythonCallGraphShape;
 import com.ibm.wala.cast.python.types.PythonTypes;
 import com.ibm.wala.cast.python.util.Util;
+import com.ibm.wala.cast.tree.CAstSourcePositionMap.Position;
+import com.ibm.wala.cast.tree.impl.LineNumberPosition;
 import com.ibm.wala.cast.types.AstMethodReference;
 import com.ibm.wala.classLoader.CallSiteReference;
 import com.ibm.wala.classLoader.Module;
@@ -18,6 +26,8 @@ import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.ibm.wala.ipa.callgraph.CallGraphBuilder;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
+import com.ibm.wala.ipa.callgraph.propagation.LocalPointerKey;
+import com.ibm.wala.ipa.callgraph.propagation.PointerKey;
 import com.ibm.wala.ipa.callgraph.propagation.PropagationCallGraphBuilder;
 import com.ibm.wala.ipa.callgraph.propagation.SSAPropagationCallGraphBuilder;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
@@ -31,10 +41,14 @@ import java.io.File;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.stream.StreamSupport;
 
 public abstract class TestPythonMLCallGraphShape extends TestJythonCallGraphShape {
 
@@ -153,5 +167,114 @@ public abstract class TestPythonMLCallGraphShape extends TestJythonCallGraphShap
         ((SSAPropagationCallGraphBuilder) builder).getCFAContextInterpreter(),
         E.getPointerAnalysis(),
         CG);
+  }
+
+  /**
+   * The errors the analysis reports for a file, with the call graph it built, so a test can tell a
+   * function that reports nothing from one the analysis never reached.
+   *
+   * @param callGraph The call graph.
+   * @param errors The reported errors, keyed by the value each is reported at.
+   */
+  public record ErrorReport(CallGraph callGraph, Map<PointerKey, AnalysisError> errors) {}
+
+  /**
+   * Analyzes a file and returns the errors the analysis reports for it, as {@link
+   * PythonTensorAnalysisEngine#getErrors()} gives them to the linter and the language server (<a
+   * href="https://github.com/wala/ML/issues/1392">wala/ML#1392</a>), with the call graph.
+   *
+   * @param filename The file to analyze.
+   * @return The reported errors and the call graph.
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the file.
+   */
+  protected ErrorReport getErrors(String filename)
+      throws ClassHierarchyException, CancelException, IOException {
+    PythonTensorAnalysisEngine engine = makeEngine(emptyList(), filename);
+    PythonSSAPropagationCallGraphBuilder builder = engine.defaultCallGraphBuilder();
+    Util.addPytestEntrypoints(builder);
+    CallGraph callGraph = builder.makeCallGraph(builder.getOptions());
+    engine.performAnalysis(builder);
+    return new ErrorReport(callGraph, engine.getErrors());
+  }
+
+  /**
+   * A position on a line of a fixture, where a test expects an error to be reported.
+   *
+   * @param line The line.
+   * @return The position.
+   */
+  protected static Position at(int line) {
+    return new LineNumberPosition(null, null, line);
+  }
+
+  /**
+   * What a test compares of an error: its class, its line and the types it names, so a test
+   * compares what the error says rather than how its message is written or where on the line it is.
+   * An error of another kind than a reshape or a convolution is compared by its message.
+   *
+   * @param error The error.
+   * @return The error's class, line and types.
+   */
+  private static List<Object> describe(AnalysisError error) {
+    List<Object> description =
+        new ArrayList<>(List.of(error.getClass().getSimpleName(), error.position().getFirstLine()));
+    if (error instanceof ReshapeError reshape)
+      description.addAll(List.of(reshape.from(), reshape.to()));
+    else if (error instanceof ConvError conv)
+      description.addAll(List.of(conv.from(), conv.dimensions()));
+    else description.add(error.toString());
+    return description;
+  }
+
+  /**
+   * Tests the errors the analysis reports in a function of a fixture (<a
+   * href="https://github.com/wala/ML/issues/1392">wala/ML#1392</a>). The function must be analyzed,
+   * so a function that reports nothing is told apart from one the analysis never reached, and the
+   * errors reported in it must be exactly the expected ones.
+   *
+   * @param filename The fixture.
+   * @param functionName The function of the fixture whose errors are tested.
+   * @param expectedErrors The errors expected in the function, none for a function that must report
+   *     nothing, each placed {@link #at} its line.
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the fixture.
+   */
+  protected void testErrors(
+      String filename, String functionName, Set<? extends AnalysisError> expectedErrors)
+      throws ClassHierarchyException, CancelException, IOException {
+    ErrorReport report = this.getErrors(filename);
+    String declaringClass = "Lscript " + filename + "/" + functionName;
+    assertTrue(
+        functionName + " is analyzed",
+        StreamSupport.stream(report.callGraph().spliterator(), false)
+            .anyMatch(node -> isDeclaredBy(node, declaringClass)));
+
+    Set<List<Object>> reported = new HashSet<>();
+    report
+        .errors()
+        .forEach(
+            (key, error) -> {
+              if (key instanceof LocalPointerKey
+                  && isDeclaredBy(((LocalPointerKey) key).getNode(), declaringClass))
+                reported.add(describe(error));
+            });
+
+    Set<List<Object>> expected = new HashSet<>();
+    for (AnalysisError error : expectedErrors) expected.add(describe(error));
+    assertEquals("The errors reported in " + functionName, expected, reported);
+  }
+
+  /**
+   * Whether a call-graph node is the body of the function a class name names.
+   *
+   * @param node The node.
+   * @param declaringClass The function's class name.
+   * @return {@code true} iff the node's method is declared by that class.
+   */
+  private static boolean isDeclaredBy(CGNode node, String declaringClass) {
+    return node.getMethod().getDeclaringClass().getName().toString().equals(declaringClass);
   }
 }

@@ -221,4 +221,20 @@ When the PA assignment graph propagates a tensor type into a destination that se
 
 - When you close an issue, search the tests for the `TODO`s that name it and update them: narrow the observed-form assertion, or remove `expected = AssertionError.class`.
 
+### Testing Diagnostics
+
+The errors the analysis reports, the ones `PythonTensorAnalysisEngine.getErrors()` gives to the linter and the language server, are tested with `testErrors`, which every test class extending `TestPythonMLCallGraphShape` has (wala/ML#1392). TensorFlow 2 cases go in `tensorflow/v2/TestDiagnostics`, and TensorFlow 1 programs beside the other TensorFlow 1 tests, as `buggy_convolutional_network.py` is in `TestTensorflowModel`. A test calls `testErrors` with its fixture, the function under test and the errors expected in that function, each the analysis's own error, `ReshapeError` or `ConvError` of `TensorTypeAnalysis`, placed `at` its line:
+
+```java
+@Test
+public void testReshapeMismatch() throws ClassHierarchyException, CancelException, IOException {
+	testErrors(
+			"tf2_test_reshape_error.py",
+			"reshape_mismatch",
+			Set.of(new ReshapeError(TensorType.of(FLOAT_32, 2, 3), TensorType.of(FLOAT_32, 4, 2), at(8), null)));
+}
+```
+
+`testErrors` checks that the analysis reached the function, then that the errors reported in it are exactly the expected ones, compared by their class, their line and the types they name: a reshape error's input and target types, and a convolution error's input type and spatial dimensions. An error of another kind is compared by its message. Where on the line an error is, and where its input is defined, are not compared, so an expected error's definer is `null`. A case that must report nothing expects `Set.of()`. As with any fixture, the function must run under TensorFlow: assert a valid operation's shape and dtype, and wrap an operation that must fail in a `try` that asserts the exception TensorFlow raises.
+
 [SO post]: https://stackoverflow.com/questions/4955635/how-to-add-local-jar-files-to-a-maven-project#answer-4955635
