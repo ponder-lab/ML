@@ -250,4 +250,36 @@ public class TestUnseenGuardValues extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
   }
+
+  /**
+   * A value read from a list by its position, every write of which is seen, decides an {@code
+   * isinstance} guard on it: the sparse arm is ruled out for a dense tensor (<a
+   * href="https://github.com/wala/ML/issues/1430">wala/ML#1430</a>).
+   */
+  @Test
+  public void testIntegerMemberSeen()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_unseen_integer_member_seen.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
+
+  /**
+   * A value read from a list by its position, a write of which stores a value the analysis does not
+   * hold, leaves an {@code isinstance} guard on it undecided, so the sparse arm the program takes
+   * is kept (<a href="https://github.com/wala/ML/issues/1430">wala/ML#1430</a>).
+   */
+  @Test
+  public void testIntegerMemberWritten()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_unseen_integer_member_written.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_3_FLOAT32.asSparse())));
+  }
 }
