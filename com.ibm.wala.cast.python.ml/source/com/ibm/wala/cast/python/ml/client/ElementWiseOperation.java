@@ -297,10 +297,10 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
     if (this.concatenatesPythonStrings(builder)) return ShapeResult.bottom();
     int xVn = this.getXArgumentValueNumber(builder);
     if (xVn <= 0) return ShapeResult.unknown();
-    Set<List<Dimension<?>>> xShapes = this.getOperandShapes(builder, xVn);
     int yVn = this.getYArgumentValueNumber(builder);
     if (yVn <= 0) return ShapeResult.unknown();
-    Set<List<Dimension<?>>> yShapes = this.getOperandShapes(builder, yVn);
+    Set<List<Dimension<?>>> xShapes = this.getOperandShapesBeside(builder, xVn, yVn);
+    Set<List<Dimension<?>>> yShapes = this.getOperandShapesBeside(builder, yVn, xVn);
 
     boolean xHas = xShapes != null && !xShapes.isEmpty();
     boolean yHas = yShapes != null && !yShapes.isEmpty();
@@ -572,14 +572,14 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
     int xVn = this.getXArgumentValueNumber(builder);
     LOGGER.fine(() -> "EWO.getDefaultShapes xVn: " + xVn);
     if (xVn <= 0) return null;
-    Set<List<Dimension<?>>> xShapes = this.getOperandShapes(builder, xVn);
-    LOGGER.fine(() -> "EWO.getDefaultShapes xShapes: " + xShapes);
-    if (xShapes == null) return null;
-
     int yVn = this.getYArgumentValueNumber(builder);
     LOGGER.fine(() -> "EWO.getDefaultShapes yVn: " + yVn);
     if (yVn <= 0) return null;
-    Set<List<Dimension<?>>> yShapes = this.getOperandShapes(builder, yVn);
+    Set<List<Dimension<?>>> xShapes = this.getOperandShapesBeside(builder, xVn, yVn);
+    LOGGER.fine(() -> "EWO.getDefaultShapes xShapes: " + xShapes);
+    if (xShapes == null) return null;
+
+    Set<List<Dimension<?>>> yShapes = this.getOperandShapesBeside(builder, yVn, xVn);
     LOGGER.fine(() -> "EWO.getDefaultShapes yShapes: " + yShapes);
     if (yShapes == null) return null;
 
@@ -873,6 +873,26 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
   }
 
   /**
+   * An operand's dtypes, read without its list and tuple allocations when it has others. A Python
+   * float literal combined with a list or a tuple raises a {@code TypeError}, so such a member
+   * contributes nothing to the result, and reading it as a tensor would convert it as TensorFlow
+   * does, as {@code float32} for a float list that NumPy makes {@code float64} (<a
+   * href="https://github.com/wala/ML/issues/1423">wala/ML#1423</a>). An operand all of whose
+   * allocations are sequences, or that is itself a nested operation, is read whole.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param vn The value number of the operand.
+   * @return The operand's dtypes.
+   */
+  private Set<DType> withoutSequenceMembers(PropagationCallGraphBuilder builder, int vn) {
+    OrdinalSet<InstanceKey> others = this.nonSequenceMembers(builder, vn);
+    if (others == null) return this.getOperandDTypes(builder, vn);
+    LOGGER.fine(
+        () -> "ElementWiseOperation operand vn=" + vn + ": reading it without its sequences.");
+    return this.getDTypesOfValue(builder, others);
+  }
+
+  /**
    * Computes the dtype of an element-wise result whose other operand is a Python float literal.
    *
    * <p>The previous rule promoted every such result to {@code float32}, citing {@code
@@ -894,7 +914,8 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
    * @return The dtypes of the result.
    */
   private Set<DType> promoteWithFloatLiteral(PropagationCallGraphBuilder builder, int operandVn) {
-    Set<DType> operandDTypes = operandVn > 0 ? this.getOperandDTypes(builder, operandVn) : null;
+    Set<DType> operandDTypes =
+        operandVn > 0 ? this.withoutSequenceMembers(builder, operandVn) : null;
     LOGGER.fine(
         () ->
             "ElementWiseOperation getDefaultDTypes: float literal beside operand vn="
@@ -989,6 +1010,53 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
     // PTS-first with SSA-DU fallback — handles operands whose def is a synthetic-method
     // return (implicit PK) by walking the DU chain. See wala/WALA#1889.
     return this.getShapes(builder, this.getNode(), vn);
+  }
+
+  /**
+   * An operand's shapes beside the other operand: without its list and tuple allocations when the
+   * other operand is a Python float literal, as {@link #withoutSequenceMembers} reads its dtypes,
+   * since a float literal combined with a list or a tuple raises a {@code TypeError} (<a
+   * href="https://github.com/wala/ML/issues/1423">wala/ML#1423</a>). An operand all of whose
+   * allocations are sequences, or that is itself a nested operation, is read whole.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param vn The value number of the operand.
+   * @param otherVn The value number of the other operand.
+   * @return The operand's shapes.
+   */
+  private Set<List<Dimension<?>>> getOperandShapesBeside(
+      PropagationCallGraphBuilder builder, int vn, int otherVn) {
+    if (otherVn <= 0 || !isFloatLiteralVn(this.getNode(), otherVn))
+      return this.getOperandShapes(builder, vn);
+    OrdinalSet<InstanceKey> others = this.nonSequenceMembers(builder, vn);
+    if (others == null) return this.getOperandShapes(builder, vn);
+    return this.getShapesOfValue(builder, others);
+  }
+
+  /**
+   * An operand's allocations that are no list or tuple, when it has both kinds.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param vn The value number of the operand.
+   * @return The allocations, or {@code null} when the operand is a nested operation, has no
+   *     sequence allocation, or has nothing else.
+   */
+  private OrdinalSet<InstanceKey> nonSequenceMembers(PropagationCallGraphBuilder builder, int vn) {
+    if (getNestedForBinop(builder, vn) != null) return null;
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    OrdinalSet<InstanceKey> pts =
+        excludeClientOnlyKeys(
+            pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(this.getNode(), vn)));
+    if (pts == null || pts.isEmpty()) return null;
+    List<InstanceKey> others = new java.util.ArrayList<>();
+    boolean sequence = false;
+    for (InstanceKey key : pts) {
+      TypeReference type = key.concreteType().getReference();
+      if (type.equals(PythonTypes.list) || type.equals(PythonTypes.tuple)) sequence = true;
+      else others.add(key);
+    }
+    if (!sequence || others.isEmpty()) return null;
+    return OrdinalSet.toOrdinalSet(others, pa.getInstanceKeyMapping());
   }
 
   /** Dtype counterpart of {@link #getOperandShapes(PropagationCallGraphBuilder, int)}. */
