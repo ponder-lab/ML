@@ -1,8 +1,5 @@
 package com.ibm.wala.cast.python.ml.test;
 
-import static com.ibm.wala.cast.python.ml.test.TestPythonMLCallGraphShape.ReportedError.conv;
-import static com.ibm.wala.cast.python.ml.test.TestPythonMLCallGraphShape.ReportedError.reshape;
-
 import com.ibm.wala.cast.python.client.PythonAnalysisEngine;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.ml.analysis.TensorTypeAnalysis;
@@ -36,8 +33,7 @@ public class TestTensorflowModel extends TestPythonMLCallGraphShape {
         "buggy_convolutional_network.py",
         "conv_net",
         Set.of(
-            reshape(
-                41,
+            new TensorTypeAnalysis.ReshapeError(
                 TensorType.mnistInput(),
                 new TensorType(
                     "float32",
@@ -45,8 +41,10 @@ public class TestTensorflowModel extends TestPythonMLCallGraphShape {
                         new SymbolicDim("?"),
                         new NumericDim(11),
                         new NumericDim(28),
-                        new NumericDim(1)))),
-            conv(58, TensorType.mnistInput(), 2)));
+                        new NumericDim(1))),
+                at(41),
+                null),
+            new TensorTypeAnalysis.ConvError(TensorType.mnistInput(), 2, at(58), null)));
   }
 
   @Test

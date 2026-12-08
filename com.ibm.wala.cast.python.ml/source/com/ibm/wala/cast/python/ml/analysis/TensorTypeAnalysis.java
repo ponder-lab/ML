@@ -58,57 +58,19 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
 
   private static final Logger LOGGER = Logger.getLogger(TensorTypeAnalysis.class.getName());
 
-  /**
-   * An error an operation's precondition reports for a member of its input (wala/ML#1393): the
-   * input's offending type, where the operation is, and where its input is defined. Reported
-   * through {@link com.ibm.wala.cast.python.ml.client.PythonTensorAnalysisEngine#getErrors()}. A
-   * kind of error supplies only its message, its severity and any suggested fix.
-   */
-  public abstract static class OperationError implements AnalysisError {
-    final TensorType from;
-    final Position pos, definer;
-
-    OperationError(TensorType from, Position pos, Position definer) {
-      this.from = from;
-      this.pos = pos;
-      this.definer = definer;
-    }
-
-    /**
-     * The type of the input member the operation rejects.
-     *
-     * @return The input's type.
-     */
-    public TensorType from() {
-      return from;
-    }
-
-    @Override
-    public Iterable<Pair<Position, String>> related() {
-      return Collections.singleton(Pair.make(definer, "definition"));
-    }
-
-    @Override
-    public Position position() {
-      return pos;
-    }
-
-    @Override
-    public String toString() {
-      return toString(false);
-    }
-
-    @Override
-    public String source() {
-      return "Ariadne";
-    }
-  }
-
   /** A reshape whose input has a different number of elements than its target shape. */
   public static class ReshapeError extends OperationError {
     final TensorType to;
 
-    ReshapeError(TensorType from, TensorType to, Position pos, Position definer) {
+    /**
+     * A reshape error.
+     *
+     * @param from The input's type.
+     * @param to The target type.
+     * @param pos Where the reshape is.
+     * @param definer Where its input is defined.
+     */
+    public ReshapeError(TensorType from, TensorType to, Position pos, Position definer) {
       super(from, pos, definer);
       this.to = to;
     }
@@ -137,7 +99,15 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
   public static class ConvError extends OperationError {
     final int dims;
 
-    ConvError(TensorType from, int dims, Position pos, Position definer) {
+    /**
+     * A convolution error.
+     *
+     * @param from The input's type.
+     * @param dims The convolution's spatial dimensions.
+     * @param pos Where the convolution is.
+     * @param definer Where its input is defined.
+     */
+    public ConvError(TensorType from, int dims, Position pos, Position definer) {
       super(from, pos, definer);
       this.dims = dims;
     }
@@ -218,6 +188,52 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
     @Override
     public DiagnosticSeverity severity() {
       return DiagnosticSeverity.Error;
+    }
+  }
+
+  /**
+   * An error an operation's precondition reports for a member of its input (wala/ML#1393): the
+   * input's offending type, where the operation is, and where its input is defined. Reported
+   * through {@link com.ibm.wala.cast.python.ml.client.PythonTensorAnalysisEngine#getErrors()}. A
+   * kind of error supplies only its message, its severity and any suggested fix.
+   */
+  public abstract static class OperationError implements AnalysisError {
+    final TensorType from;
+    final Position pos, definer;
+
+    OperationError(TensorType from, Position pos, Position definer) {
+      this.from = from;
+      this.pos = pos;
+      this.definer = definer;
+    }
+
+    /**
+     * The type of the input member the operation rejects.
+     *
+     * @return The input's type.
+     */
+    public TensorType from() {
+      return from;
+    }
+
+    @Override
+    public Iterable<Pair<Position, String>> related() {
+      return Collections.singleton(Pair.make(definer, "definition"));
+    }
+
+    @Override
+    public Position position() {
+      return pos;
+    }
+
+    @Override
+    public String toString() {
+      return toString(false);
+    }
+
+    @Override
+    public String source() {
+      return "Ariadne";
     }
   }
 

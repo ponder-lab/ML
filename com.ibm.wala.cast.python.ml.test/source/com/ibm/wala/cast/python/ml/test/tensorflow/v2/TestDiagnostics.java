@@ -1,8 +1,7 @@
 package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
 
-import static com.ibm.wala.cast.python.ml.test.TestPythonMLCallGraphShape.ReportedError.conv;
-import static com.ibm.wala.cast.python.ml.test.TestPythonMLCallGraphShape.ReportedError.reshape;
-
+import com.ibm.wala.cast.python.ml.analysis.TensorTypeAnalysis.ConvError;
+import com.ibm.wala.cast.python.ml.analysis.TensorTypeAnalysis.ReshapeError;
 import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
 import com.ibm.wala.util.CancelException;
@@ -24,7 +23,9 @@ public class TestDiagnostics extends AbstractTensorTest {
     testErrors(
         "tf2_test_reshape_error.py",
         "reshape_mismatch",
-        Set.of(reshape(8, TensorType.of(FLOAT_32, 2, 3), TensorType.of(FLOAT_32, 4, 2))));
+        Set.of(
+            new ReshapeError(
+                TensorType.of(FLOAT_32, 2, 3), TensorType.of(FLOAT_32, 4, 2), at(8), null)));
   }
 
   /** Reshaping 6 values to a shape of 6 reports nothing. */
@@ -50,7 +51,7 @@ public class TestDiagnostics extends AbstractTensorTest {
     testErrors(
         "tf2_test_reshape_scalar_error.py",
         "reshape_scalar",
-        Set.of(reshape(7, TensorType.of(INT_32), TensorType.of(INT_32, 1))));
+        Set.of(new ReshapeError(TensorType.of(INT_32), TensorType.of(INT_32, 1), at(7), null)));
   }
 
   /**
@@ -62,7 +63,7 @@ public class TestDiagnostics extends AbstractTensorTest {
     testErrors(
         "tf2_test_conv2d_error.py",
         "conv2d_rank3",
-        Set.of(conv(8, TensorType.of(FLOAT_32, 5, 5, 1), 2)));
+        Set.of(new ConvError(TensorType.of(FLOAT_32, 5, 5, 1), 2, at(8), null)));
   }
 
   /** A 2D convolution of a rank-4 input reports nothing. */
@@ -81,7 +82,7 @@ public class TestDiagnostics extends AbstractTensorTest {
     testErrors(
         "tf2_test_conv2d_keyword_error.py",
         "conv2d_keyword_rank3",
-        Set.of(conv(9, TensorType.of(FLOAT_32, 5, 5, 1), 2)));
+        Set.of(new ConvError(TensorType.of(FLOAT_32, 5, 5, 1), 2, at(9), null)));
   }
 
   /**
@@ -119,7 +120,7 @@ public class TestDiagnostics extends AbstractTensorTest {
     testErrors(
         "tf2_test_conv3d_error.py",
         "conv3d_rank4",
-        Set.of(conv(9, TensorType.of(FLOAT_32, 4, 4, 4, 1), 3)));
+        Set.of(new ConvError(TensorType.of(FLOAT_32, 4, 4, 4, 1), 3, at(9), null)));
   }
 
   /** A 3D convolution of a rank-5 input reports nothing. */
