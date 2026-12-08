@@ -72,6 +72,45 @@ public class TestDiagnostics extends AbstractTensorTest {
   }
 
   /**
+   * A 2D convolution of a rank-3 input passed by keyword is reported at the input, naming its type
+   * (<a href="https://github.com/wala/ML/issues/1396">wala/ML#1396</a>).
+   */
+  @Test
+  public void testConv2DKeywordMismatch()
+      throws ClassHierarchyException, CancelException, IOException {
+    testErrors(
+        "tf2_test_conv2d_keyword_error.py",
+        "conv2d_keyword_rank3",
+        Set.of(conv(9, TensorType.of(FLOAT_32, 5, 5, 1), 2)));
+  }
+
+  /**
+   * A 2D convolution of a rank-3 input passed through a starred argument fails, but nothing is
+   * reported, since the check cannot locate the input behind the starred argument.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1429; once the input is read from the starred tuple,
+   * this reports a convolution error at line 10.
+   */
+  @Test
+  public void testConv2DStarredMismatch()
+      throws ClassHierarchyException, CancelException, IOException {
+    testErrors("tf2_test_conv2d_starred_error.py", "conv2d_starred_rank3", Set.of());
+  }
+
+  /**
+   * A 2D convolution of a rank-3 input passed through a keyword dictionary fails, but nothing is
+   * reported, since the call passes no {@code input} or {@code inputs} keyword the check can read.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1429; once the input is read from the dictionary's
+   * {@code input} entry, this reports a convolution error at line 10.
+   */
+  @Test
+  public void testConv2DKeywordDictionaryMismatch()
+      throws ClassHierarchyException, CancelException, IOException {
+    testErrors("tf2_test_conv2d_kwargs_error.py", "conv2d_kwargs_rank3", Set.of());
+  }
+
+  /**
    * A 3D convolution of a rank-4 input is reported at the convolution's input, naming its type (<a
    * href="https://github.com/wala/ML/issues/1396">wala/ML#1396</a>).
    */
