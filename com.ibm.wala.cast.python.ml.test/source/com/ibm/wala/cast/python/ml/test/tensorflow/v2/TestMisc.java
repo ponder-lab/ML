@@ -378,6 +378,53 @@ public class TestMisc extends AbstractTensorTest {
   }
 
   /**
+   * A list times a float literal makes no list, since a sequence repeats only by an integer or a
+   * bool (<a href="https://github.com/wala/ML/issues/1423">wala/ML#1423</a>): the array of the
+   * product of a value that may be a list or an array keeps NumPy's float64.
+   */
+  @Test
+  public void testListTimesFloat()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_list_times_float.py",
+        "consume_scaled",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_FLOAT64)));
+  }
+
+  /**
+   * A list times a tensor is the tensor's multiplication, so the list's elements count, as an
+   * array's do (<a href="https://github.com/wala/ML/issues/1423">wala/ML#1423</a>): the {@code
+   * (2,)} list beside the {@code (3,)} array.
+   */
+  @Test
+  public void testListTimesTensor()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_list_times_float.py",
+        "consume_tensor_scaled",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_FLOAT32, TENSOR_3_FLOAT32)));
+  }
+
+  /**
+   * As {@link #testListTimesFloat}, where the product feeds a constructor that converts its list
+   * argument (<a href="https://github.com/wala/ML/issues/1423">wala/ML#1423</a>).
+   */
+  @Test
+  public void testListTimesFloatCycled()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_list_times_float.py",
+        "consume_cycled",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_FLOAT64)));
+  }
+
+  /**
    * Regression test for wala/ML#451 (reopen): asserts the underlying PA state that Hybridize's
    * {@code Function.inferPrimitiveParameters} consumes &mdash; specifically, that no primitive
    * {@link ConstantKey} is reachable through the parameter's points-to set when traversed

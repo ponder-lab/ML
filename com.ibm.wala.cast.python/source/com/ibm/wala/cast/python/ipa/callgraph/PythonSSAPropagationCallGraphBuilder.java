@@ -3101,6 +3101,14 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       for (int i = 0; i < 2; i++) {
         if (keys[i] == null) continue;
         int other = 1 - i;
+        // A sequence repeats only by an integer or a bool; a literal multiplier of any other kind,
+        // such as the float of `xs * 2.0`, raises a `TypeError`, so no list results (wala/ML#1423).
+        if (operator == IBinaryOpInstruction.Operator.MUL
+            && operands[other] > 0
+            && symtab.isConstant(operands[other])) {
+          TypeReference multiplier = scalarTypeOfValue(symtab.getConstantValue(operands[other]));
+          if (!PYTHON_INT.equals(multiplier) && !PYTHON_BOOL.equals(multiplier)) continue;
+        }
         ListOperationOperator listOperation =
             getBuilder()
             .new ListOperationOperator(
