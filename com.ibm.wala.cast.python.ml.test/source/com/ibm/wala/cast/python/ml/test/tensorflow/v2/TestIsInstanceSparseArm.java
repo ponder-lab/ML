@@ -144,4 +144,18 @@ public class TestIsInstanceSparseArm extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_3_INT32, TENSOR_3_INT32.asSparse())));
   }
+
+  /**
+   * A class value that may be either of two decided classes, one the object is an instance of and
+   * one it is not, keeps both arms.
+   */
+  @Test
+  public void testClassPair() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_isinstance_class_pair.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_FLOAT32, TENSOR_3_INT32)));
+  }
 }
