@@ -10672,7 +10672,8 @@ public abstract class TensorGenerator implements Cloneable {
       ShapeTransform transform,
       DTypeTransform dtypeTransform,
       Set<MatMulReading> matmulReadings,
-      Agreement agreement) {
+      Agreement agreement,
+      boolean sameDTypeOperands) {
 
     /**
      * The operands of an operation that agree with its result on every axis but one, as the
@@ -10698,6 +10699,30 @@ public abstract class TensorGenerator implements Cloneable {
       if (matmulReadings != null && kind != TypeFeedKind.MATMUL)
         throw new IllegalArgumentException(
             "Operand flag readings are carried by the MATMUL kind only: " + kind + ".");
+      if (sameDTypeOperands && kind != TypeFeedKind.BROADCAST)
+        throw new IllegalArgumentException(
+            "Same-dtype operands are declared by the BROADCAST kind only: " + kind + ".");
+    }
+
+    /**
+     * A feed declaring agreeing operands (wala/ML#1382).
+     *
+     * @param kind The composition kind.
+     * @param operands The operand pointer keys, in operand order.
+     * @param transform The shape rule for {@link TypeFeedKind#TRANSFORM}, else {@code null}.
+     * @param dtypeTransform The dtype rule for {@link TypeFeedKind#DTYPE_ONLY}, else {@code null}.
+     * @param matmulReadings The operand flag readings for {@link TypeFeedKind#MATMUL}, else {@code
+     *     null}.
+     * @param agreement The agreeing operands, or {@code null}.
+     */
+    public TypeFeed(
+        TypeFeedKind kind,
+        List<PointerKey> operands,
+        ShapeTransform transform,
+        DTypeTransform dtypeTransform,
+        Set<MatMulReading> matmulReadings,
+        Agreement agreement) {
+      this(kind, operands, transform, dtypeTransform, matmulReadings, agreement, false);
     }
 
     /**
@@ -10790,7 +10815,28 @@ public abstract class TensorGenerator implements Cloneable {
           this.transform,
           this.dtypeTransform,
           this.matmulReadings,
-          agreement);
+          agreement,
+          this.sameDTypeOperands);
+    }
+
+    /**
+     * This {@link TypeFeedKind#BROADCAST} feed, declaring operands that run only when their dtypes
+     * agree, such as two TensorFlow tensors, which TensorFlow rejects when their dtypes differ (<a
+     * href="https://github.com/wala/ML/issues/1424">wala/ML#1424</a>): a pair of operand members of
+     * different known dtypes composes to a member of each, since either reading may be the true
+     * one.
+     *
+     * @return The feed.
+     */
+    public TypeFeed withSameDTypeOperands() {
+      return new TypeFeed(
+          this.kind,
+          this.operands,
+          this.transform,
+          this.dtypeTransform,
+          this.matmulReadings,
+          this.agreement,
+          true);
     }
   }
 
