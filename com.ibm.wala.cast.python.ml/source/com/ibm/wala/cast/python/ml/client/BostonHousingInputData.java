@@ -55,6 +55,16 @@ public class BostonHousingInputData extends TensorGenerator {
     this.shape = shape;
   }
 
+  /**
+   * A shallow copy, as {@link TensorGenerator#copy()} replays a memoized dispatch.
+   *
+   * <p>A shallow copy suffices: its fields are set at construction and never changed.
+   */
+  @Override
+  protected BostonHousingInputData clone() throws CloneNotSupportedException {
+    return (BostonHousingInputData) super.clone();
+  }
+
   @Override
   protected Set<List<Dimension<?>>> getDefaultShapes(PropagationCallGraphBuilder builder) {
     return Collections.singleton(shape);

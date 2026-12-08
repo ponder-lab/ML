@@ -93,6 +93,17 @@ public class CreatorJoin extends TensorGenerator {
     }
   }
 
+  /**
+   * A shallow copy, as {@link TensorGenerator#copy()} replays a memoized dispatch.
+   *
+   * <p>A shallow copy suffices: the generators it holds are set at construction and never bound or
+   * changed through it.
+   */
+  @Override
+  protected CreatorJoin clone() throws CloneNotSupportedException {
+    return (CreatorJoin) super.clone();
+  }
+
   @Override
   protected Set<TensorType> getTensorTypes(PropagationCallGraphBuilder builder) {
     return this.guarded(

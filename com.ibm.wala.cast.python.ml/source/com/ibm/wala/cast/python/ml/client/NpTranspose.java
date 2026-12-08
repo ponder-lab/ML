@@ -93,6 +93,16 @@ public class NpTranspose extends PassThroughUnaryTensorGenerator {
     return this.methodForm || this.attributeForm;
   }
 
+  /**
+   * A shallow copy, as {@link TensorGenerator#copy()} replays a memoized dispatch.
+   *
+   * <p>A shallow copy suffices: it adds no field.
+   */
+  @Override
+  protected NpTranspose clone() throws CloneNotSupportedException {
+    return (NpTranspose) super.clone();
+  }
+
   @Override
   protected int getInputParameterPosition() {
     return this.usesReceiver() ? RECEIVER_PARAMETER_POSITION : 0;
