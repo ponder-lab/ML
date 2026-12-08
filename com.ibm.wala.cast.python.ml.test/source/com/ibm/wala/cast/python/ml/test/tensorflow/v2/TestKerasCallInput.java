@@ -95,8 +95,17 @@ public class TestKerasCallInput extends AbstractTensorTest {
    * A list a layer returns and a loop applies the layer to again is converted once: its element at
    * a position keeps that position's reading.
    */
-  @Test
+  @Test(timeout = 60_000)
   public void testRelayed() throws ClassHierarchyException, CancelException, IOException {
     test(FILE, "consume_relayed", 1, 1, Map.of(2, Set.of(TENSOR_2_FLOAT32)));
+  }
+
+  /**
+   * A fresh list whose first element is a conversion a layer returned, applied in a loop: the list
+   * is copied, and the conversion in it passes as it is.
+   */
+  @Test(timeout = 60_000)
+  public void testRefreshed() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_refreshed", 1, 1, Map.of(2, Set.of(TENSOR_2_FLOAT32)));
   }
 }

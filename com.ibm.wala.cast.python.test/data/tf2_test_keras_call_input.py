@@ -77,6 +77,12 @@ def consume_relayed(t):
     assert t.dtype == tf.float32
 
 
+def consume_refreshed(t):
+    assert isinstance(t, tf.Tensor)
+    assert t.shape == (2,)
+    assert t.dtype == tf.float32
+
+
 class Array(tf.keras.layers.Layer):
 
     def call(self, inputs):
@@ -156,6 +162,13 @@ class Relay(tf.keras.layers.Layer):
         return inputs
 
 
+class Refresh(tf.keras.layers.Layer):
+
+    def call(self, inputs):
+        consume_refreshed(inputs[0] * 2.0)
+        return inputs
+
+
 a = np.ones([2])
 Array()(a)
 Listed()([a, np.array([[0, 1]])])
@@ -170,3 +183,6 @@ LaterInputs()(a, inputs=np.ones([2]))
 relayed = [a, np.ones([2], dtype=np.int64)]
 for _ in range(3):
     relayed = Relay()(relayed)
+refreshed = [a, np.ones([2], dtype=np.int64)]
+for _ in range(3):
+    refreshed = Refresh()([refreshed[0], np.ones([2], dtype=np.int64)])
