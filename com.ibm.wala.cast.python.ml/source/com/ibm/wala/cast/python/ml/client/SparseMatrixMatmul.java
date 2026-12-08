@@ -30,7 +30,7 @@ public class SparseMatrixMatmul extends TensorGenerator {
   /** The name of the dense operand. */
   private static final String OTHER_NAME = "other";
 
-  public SparseMatrixMatmul(PointsToSetVariable source) {
+  SparseMatrixMatmul(PointsToSetVariable source) {
     super(source);
   }
 
@@ -39,7 +39,7 @@ public class SparseMatrixMatmul extends TensorGenerator {
    *
    * @param node The summary's {@code do()} node.
    */
-  public SparseMatrixMatmul(CGNode node) {
+  SparseMatrixMatmul(CGNode node) {
     super(node);
   }
 
