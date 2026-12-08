@@ -147,4 +147,19 @@ public class TestKerasCallInput extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TensorType.of(INT_32, 4))));
   }
+
+  /**
+   * The tensor a layer converts its input to is no list, so an {@code isinstance} test against
+   * {@code list} rules out the arm that makes an array of one, whose reading on the loop would
+   * otherwise reach the consumer as an unknown dtype.
+   */
+  @Test
+  public void testListArm() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_keras_call_input_list_arm.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_32, 4), TensorType.of(INT_32, 2))));
+  }
 }

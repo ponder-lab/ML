@@ -5400,7 +5400,8 @@ public abstract class TensorGenerator implements Cloneable {
   /**
    * Decides whether a property read may take a value no points-to set holds: one of the objects it
    * reads from has a write of the property that stores such a value ({@link #hasUnseenWrite}). A
-   * read whose member is no string constant may read any field, and is decided so.
+   * read whose member is neither a string nor an integer constant may read any field, and is
+   * decided so.
    *
    * @param builder The builder.
    * @param node The node whose IR holds the read.
@@ -5409,15 +5410,36 @@ public abstract class TensorGenerator implements Cloneable {
    */
   private static boolean readMayTakeUnseenValue(
       PropagationCallGraphBuilder builder, CGNode node, PythonPropertyRead read) {
-    SymbolTable st = node.getIR().getSymbolTable();
-    if (!st.isStringConstant(read.getMemberRef())) return true;
-    String field = st.getStringValue(read.getMemberRef());
+    String field = constantMemberName(node.getIR().getSymbolTable(), read.getMemberRef());
+    if (field == null) return true;
     PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
     for (InstanceKey object :
         excludeClientOnlyKeys(
-            pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, read.getObjectRef()))))
+            pa.getPointsToSet(
+                pa.getHeapModel().getPointerKeyForLocal(node, read.getObjectRef())))) {
+      // The copy `Layer.__call__` makes of a structure is written by no instruction: its fields
+      // hold what its source's do (wala/ML#1428).
+      while (object instanceof CallInputKey copy && !copy.isLeaf()) {
+        if (hasUnseenWrite(builder, object, field)) return true;
+        object = copy.getSource();
+      }
       if (hasUnseenWrite(builder, object, field)) return true;
+    }
     return false;
+  }
+
+  /**
+   * The field a property access's constant member names: a string's value, or an integer's, since a
+   * list's or a tuple's positions are fields named by their integers.
+   *
+   * @param st The symbol table of the access's node.
+   * @param vn The member's value number.
+   * @return The field's name, or {@code null} for a member that is neither.
+   */
+  private static String constantMemberName(SymbolTable st, int vn) {
+    if (st.isStringConstant(vn)) return st.getStringValue(vn);
+    if (st.isIntegerConstant(vn)) return String.valueOf(st.getIntValue(vn));
+    return null;
   }
 
   /**
@@ -11798,12 +11820,10 @@ public abstract class TensorGenerator implements Cloneable {
               if (!(inst instanceof PythonPropertyWrite write)) continue;
               PropertyWriteSite site =
                   new PropertyWriteSite(candidate, write.getObjectRef(), write.getValue());
-              int memberVn = write.getMemberRef();
-              if (!st.isStringConstant(memberVn)) nonConstantMember.add(site);
+              String member = constantMemberName(st, write.getMemberRef());
+              if (member == null) nonConstantMember.add(site);
               else if (write.getValue() > 0)
-                byAttribute
-                    .computeIfAbsent(st.getStringValue(memberVn), k -> new ArrayList<>())
-                    .add(site);
+                byAttribute.computeIfAbsent(member, k -> new ArrayList<>()).add(site);
             }
           }
           return new PropertyWriteIndex(byAttribute, nonConstantMember);

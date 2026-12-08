@@ -42,6 +42,10 @@ final class IsInstanceOracle {
           "Ltf_sparse/SparseMatrix",
           TfSparseTypes.SPARSE_MATRIX_TYPE);
 
+  /** The classes of Python's built-in containers, by the names their class objects carry. */
+  private static final Set<String> BUILTIN_CONTAINER_CLASSES =
+      Set.of("Lwala/builtin/list", "Lwala/builtin/tuple", "Lwala/builtin/dict");
+
   /**
    * The summaries whose object of a decided instance type is an instance of it. Another summary may
    * allocate that type for a value that becomes one only later: {@code tf.io.VarLenFeature}
@@ -109,8 +113,13 @@ final class IsInstanceOracle {
    * @return The answer, {@link Truth#BOTH} for a class this does not decide.
    */
   static Truth isInstance(InstanceKey object, InstanceKey classObject, SetReader reader) {
-    TypeReference instanceType =
-        INSTANCE_TYPE_OF_CLASS.get(classObject.concreteType().getReference().getName().toString());
+    String className = classObject.concreteType().getReference().getName().toString();
+    // What `Layer.__call__` converts its input to is a tensor, never a built-in container
+    // (wala/ML#1428).
+    if (object instanceof CallInputKey input
+        && input.isLeaf()
+        && BUILTIN_CONTAINER_CLASSES.contains(className)) return Truth.FALSE;
+    TypeReference instanceType = INSTANCE_TYPE_OF_CLASS.get(className);
     if (instanceType == null) return Truth.BOTH;
     boolean[] pending = {false};
     Truth answer = isA(object, instanceType, reader, HashSetFactory.make(), 0, pending);
