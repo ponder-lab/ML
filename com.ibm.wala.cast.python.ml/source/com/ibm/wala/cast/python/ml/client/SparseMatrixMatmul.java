@@ -43,6 +43,16 @@ public class SparseMatrixMatmul extends TensorGenerator {
     super(node);
   }
 
+  /**
+   * A shallow copy, as {@link TensorGenerator#copy()} replays a memoized dispatch.
+   *
+   * <p>A shallow copy suffices: it adds no field.
+   */
+  @Override
+  protected SparseMatrixMatmul clone() throws CloneNotSupportedException {
+    return (SparseMatrixMatmul) super.clone();
+  }
+
   @Override
   protected Set<List<Dimension<?>>> getDefaultShapes(PropagationCallGraphBuilder builder) {
     OrdinalSet<InstanceKey> other =
