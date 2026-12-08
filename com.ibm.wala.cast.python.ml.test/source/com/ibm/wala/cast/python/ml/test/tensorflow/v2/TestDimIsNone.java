@@ -20,6 +20,8 @@ public class TestDimIsNone extends AbstractTensorTest {
 
   private static final String FILE = "tf2_test_dim_is_none.py";
 
+  private static final String FORMS_FILE = "tf2_test_dim_is_none_forms.py";
+
   /** A size of a shape whose every axis is known is a Python integer. */
   @Test
   public void testStatic() throws ClassHierarchyException, CancelException, IOException {
@@ -68,5 +70,51 @@ public class TestDimIsNone extends AbstractTensorTest {
   @Test
   public void testDynamic() throws ClassHierarchyException, CancelException, IOException {
     test(FILE, "consume_dynamic", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
+  }
+
+  /**
+   * A size of a shape whose every axis is known, under a negated test, {@code dim is not None},
+   * that skips the index, is a Python integer.
+   */
+  @Test
+  public void testNegated() throws ClassHierarchyException, CancelException, IOException {
+    test(FORMS_FILE, "consume_negated", 0, 0);
+  }
+
+  /**
+   * A size of a shape whose every axis is known, under {@code None is dim}, is a Python integer.
+   */
+  @Test
+  public void testReversed() throws ClassHierarchyException, CancelException, IOException {
+    test(FORMS_FILE, "consume_reversed", 0, 0);
+  }
+
+  /**
+   * A size of a shape whose every axis is known, whose test enumerates the tensor's {@code shape}
+   * attribute rather than its list, is a Python integer.
+   */
+  @Test
+  public void testAttribute() throws ClassHierarchyException, CancelException, IOException {
+    test(FORMS_FILE, "consume_attribute", 0, 0);
+  }
+
+  /**
+   * Control: a list of a shape whose every axis is known, stored into another object before the
+   * test, may take {@code None} through that object, so the element stored there may be a scalar
+   * {@code int32} tensor.
+   */
+  @Test
+  public void testHeld() throws ClassHierarchyException, CancelException, IOException {
+    test(FORMS_FILE, "consume_held", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
+  }
+
+  /**
+   * Control: a list of a shape whose every axis is known, given to another function before the
+   * test, may take {@code None} there, so the element stored there may be a scalar {@code int32}
+   * tensor.
+   */
+  @Test
+  public void testLogged() throws ClassHierarchyException, CancelException, IOException {
+    test(FORMS_FILE, "consume_logged", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
   }
 }
