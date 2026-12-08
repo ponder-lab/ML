@@ -14,6 +14,7 @@ import static com.ibm.wala.cast.python.types.PythonTypes.CALLABLE_METHOD_NAME;
 import static com.ibm.wala.cast.python.types.PythonTypes.CALLABLE_METHOD_NAME_FOR_KERAS_MODELS;
 import static com.ibm.wala.cast.python.types.PythonTypes.DO_METHOD_NAME;
 import static com.ibm.wala.cast.python.types.PythonTypes.KERAS_BUILD_METHOD_NAME;
+import static com.ibm.wala.cast.python.types.PythonTypes.KERAS_CALL_INPUT_NAME;
 import static com.ibm.wala.cast.python.types.PythonTypes.STATIC_METHOD;
 import static com.ibm.wala.cast.python.types.Util.getDeclaringClassTypeReference;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
@@ -261,6 +262,35 @@ public class PythonInstanceMethodTrampolineTargetSelector<T>
 
     int result = v1 + 1;
     int except = v1 + 2;
+
+    // `Layer.__call__` converts the arrays in its first argument, `inputs`, to tensors before it
+    // runs `call` (wala/ML#1428), so the application passes `call` the input's conversion, not the
+    // input. Only a call of the layer itself goes through `__call__`, as for `build` above. An
+    // input in a starred argument is passed as it is.
+    if (this.objectCall
+        && !staticMethodReceiver
+        && !classMethodReceiver
+        && filter
+            .getReference()
+            .getName()
+            .toString()
+            .endsWith("/" + CALLABLE_METHOD_NAME_FOR_KERAS_MODELS)
+        && shiftedStarredPositions(call, 1).length == 0) {
+      int converted = v1 + 6;
+      int input = -1;
+      if (call.getNumberOfPositionalParameters() > 1) input = 2;
+      else
+        for (Pair<String, Integer> key : keys)
+          if (key.fst.equals(KERAS_CALL_INPUT_NAME)) input = key.snd;
+      if (input > 0) {
+        x.addStatement(
+            PythonLanguage.Python.instructionFactory()
+                .UnaryOpInstruction(4, CallInputOp.CONVERT, converted, input));
+        for (int p = 1; p < params.length; p++) if (params[p] == input) params[p] = converted;
+        for (int k = 0; k < keys.length; k++)
+          if (keys[k].snd == input) keys[k] = Pair.make(keys[k].fst, converted);
+      }
+    }
 
     CallSiteReference ref = new DynamicCallSiteReference(call.getCallSite().getDeclaredTarget(), 2);
 

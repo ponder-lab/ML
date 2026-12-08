@@ -61,6 +61,17 @@ public class PythonTypes extends AstTypeReference {
    */
   public static final String KERAS_BUILD_METHOD_NAME = "build";
 
+  /**
+   * The name of the first parameter of a Keras layer's {@link
+   * #CALLABLE_METHOD_NAME_FOR_KERAS_MODELS call}, the argument whose arrays {@code Layer.__call__}
+   * converts to tensors before it runs {@code call} (wala/ML#1428).
+   *
+   * @see <a
+   *     href="https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/layers/Layer#__call__">TensorFlow
+   *     documentation</a>.
+   */
+  public static final String KERAS_CALL_INPUT_NAME = "inputs";
+
   /** The method name that is used for summarized methods . */
   public static final String DO_METHOD_NAME = "do";
 

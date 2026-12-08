@@ -1276,6 +1276,17 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     for (TypeReference array : TensorFlowTypes.KERAS_DATASET_ARRAYS)
       binaryOpResults.put(array, NumpyTypes.NDARRAY_TYPE);
     builder.setFreshBinaryOpResultTypes(binaryOpResults);
+    // `Layer.__call__` converts the arrays and the Python numbers in its first argument, at any
+    // depth of nesting in lists, tuples and dicts, to tensors before it runs `call`, and copies the
+    // containers (wala/ML#1428). A tensor or a variable passes as it is.
+    Map<TypeReference, TypeReference> callInputs = new HashMap<>();
+    callInputs.put(NumpyTypes.NDARRAY_TYPE, TensorFlowTypes.TENSOR_TYPE);
+    for (TypeReference array : TensorFlowTypes.KERAS_DATASET_ARRAYS)
+      callInputs.put(array, TensorFlowTypes.TENSOR_TYPE);
+    builder.setCallInputConversions(
+        callInputs,
+        TensorFlowTypes.TENSOR_TYPE,
+        Set.of(PythonTypes.list, PythonTypes.tuple, PythonTypes.dict));
     // The element of an array, bound by iterating it or by subscripting it with an index, is an
     // array of the receiver's kind one rank down (wala/ML#1009): the slices of the element and the
     // arithmetic over them then allocate as they do over the receiver, and the operators read
