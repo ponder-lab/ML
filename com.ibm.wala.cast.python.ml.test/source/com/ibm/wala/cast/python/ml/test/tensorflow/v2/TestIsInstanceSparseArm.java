@@ -111,4 +111,37 @@ public class TestIsInstanceSparseArm extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_3_INT32.asSparse(), TENSOR_3_INT32)));
   }
+
+  /** A Python number is no sparse tensor, so a number or a dense tensor never takes that arm. */
+  @Test
+  public void testConstantMember() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_isinstance_constant_member.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_3_INT32)));
+  }
+
+  /** Past the depth of casts the test reads through, a cast of a dense tensor keeps both arms. */
+  @Test
+  public void testDeepCast() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_isinstance_deep_cast.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_3_INT32, TENSOR_3_INT32.asSparse())));
+  }
+
+  /** A cast of a value that may be sparse or dense keeps both arms. */
+  @Test
+  public void testCastMixed() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_isinstance_cast_mixed.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_3_INT32, TENSOR_3_INT32.asSparse())));
+  }
 }
