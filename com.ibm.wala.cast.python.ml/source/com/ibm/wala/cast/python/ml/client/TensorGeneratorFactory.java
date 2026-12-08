@@ -650,6 +650,11 @@ public class TensorGeneratorFactory {
     if (isType(type, NumpyTypes.NDARRAY_TRANSPOSE.getDeclaringClass()))
       return anchor.makeGenerator(s -> new NpTranspose(s, true), n -> new NpTranspose(n, true));
 
+    // `SparseMatrix.matmul` of `tf_sparse`, the dense product of a sparse matrix and a dense tensor
+    // (wala/ML#1418), registered here so one entry serves both dispatch routes.
+    if (isType(type, TfSparseTypes.SPARSE_MATRIX_MATMUL.getDeclaringClass()))
+      return anchor.makeGenerator(SparseMatrixMatmul::new, SparseMatrixMatmul::new);
+
     // The step an optimizer passes to its learning-rate schedule (wala/ML#1050). Registered here so
     // one entry serves both dispatch routes.
     if (isType(type, TensorFlowTypes.LEARNING_RATE_STEP.getDeclaringClass()))
