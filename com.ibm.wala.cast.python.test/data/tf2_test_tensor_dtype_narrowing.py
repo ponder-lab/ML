@@ -40,6 +40,16 @@ def consume_scaled_by_own_dtype(h):
     assert h.dtype == tf.float32
 
 
+def consume_unknown_times_mixed(h):
+    assert h.shape == (3, 4)
+    assert h.dtype == tf.float32
+
+
+def unknown_times_mixed(u, a, b, flag):
+    m = a if flag else b
+    return u * m
+
+
 def scaled_by_own_dtype(x):
     return x / tf.constant(10.0, dtype=x.dtype)
 
@@ -128,6 +138,16 @@ consume_joined(joined(tf.constant(["a"]), tf.constant(["b"])))
 # A dtype the analysis does not resolve at all.
 unknown = tf.cast(tf.ones([2]), tf.dtypes.as_dtype("float32"))
 consume_scaled_by_own_dtype(scaled_by_own_dtype(unknown))
+
+# An operand of unknown dtype alone times one that may be of unknown dtype or float32.
+consume_unknown_times_mixed(
+    unknown_times_mixed(
+        tf.cast(tf.ones([3, 4]), tf.dtypes.as_dtype("float32")),
+        tf.cast(tf.ones([3, 4]), tf.dtypes.as_dtype("float32")),
+        tf.ones([3, 4]),
+        True,
+    )
+)
 
 # Disjoint dtypes raise before the consumer runs.
 try:

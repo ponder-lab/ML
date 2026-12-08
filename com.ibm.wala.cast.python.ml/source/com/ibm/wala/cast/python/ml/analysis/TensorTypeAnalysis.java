@@ -790,9 +790,6 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
    *     negative counting from the last; unused where {@code agreeing} is {@code null}.
    * @param agreeingDType Whether the agreeing operands also have the result's dtype; unused where
    *     {@code agreeing} is {@code null}.
-   * @param sameDTypeOperands Whether a {@link TensorGenerator.TypeFeedKind#BROADCAST} feed's
-   *     operands run only when their dtypes agree, so that a pair of different known dtypes
-   *     composes to a member of each (wala/ML#1424).
    */
   public record FeedPlan(
       TensorGenerator.TypeFeedKind kind,
@@ -805,8 +802,7 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       Set<TensorShapeUtil.MatMulReading> matmulReadings,
       List<PointsToSetVariable> agreeing,
       int agreementAxis,
-      boolean agreeingDType,
-      boolean sameDTypeOperands) {
+      boolean agreeingDType) {
 
     /**
      * Whether {@link FeedMode#AXIS_FILL} refines a seed member: one with a known rank and an axis
@@ -1614,17 +1610,7 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
                   TensorVariable otherOut = outAccessor.get().apply(other);
                   if (otherOut == null || otherOut.state == null) break;
                   for (TensorType t : rhs.state)
-                    for (TensorType u : otherOut.state) {
-                      composed.add(this.broadcastMembers(t, u, t.getDType()));
-                      // Operands that run only with one dtype keep both known dtypes of a pair
-                      // whose known dtypes differ, since either reading may be the true one
-                      // (wala/ML#1424).
-                      if (this.plan.sameDTypeOperands()
-                          && t.getDType() != DType.UNKNOWN
-                          && u.getDType() != DType.UNKNOWN
-                          && t.getDType() != u.getDType())
-                        composed.add(this.broadcastMembers(t, u, u.getDType()));
-                    }
+                    for (TensorType u : otherOut.state) composed.add(this.broadcastMembers(t, u));
                   break;
                 case MATMUL:
                   // Order-sensitive, unlike BROADCAST: the composition reads the operands as
@@ -1689,18 +1675,14 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
              * Broadcasts one member pair: the shapes broadcast right-aligned when both are known
              * and compatible, and degrade to unknown otherwise (an unmarked non-numeric dimension
              * or statically incompatible sizes). The dtype is the pair's proven one when either
-             * member carries it, the incoming member's first.
+             * member carries it.
              *
              * @param t The incoming operand's member.
              * @param u The other operand's member.
-             * @param preferred The dtype to give the composed member when it is known.
              * @return The composed member.
              */
-            private TensorType broadcastMembers(TensorType t, TensorType u, DType preferred) {
-              DType dtype =
-                  preferred != DType.UNKNOWN
-                      ? preferred
-                      : t.getDType() != DType.UNKNOWN ? t.getDType() : u.getDType();
+            private TensorType broadcastMembers(TensorType t, TensorType u) {
+              DType dtype = t.getDType() != DType.UNKNOWN ? t.getDType() : u.getDType();
               if (t.getDims() == null || u.getDims() == null) return new TensorType(dtype, null);
               try {
                 return new TensorType(

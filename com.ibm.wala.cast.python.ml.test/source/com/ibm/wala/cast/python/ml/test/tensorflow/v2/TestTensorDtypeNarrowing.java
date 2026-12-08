@@ -20,8 +20,6 @@ public class TestTensorDtypeNarrowing extends AbstractTensorTest {
 
   private static final TensorType TENSOR_3_4_UNKNOWN = TensorType.of(UNKNOWN, 3, 4);
 
-  private static final TensorType TENSOR_2_UNKNOWN = TensorType.of(UNKNOWN, 2);
-
   /** The left operand's unknown dtype is narrowed by the right operand's. */
   @Test
   public void testLeft() throws ClassHierarchyException, CancelException, IOException {
@@ -109,6 +107,21 @@ public class TestTensorDtypeNarrowing extends AbstractTensorTest {
    */
   @Test
   public void testScaledByOwnDType() throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "consume_scaled_by_own_dtype", 1, 1, Map.of(2, Set.of(TENSOR_2_UNKNOWN)));
+    test(FILE, "consume_scaled_by_own_dtype", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 2))));
+  }
+
+  /**
+   * An operand of unknown dtype alone times one that may be of unknown dtype or {@code float32}:
+   * the right operand's whole reading stands in for the left operand's unknown dtype, so the
+   * unknown dtype stays.
+   */
+  @Test
+  public void testUnknownTimesMixed() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_unknown_times_mixed",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_3_4_FLOAT32, TENSOR_3_4_UNKNOWN)));
   }
 }

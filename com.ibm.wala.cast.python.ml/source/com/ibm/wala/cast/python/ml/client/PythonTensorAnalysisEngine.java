@@ -5763,8 +5763,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
                 feed.matmulReadings(),
                 agreeing,
                 agreeing == null ? 0 : feed.agreement().axis(),
-                agreeing != null && feed.agreement().dtype(),
-                feed.sameDTypeOperands()));
+                agreeing != null && feed.agreement().dtype()));
         suppressedSeeds.put(src, types);
         if (origins != null) suppressedOrigins.put(src, origins);
         init.remove(src);

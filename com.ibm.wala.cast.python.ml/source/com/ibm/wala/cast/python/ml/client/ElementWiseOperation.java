@@ -765,15 +765,13 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
 
   /**
    * The dtypes a result of two tensor operands may have (<a
-   * href="https://github.com/wala/ML/issues/1424">wala/ML#1424</a>). TensorFlow rejects tensor
-   * operands of different dtypes, so an operand's unknown dtype can only be one the other operand
-   * may have: the result has every known dtype of either operand, and is unknown only when neither
-   * has a known one. A known dtype is never dropped, even when the two operands' known dtypes are
-   * disjoint, an operation that cannot run: the rule assumes each known reading contains the
-   * operand's true dtype, and keeping both sides' known dtypes keeps the true one when only one
-   * side's reading is right. The result grows with either operand except that the unknown dtype
-   * leaves once a known one arrives, so a stale unknown dtype under the resolver's join costs
-   * precision, not soundness.
+   * href="https://github.com/wala/ML/issues/1424">wala/ML#1424</a>): the left operand's known
+   * dtypes, and, when the left operand may have an unknown dtype, the right operand's reading in
+   * its place. TensorFlow rejects tensor operands of different dtypes, so a dtype under the left
+   * operand's unknown is one the right operand has, and the right operand's reading holds it or an
+   * unknown dtype; the result holds the true dtype whenever each operand's reading holds its own or
+   * an unknown dtype. The result grows with either operand, and it never holds more than the left
+   * operand's reading alone, which an unknown dtype covers.
    *
    * @param x The left operand's dtypes.
    * @param y The right operand's dtypes.
@@ -782,9 +780,7 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
   static Set<DType> narrowUnknown(Set<DType> x, Set<DType> y) {
     Set<DType> ret = EnumSet.noneOf(DType.class);
     for (DType d : x) if (d != DType.UNKNOWN) ret.add(d);
-    for (DType d : y) if (d != DType.UNKNOWN) ret.add(d);
-    if (ret.isEmpty() && (x.contains(DType.UNKNOWN) || y.contains(DType.UNKNOWN)))
-      ret.add(DType.UNKNOWN);
+    if (x.contains(DType.UNKNOWN)) ret.addAll(y);
     return ret;
   }
 
@@ -1037,14 +1033,11 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
           List.of(
               builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, tensorVn)));
     }
-    TypeFeed feed =
-        new TypeFeed(
-            TypeFeedKind.BROADCAST,
-            List.of(
-                builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, xVn),
-                builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, yVn)));
-    // The generator's own gate (wala/ML#1424), so the feed and the generator narrow alike.
-    return this.tensorOperands(builder, xVn, yVn) ? feed.withSameDTypeOperands() : feed;
+    return new TypeFeed(
+        TypeFeedKind.BROADCAST,
+        List.of(
+            builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, xVn),
+            builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, yVn)));
   }
 
   /**
