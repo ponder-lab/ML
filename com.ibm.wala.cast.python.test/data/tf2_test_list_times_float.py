@@ -20,6 +20,19 @@ def consume_tensor_scaled(x):
     assert x.dtype == tf.float32
 
 
+def consume_first(x):
+    assert x.shape == (4,)
+    assert x.dtype == np.float64
+
+
+def first_of_product(xs):
+    try:
+        ys = xs * 2.0
+    except TypeError:
+        return None
+    return ys[0]
+
+
 def tensor_scaled(x):
     return x * tf.constant(2.0)
 
@@ -50,3 +63,9 @@ consume_tensor_scaled(tensor_scaled([1.0, 2.0]))
 consume_tensor_scaled(tensor_scaled(np.ones(3, dtype=np.float32)))
 consume_scaled(scaled([[0.0, 1.0, 2.0], [1.0, 2.0, 0.0]]))
 double(double(Graph([[0.0, 1.0, 2.0], [1.0, 2.0, 0.0]])))
+
+# A list times a float raises, so only the array's product has a first row.
+for xs in ([tf.ones([2]), tf.ones([2])], np.ones((3, 4))):
+    first = first_of_product(xs)
+    if first is not None:
+        consume_first(first)
