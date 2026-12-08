@@ -168,9 +168,8 @@ public abstract class ValueExtractingTensorGenerator extends TensorGenerator {
       Set<Pair<CGNode, Integer>> visited) {
     if (!visited.add(Pair.make(node, vn))) return;
     SymbolTable symtab = node.getIR().getSymbolTable();
-    if (symtab.isConstant(vn)) {
-      if (symtab.getConstantValue(vn) == null) valueDType[0] = true;
-      else ret.add(DType.UNKNOWN);
+    if (symtab.isConstant(vn) && symtab.getConstantValue(vn) == null) {
+      valueDType[0] = true;
       return;
     }
     SSAInstruction def = node.getDU().getDef(vn);

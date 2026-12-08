@@ -47,6 +47,7 @@ import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_UNKNOWN_SHAPE_FLOAT32;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_UNRESOLVED_UNRESOLVED_FLOAT32;
 import static java.util.Arrays.asList;
+import static java.util.Collections.emptyList;
 
 import com.ibm.wala.cast.python.ml.client.Constant;
 import com.ibm.wala.cast.python.ml.client.Linspace;
@@ -2713,6 +2714,51 @@ public class TestConstructors extends AbstractTensorTest {
   }
 
   /**
+   * A {@code tf.constant} whose {@code dtype} argument is a string names that dtype (<a
+   * href="https://github.com/wala/ML/issues/1426">wala/ML#1426</a>).
+   */
+  @Test
+  public void testConstantDTypeString()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_dtype_attribute.py",
+        "consume_string",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /**
+   * Another tensor's {@code .dtype} passed positionally through a helper's parameter (<a
+   * href="https://github.com/wala/ML/issues/1426">wala/ML#1426</a>).
+   */
+  @Test
+  public void testConstantDTypePositionalInHelper()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_dtype_attribute.py",
+        "consume_positional_in_helper",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /**
+   * A {@code tf.zeros_like} given another tensor's {@code .dtype} (<a
+   * href="https://github.com/wala/ML/issues/1426">wala/ML#1426</a>).
+   */
+  @Test
+  public void testZerosLikeDTypeAttribute()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_dtype_attribute.py",
+        "consume_zeros_like",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /**
    * A {@code tf.constant} whose {@code dtype} argument does not resolve has an unknown dtype, not
    * its literal's (<a href="https://github.com/wala/ML/issues/1426">wala/ML#1426</a>).
    */
@@ -2724,7 +2770,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume_unresolved",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(UNKNOWN, java.util.Collections.emptyList()))));
+        Map.of(2, Set.of(new TensorType(UNKNOWN, emptyList()))));
   }
 
   /**

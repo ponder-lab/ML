@@ -39,6 +39,25 @@ def consume_unseen_member(c):
     assert c.dtype in (tf.int32, tf.float32)
 
 
+def consume_string(c):
+    assert c.shape == ()
+    assert c.dtype == tf.float32
+
+
+def consume_positional_in_helper(c):
+    assert c.shape == ()
+    assert c.dtype == tf.float32
+
+
+def consume_zeros_like(c):
+    assert c.shape == ()
+    assert c.dtype == tf.float32
+
+
+def positional(dt, v):
+    return tf.constant(v, dt)
+
+
 def make(v, dtype=None):
     return tf.constant(v, dtype=dtype)
 
@@ -63,3 +82,12 @@ for d in (None, tf.float32):
 # A dtype that may be `None` or another tensor's `.dtype`, which no points-to set holds.
 for d in (None, x.dtype):
     consume_unseen_member(tf.constant(10, dtype=d))
+
+# A dtype named by a string.
+consume_string(tf.constant(10, dtype="float32"))
+
+# Another tensor's `.dtype`, passed positionally through a helper's parameter.
+consume_positional_in_helper(positional(x.dtype, 10))
+
+# Another value-extracting constructor given another tensor's `.dtype`.
+consume_zeros_like(tf.zeros_like(tf.constant(1), dtype=x.dtype))
