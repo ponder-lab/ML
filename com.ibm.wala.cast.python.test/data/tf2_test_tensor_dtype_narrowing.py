@@ -2,6 +2,8 @@
 # dtypes, so the dtype of an operation between two tensors is one both operands allow, whatever
 # their order. `x` is cast to a dtype the analysis does not resolve, so it reads beside an unknown
 # dtype.
+import sys
+
 import numpy as np
 import tensorflow as tf
 
@@ -145,7 +147,7 @@ consume_unknown_times_mixed(
         tf.cast(tf.ones([3, 4]), tf.dtypes.as_dtype("float32")),
         tf.cast(tf.ones([3, 4]), tf.dtypes.as_dtype("float32")),
         tf.ones([3, 4]),
-        True,
+        len(sys.argv) > 0,
     )
 )
 

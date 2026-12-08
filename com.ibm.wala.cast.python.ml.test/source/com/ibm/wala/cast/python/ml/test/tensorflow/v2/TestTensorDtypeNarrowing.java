@@ -87,17 +87,13 @@ public class TestTensorDtypeNarrowing extends AbstractTensorTest {
   }
 
   /**
-   * A sum of a {@code float32} and a {@code float64} tensor cannot run. Either reading may be the
-   * true one, so both known dtypes are kept, whichever operand comes first.
+   * A sum of a {@code float32} and a {@code float64} tensor cannot run, so any reading of it is
+   * vacuous. The left operand's known dtype stands, as it does for operands that are not both
+   * tensors.
    */
   @Test
   public void testDisjoint() throws ClassHierarchyException, CancelException, IOException {
-    test(
-        FILE,
-        "consume_disjoint",
-        1,
-        1,
-        Map.of(2, Set.of(TensorType.of(FLOAT_32, 2), TensorType.of(FLOAT_64, 2))));
+    test(FILE, "consume_disjoint", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 2))));
   }
 
   /**
