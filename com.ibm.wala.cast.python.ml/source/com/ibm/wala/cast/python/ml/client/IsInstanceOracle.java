@@ -49,7 +49,7 @@ final class IsInstanceOracle {
    * href="https://github.com/wala/ML/issues/1422">wala/ML#1422</a>), so its object is read as
    * either.
    */
-  private static final Set<String> INSTANCE_OPS =
+  static final Set<String> INSTANCE_OPS =
       Set.of(
           "Ltensorflow/functions/SparseTensor",
           "Ltensorflow/functions/sparse_eye",
@@ -63,7 +63,7 @@ final class IsInstanceOracle {
    * The summaries whose {@code Tensor} is never sparse: each returns a dense tensor, or fails on a
    * sparse input.
    */
-  private static final Set<String> DENSE_OPS =
+  static final Set<String> DENSE_OPS =
       Set.of(
           "Ltensorflow/functions/gather",
           "Ltensorflow/functions/concat",
