@@ -49,6 +49,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.logging.Logger;
 import org.eclipse.lsp4j.DiagnosticSeverity;
 
@@ -109,6 +110,20 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
     public ConvError(TensorType from, int dims, Position pos, Position definer) {
       super(from, pos, definer);
       this.dims = dims;
+    }
+
+    /**
+     * Whether a convolution with the given number of spatial dimensions rejects an input member:
+     * its rank is known and is not {@code dimensions + 2}. A member of unknown rank is not
+     * rejected, since nothing shows its rank is wrong (<a
+     * href="https://github.com/wala/ML/issues/1396">wala/ML#1396</a>).
+     *
+     * @param t The input member.
+     * @param dimensions The convolution's number of spatial dimensions.
+     * @return Whether the convolution rejects the member.
+     */
+    static boolean rejects(TensorType t, int dimensions) {
+      return t.getDims() != null && t.getDims().size() != dimensions + 2;
     }
 
     /**
@@ -1164,8 +1179,6 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       Map<PointsToSetVariable, List<Dimension<?>>> refinements,
       Map<PointsToSetVariable, FeedPlan> typeFeeds,
       Map<PointsToSetVariable, Set<PointsToSetVariable>> armSuppressions,
-      Set<PointsToSetVariable> conv2ds,
-      Set<PointsToSetVariable> conv3ds,
       Set<PointsToSetVariable> drops,
       Set<PointsToSetVariable> parameters,
       Set<PointsToSetVariable> computeDTypeCasts,
@@ -1827,43 +1840,6 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
             }
           }
 
-          final class ConvOp extends PreconditionOp {
-            private final int dimensions;
-
-            public ConvOp(int dimensions, PointsToSetVariable v) {
-              super(v);
-              this.dimensions = dimensions;
-            }
-
-            @Override
-            boolean transfer(TensorVariable lhs, TensorType t) {
-              int dims = 0;
-              for (Dimension<?> d : t) {
-                if (d != null) {
-                  dims++;
-                }
-              }
-              if (dims == dimensions + 2) return lhs.state.add(t);
-              report(new ConvError(t, dimensions, position(), definer()));
-              return false;
-            }
-
-            @Override
-            public int hashCode() {
-              return v.hashCode();
-            }
-
-            @Override
-            public boolean equals(Object o) {
-              return (o instanceof ConvOp) && ((ConvOp) o).v.equals(v);
-            }
-
-            @Override
-            public String toString() {
-              return "conv at " + v;
-            }
-          }
-
           final class ReshapeOp extends PreconditionOp {
             private final Set<TensorType> reshapeTos;
 
@@ -2000,10 +1976,6 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
               return DropOp.INSTANCE;
             } else if (reshapeNodes.containsKey(node)) {
               return new ReshapeOp(reshapeNodes.get(node), node);
-            } else if (conv2ds.contains(node)) {
-              return new ConvOp(2, node);
-            } else if (conv3ds.contains(node)) {
-              return new ConvOp(3, node);
             } else if (dtypeCoercions.containsKey(node)) {
               return new CoerceDTypeOp(dtypeCoercions.get(node), false);
             } else if (computeDTypeCasts.contains(node)) {
@@ -2162,8 +2134,6 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
    * @param typeFeeds Destinations fed from their operands' dataflow state over synthetic edges
    *     (wala/ML#736, wala/ML#682), keyed to the composition plan; each replaces a suppressed
    *     unresolved-shape generator seed.
-   * @param conv2ds Destinations of 2D convolutions, rank-checked by {@code ConvOp}.
-   * @param conv3ds Destinations of 3D convolutions, rank-checked by {@code ConvOp}.
    * @param drops Destinations pinned to empty-and-fixed (wala/ML#409).
    * @param parameters Parameter destinations, whose types flow normally but whose origins are
    *     pinned to their {@link TensorOrigin#PARAMETER} seed by blocking caller-side origin inflow
@@ -2186,8 +2156,6 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       Map<PointsToSetVariable, List<Dimension<?>>> refinements,
       Map<PointsToSetVariable, FeedPlan> typeFeeds,
       Map<PointsToSetVariable, Set<PointsToSetVariable>> armSuppressions,
-      Set<PointsToSetVariable> conv2ds,
-      Set<PointsToSetVariable> conv3ds,
       Set<PointsToSetVariable> drops,
       Set<PointsToSetVariable> parameters,
       Set<PointsToSetVariable> computeDTypeCasts,
@@ -2203,8 +2171,6 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
         refinements,
         typeFeeds,
         armSuppressions,
-        conv2ds,
-        conv3ds,
         drops,
         parameters,
         computeDTypeCasts,
@@ -2232,8 +2198,6 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       Map<PointsToSetVariable, List<Dimension<?>>> refinements,
       Map<PointsToSetVariable, FeedPlan> typeFeeds,
       Map<PointsToSetVariable, Set<PointsToSetVariable>> armSuppressions,
-      Set<PointsToSetVariable> conv2ds,
-      Set<PointsToSetVariable> conv3ds,
       Set<PointsToSetVariable> drops,
       Set<PointsToSetVariable> parameters,
       Set<PointsToSetVariable> computeDTypeCasts,
@@ -2250,8 +2214,6 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
         refinements,
         typeFeeds,
         armSuppressions,
-        conv2ds,
-        conv3ds,
         drops,
         parameters,
         computeDTypeCasts,
@@ -2279,8 +2241,6 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       Map<PointsToSetVariable, List<Dimension<?>>> refinements,
       Map<PointsToSetVariable, FeedPlan> typeFeeds,
       Map<PointsToSetVariable, Set<PointsToSetVariable>> armSuppressions,
-      Set<PointsToSetVariable> conv2ds,
-      Set<PointsToSetVariable> conv3ds,
       Set<PointsToSetVariable> drops,
       Set<PointsToSetVariable> parameters,
       Set<PointsToSetVariable> computeDTypeCasts,
@@ -2298,8 +2258,6 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
         refinements,
         typeFeeds,
         armSuppressions,
-        conv2ds,
-        conv3ds,
         drops,
         parameters,
         computeDTypeCasts,
@@ -2328,8 +2286,6 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       Map<PointsToSetVariable, List<Dimension<?>>> refinements,
       Map<PointsToSetVariable, FeedPlan> typeFeeds,
       Map<PointsToSetVariable, Set<PointsToSetVariable>> armSuppressions,
-      Set<PointsToSetVariable> conv2ds,
-      Set<PointsToSetVariable> conv3ds,
       Set<PointsToSetVariable> drops,
       Set<PointsToSetVariable> parameters,
       Set<PointsToSetVariable> computeDTypeCasts,
@@ -2348,8 +2304,6 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
         refinements,
         typeFeeds,
         armSuppressions,
-        conv2ds,
-        conv3ds,
         drops,
         parameters,
         computeDTypeCasts,
@@ -2381,8 +2335,6 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       Map<PointsToSetVariable, List<Dimension<?>>> refinements,
       Map<PointsToSetVariable, FeedPlan> typeFeeds,
       Map<PointsToSetVariable, Set<PointsToSetVariable>> armSuppressions,
-      Set<PointsToSetVariable> conv2ds,
-      Set<PointsToSetVariable> conv3ds,
       Set<PointsToSetVariable> drops,
       Set<PointsToSetVariable> parameters,
       Set<PointsToSetVariable> computeDTypeCasts,
@@ -2401,8 +2353,6 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
             refinements,
             typeFeeds,
             armSuppressions,
-            conv2ds,
-            conv3ds,
             drops,
             parameters,
             computeDTypeCasts,
@@ -2552,6 +2502,72 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
   public Set<TensorType> getOutState(PointsToSetVariable variable) {
     TensorVariable out = getOut(variable);
     return out == null ? null : out.state;
+  }
+
+  /** Makes the error an operation's precondition reports for one member of its operand. */
+  @FunctionalInterface
+  interface OperationErrorFactory {
+
+    /**
+     * Makes the error.
+     *
+     * @param from The rejected member.
+     * @param pos The position of the operation, where the error is reported.
+     * @param definer The position of the definition of the operand.
+     * @return The error.
+     */
+    OperationError create(TensorType from, Position pos, Position definer);
+  }
+
+  /**
+   * Reports, after a solve, each operation whose operand may fail the operation's precondition,
+   * checking the operand's own solved state (<a
+   * href="https://github.com/wala/ML/issues/1396">wala/ML#1396</a>). This is for an operation that
+   * allocates its result, so that no dataflow from the operand reaches a transfer on the result's
+   * node. An error is reported at the result for each rejected member.
+   *
+   * @param operands The operand variables of each call of the operation, by the call's result
+   *     variable.
+   * @param rejects Whether the operation rejects a member of its operand.
+   * @param error Makes the error for a rejected member.
+   * @param errorLog The errors, keyed by the result each is reported at.
+   */
+  private void reportRejectedOperands(
+      Map<PointsToSetVariable, Set<PointsToSetVariable>> operands,
+      Predicate<TensorType> rejects,
+      OperationErrorFactory error,
+      Map<PointerKey, AnalysisError> errorLog) {
+    for (Map.Entry<PointsToSetVariable, Set<PointsToSetVariable>> call : operands.entrySet())
+      for (PointsToSetVariable operand : call.getValue()) {
+        Set<TensorType> state = getOutState(operand);
+        if (state == null) continue;
+        for (TensorType t : state)
+          if (rejects.test(t)) {
+            PointerKey result = call.getKey().getPointerKey();
+            errorLog.put(result, error.create(t, getTargetPos(result), getTargetDef(result)));
+          }
+      }
+  }
+
+  /**
+   * Reports each convolution whose input may have a rank other than the convolution's, {@code
+   * dimensions + 2}, after a solve, through {@link #reportRejectedOperands} (<a
+   * href="https://github.com/wala/ML/issues/1396">wala/ML#1396</a>). A convolution allocates its
+   * result, so its input's own solved state is what is checked, by {@link ConvError#rejects}.
+   *
+   * @param inputs The input variables of each convolution call, by the call's result variable.
+   * @param dimensions The convolution's number of spatial dimensions.
+   * @param errorLog The errors, keyed by the result each is reported at.
+   */
+  public void reportConvolutionInputs(
+      Map<PointsToSetVariable, Set<PointsToSetVariable>> inputs,
+      int dimensions,
+      Map<PointerKey, AnalysisError> errorLog) {
+    reportRejectedOperands(
+        inputs,
+        t -> ConvError.rejects(t, dimensions),
+        (t, pos, definer) -> new ConvError(t, dimensions, pos, definer),
+        errorLog);
   }
 
   /**

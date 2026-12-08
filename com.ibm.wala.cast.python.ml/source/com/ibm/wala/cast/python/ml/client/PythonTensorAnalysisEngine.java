@@ -328,6 +328,27 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
   }
 
   /**
+   * Adds an origin to a variable's seed origins, beside any a seed made by another path.
+   *
+   * @param initOrigins The initial origin seeding map.
+   * @param var The variable.
+   * @param origin The origin.
+   */
+  private static void addSeedOrigin(
+      Map<PointsToSetVariable, Set<TensorOrigin>> initOrigins,
+      PointsToSetVariable var,
+      TensorOrigin origin) {
+    initOrigins.merge(
+        var,
+        EnumSet.of(origin),
+        (earlier, later) -> {
+          EnumSet<TensorOrigin> joined = EnumSet.copyOf(earlier);
+          joined.addAll(later);
+          return joined;
+        });
+  }
+
+  /**
    * Seeds each field a mirrored dataset element's leaf is stored in (wala/ML#1190): a field of a
    * mirrored structure, or the {@code mirrored_element} field of a dataset whose element is itself
    * a leaf. A leaf is typed by the generator of the dataset the mirror built it for, at each path
@@ -392,14 +413,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
             joined.addAll(later);
             return joined;
           });
-      initOrigins.merge(
-          var,
-          EnumSet.of(TensorOrigin.TENSORFLOW),
-          (earlier, later) -> {
-            EnumSet<TensorOrigin> joined = EnumSet.copyOf(earlier);
-            joined.addAll(later);
-            return joined;
-          });
+      addSeedOrigin(initOrigins, var, TensorOrigin.TENSORFLOW);
     }
   }
 
@@ -3941,6 +3955,49 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     }
   }
 
+  /**
+   * One operand of each call of an operation, by the call's result (<a
+   * href="https://github.com/wala/ML/issues/1396">wala/ML#1396</a>): the argument at the given
+   * positional slot, or else the first of the given keywords the call passes. A call whose operand
+   * cannot be located, behind a starred argument at the slot, is left out.
+   *
+   * @param op The operation's summary.
+   * @param slot The operand's positional slot, the function itself being slot 0.
+   * @param keywords The operand's keyword names, in the order they are tried.
+   * @param builder The {@link PropagationCallGraphBuilder} whose call graph resolves the calls.
+   * @return The operand variables of each call, by the call's result variable.
+   */
+  private Map<PointsToSetVariable, Set<PointsToSetVariable>> getOperands(
+      MethodReference op, int slot, List<String> keywords, PropagationCallGraphBuilder builder) {
+    Map<PointsToSetVariable, Set<PointsToSetVariable>> operands = HashMapFactory.make();
+    HeapModel heapModel = builder.getPointerAnalysis().getHeapModel();
+    PropagationSystem system = builder.getPropagationSystem();
+    getSourceCalls(
+        op,
+        builder,
+        (CGNode src, SSAAbstractInvokeInstruction call) -> {
+          if (!(call instanceof PythonInvokeInstruction invoke)) return;
+          int operand = -1;
+          if (invoke.isPositionalSlotStarred(slot)) return;
+          if (invoke.getNumberOfPositionalParameters() > slot) operand = invoke.getUse(slot);
+          else
+            for (String name : keywords)
+              if (invoke.getKeywords().contains(name)) {
+                operand = invoke.getUse(name);
+                break;
+              }
+          if (operand < 0) return;
+          PointerKey result = heapModel.getPointerKeyForLocal(src, call.getDef());
+          PointerKey argument = heapModel.getPointerKeyForLocal(src, operand);
+          // An implicit key has no explicit dataflow variable (wala/ML#573).
+          if (system.isImplicit(result) || system.isImplicit(argument)) return;
+          operands
+              .computeIfAbsent(system.findOrCreatePointsToSet(result), k -> HashSetFactory.make())
+              .add(system.findOrCreatePointsToSet(argument));
+        });
+    return operands;
+  }
+
   private Set<PointsToSetVariable> getKeysDefinedByCall(
       MethodReference op, PropagationCallGraphBuilder builder) {
     Set<PointsToSetVariable> lvals = HashSetFactory.make();
@@ -5793,9 +5850,20 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
 
       handlePassThroughOp(builder, dataflow, convert_to_tensor, 1);
 
-      Set<PointsToSetVariable> conv2ds = getKeysDefinedByCall(conv2d, builder);
+      // A convolution's input is its first argument, passed by keyword as `input` (`tf.nn`) or
+      // `inputs` (`tf.layers`); its rank is checked after the solve (wala/ML#1396).
+      Map<PointsToSetVariable, Set<PointsToSetVariable>> conv2dInputs =
+          getOperands(conv2d, 1, List.of("input", "inputs"), builder);
 
-      Set<PointsToSetVariable> conv3ds = getKeysDefinedByCall(conv3d, builder);
+      Map<PointsToSetVariable, Set<PointsToSetVariable>> conv3dInputs =
+          getOperands(conv3d, 1, List.of("input", "inputs"), builder);
+
+      // A convolution is a TensorFlow operation, so its result is TensorFlow-origin whatever its
+      // input (wala/ML#724). The call allocates its result, so no transfer from the input stamps
+      // it there.
+      for (MethodReference convolution : List.of(conv2d, conv3d))
+        for (PointsToSetVariable result : getKeysDefinedByCall(convolution, builder))
+          addSeedOrigin(initOrigins, result, TensorOrigin.TENSORFLOW);
 
       // Detect enumerate-first-field reads (the `step` slot of `for step, x in enumerate(...)`) and
       // pin their tensor-type state to empty via a `DropOp` edge transfer. Without this, the
@@ -6282,8 +6350,6 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
               refinements,
               typeFeeds,
               armSuppressions,
-              conv2ds,
-              conv3ds,
               drops,
               parameters,
               computeDTypeCasts,
@@ -6316,6 +6382,11 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       // and continue the (monotone) fixpoint so the restored members propagate (wala/ML#736).
       if (tt.restoreUnfedSeeds(suppressedSeeds, suppressedOrigins))
         tt.solve(new NullProgressMonitor());
+
+      // A convolution allocates its result, so its input's rank is checked on the input's solved
+      // state, before any None member is added (wala/ML#1396).
+      tt.reportConvolutionInputs(conv2dInputs, 2, errorLog);
+      tt.reportConvolutionInputs(conv3dInputs, 3, errorLog);
 
       // A parameter's types are all the parameter receives only when a None that reaches it is
       // among them (wala/ML#1040).
