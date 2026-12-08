@@ -153,10 +153,7 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
      * @return Whether the convolution rejects the member.
      */
     static boolean rejects(TensorType t, int dimensions) {
-      if (t.getDims() == null) return false;
-      int rank = 0;
-      for (Dimension<?> d : t) if (d != null) rank++;
-      return rank != dimensions + 2;
+      return t.getDims() != null && t.getDims().size() != dimensions + 2;
     }
 
     /**
