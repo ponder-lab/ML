@@ -5127,6 +5127,10 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
      * @return Its conversion, its copy, or the object itself.
      */
     private List<InstanceKey> convert(InstanceKey source) {
+      // A conversion or a copy that flows back out of `call` and into another application is
+      // already what `Layer.__call__` makes of it, so it passes as it is: copying a copy again
+      // would nest it one path deeper on every round of a loop.
+      if (source instanceof CallInputKey) return List.of(source);
       if (source instanceof ConstantKey<?> constant) {
         Object value = constant.getValue();
         if ((value instanceof Number || value instanceof Boolean) && callInputScalarType != null)

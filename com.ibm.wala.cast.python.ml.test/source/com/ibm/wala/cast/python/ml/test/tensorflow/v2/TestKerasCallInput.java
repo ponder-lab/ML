@@ -90,4 +90,13 @@ public class TestKerasCallInput extends AbstractTensorTest {
   public void testLaterInputs() throws ClassHierarchyException, CancelException, IOException {
     test(FILE, "consume_later_inputs", 1, 1, Map.of(2, Set.of(TENSOR_2_FLOAT64)));
   }
+
+  /**
+   * A list a layer returns and a loop applies the layer to again is converted once: its element at
+   * a position keeps that position's reading.
+   */
+  @Test
+  public void testRelayed() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_relayed", 1, 1, Map.of(2, Set.of(TENSOR_2_FLOAT32)));
+  }
 }
