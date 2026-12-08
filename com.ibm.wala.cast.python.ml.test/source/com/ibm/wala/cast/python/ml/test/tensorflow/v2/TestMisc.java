@@ -394,6 +394,19 @@ public class TestMisc extends AbstractTensorTest {
   }
 
   /**
+   * A list times a float literal raises rather than repeating the list (<a
+   * href="https://github.com/wala/ML/issues/1423">wala/ML#1423</a>), so the first row of the
+   * product of a value that may be a list of {@code (2,)} tensors or a {@code (3, 4)} array is the
+   * array's alone.
+   */
+  @Test
+  public void testListTimesFloatNoRepetition()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_list_times_float.py", "consume_first", 1, 1, Map.of(2, Set.of(TENSOR_4_FLOAT64)));
+  }
+
+  /**
    * A list times a tensor is the tensor's multiplication, so the list's elements count, as an
    * array's do (<a href="https://github.com/wala/ML/issues/1423">wala/ML#1423</a>): the {@code
    * (2,)} list beside the {@code (3,)} array.
