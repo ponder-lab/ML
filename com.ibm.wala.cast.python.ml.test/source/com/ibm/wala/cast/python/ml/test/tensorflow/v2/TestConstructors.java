@@ -2621,6 +2621,113 @@ public class TestConstructors extends AbstractTensorTest {
   }
 
   /**
+   * A {@code tf.constant} whose {@code dtype} argument is another tensor's {@code .dtype} has that
+   * tensor's dtype, not its literal's (<a
+   * href="https://github.com/wala/ML/issues/1426">wala/ML#1426</a>).
+   */
+  @Test
+  public void testConstantDTypeAttribute()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_dtype_attribute.py",
+        "consume_direct",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /** As {@link #testConstantDTypeAttribute}, through a helper's parameter. */
+  @Test
+  public void testConstantDTypeAttributeOfParameter()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_dtype_attribute.py",
+        "consume_param",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /**
+   * A helper's {@code tf.constant}, at a call of the helper that gives no dtype: the literal's
+   * dtype, whatever another call of the helper gives (<a
+   * href="https://github.com/wala/ML/issues/1426">wala/ML#1426</a>).
+   */
+  @Test
+  public void testConstantDTypeOmittedInHelper()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_dtype_attribute.py",
+        "consume_made_omitted",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
+  }
+
+  /**
+   * The same helper's {@code tf.constant}, at a call that gives another tensor's {@code .dtype}
+   * through the helper's parameter (<a
+   * href="https://github.com/wala/ML/issues/1426">wala/ML#1426</a>).
+   */
+  @Test
+  public void testConstantDTypeAttributeInHelper()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_dtype_attribute.py",
+        "consume_made_attribute",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /**
+   * A {@code dtype} that may be {@code None} or a dtype object gives both the literal's dtype and
+   * the object's (<a href="https://github.com/wala/ML/issues/1426">wala/ML#1426</a>).
+   */
+  @Test
+  public void testConstantDTypeMember()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_dtype_attribute.py",
+        "consume_member",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32, SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /**
+   * A {@code dtype} that may be {@code None} or another tensor's {@code .dtype}, which no points-to
+   * set holds (<a href="https://github.com/wala/ML/issues/1426">wala/ML#1426</a>). The program
+   * gives an {@code int32} and a {@code float32} constant.
+   */
+  @Test
+  public void testConstantDTypeUnseenMember()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    // TODO: wala/ML#1427, expected () int32 beside a member covering float32 once fixed.
+    test(
+        "tf2_test_constant_dtype_attribute.py",
+        "consume_unseen_member",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
+  }
+
+  /**
+   * A {@code tf.constant} whose {@code dtype} argument does not resolve has an unknown dtype, not
+   * its literal's (<a href="https://github.com/wala/ML/issues/1426">wala/ML#1426</a>).
+   */
+  @Test
+  public void testConstantUnresolvedDType()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_dtype_attribute.py",
+        "consume_unresolved",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(UNKNOWN, java.util.Collections.emptyList()))));
+  }
+
+  /**
    * NumPy converts an {@code enumerate} index over a list that may grow as it does an int: {@code
    * np.full([3], i)} is int64 (wala/ML#780).
    */
