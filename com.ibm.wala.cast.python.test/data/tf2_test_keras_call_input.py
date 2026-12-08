@@ -59,6 +59,18 @@ def consume_direct(t):
     assert t.dtype == np.float64
 
 
+def consume_keyword(t):
+    assert isinstance(t, tf.Tensor)
+    assert t.shape == (2,)
+    assert t.dtype == tf.float32
+
+
+def consume_later_inputs(t):
+    assert isinstance(t, np.ndarray)
+    assert t.shape == (2,)
+    assert t.dtype == np.float64
+
+
 class Array(tf.keras.layers.Layer):
 
     def call(self, inputs):
@@ -117,6 +129,20 @@ class Direct(tf.keras.layers.Layer):
         return inputs
 
 
+class Keyword(tf.keras.layers.Layer):
+
+    def call(self, inputs):
+        consume_keyword(inputs * 2.0)
+        return inputs
+
+
+class LaterInputs(tf.keras.layers.Layer):
+
+    def call(self, x, inputs=None):
+        consume_later_inputs(inputs * 2.0)
+        return x
+
+
 a = np.ones([2])
 Array()(a)
 Listed()([a, np.array([[0, 1]])])
@@ -126,3 +152,5 @@ Other()(a, np.ones([2]))
 Held()(tf.Variable(tf.ones([2], dtype=tf.float64)))
 Plain()(a)
 Direct().call(a)
+Keyword()(inputs=a)
+LaterInputs()(a, inputs=np.ones([2]))

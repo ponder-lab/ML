@@ -75,4 +75,19 @@ public class TestKerasCallInput extends AbstractTensorTest {
   public void testDirect() throws ClassHierarchyException, CancelException, IOException {
     test(FILE, "consume_direct", 1, 1, Map.of(2, Set.of(TENSOR_2_FLOAT64)));
   }
+
+  /** The array passed as the keyword {@code inputs} is converted too. */
+  @Test
+  public void testKeyword() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_keyword", 1, 1, Map.of(2, Set.of(TENSOR_2_FLOAT32)));
+  }
+
+  /**
+   * A later parameter that happens to be named {@code inputs} is not the first argument, so its
+   * array is not converted.
+   */
+  @Test
+  public void testLaterInputs() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_later_inputs", 1, 1, Map.of(2, Set.of(TENSOR_2_FLOAT64)));
+  }
 }
