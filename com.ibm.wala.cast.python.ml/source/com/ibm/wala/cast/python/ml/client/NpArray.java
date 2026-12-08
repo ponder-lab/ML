@@ -4,6 +4,7 @@ import static com.ibm.wala.cast.python.ml.client.Loggables.describe;
 import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyCatalogKeys;
 import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.findAllocationSiteInNode;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
@@ -525,10 +526,10 @@ public class NpArray extends TensorGenerator {
       PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
       PointerKey pk = pa.getHeapModel().getPointerKeyForLocal(getNode(), sourceVn);
       OrdinalSet<InstanceKey> sourcePTS = excludeClientOnlyKeys(pa.getPointsToSet(pk));
-      // A scalar built by the `float`, `int` or `bool` builtin has an empty points-to set; it
-      // converts as a literal of its type does.
+      // A number or bool of unknown value, such as one built by the `float`, `int` or `bool`
+      // builtin, has an empty points-to set; it converts as a literal of its type does.
       if (sourcePTS == null || sourcePTS.isEmpty()) {
-        DType scalar = pythonScalarBuiltinDType(builder, getNode(), sourceVn);
+        DType scalar = pythonScalarDType(builder, getNode(), sourceVn);
         if (scalar != null) return EnumSet.of(numpyDTypeOfPythonScalar(scalar));
       }
       boolean[] partialUnionDrop = {false};
@@ -735,6 +736,15 @@ public class NpArray extends TensorGenerator {
                       + " preserved "
                       + preserved
                       + ".");
+          // Under the engine, an empty read can be the iteration's bottom, a producer that has not
+          // converged yet, such as a NumPy subscript a loop assigns back to this content: a floor
+          // on it would put an UNKNOWN member into a union that never sheds it. It contributes
+          // nothing until the observation is final, and the settled recomputation reads it again
+          // (wala/ML#1414).
+          if (preserved != null && preserved.isEmpty() && !isObservationFinal(builder)) {
+            LOGGER.fine(() -> "collectNumpyLeaves: an interim empty producer read; deferring.");
+            continue;
+          }
           if (preserved == null || preserved.isEmpty() || preserved.contains(DType.UNKNOWN)) {
             // The producer could not resolve a definite dtype for this tensor leaf. Record it and
             // continue rather than short-circuiting, so that whether a resolved sibling also exists
@@ -749,7 +759,7 @@ public class NpArray extends TensorGenerator {
         }
 
         OrdinalSet<InstanceKey> catalogPTS =
-            excludeClientOnlyKeys(
+            excludeClientOnlyCatalogKeys(
                 pa.getPointsToSet(
                     ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                         .getPointerKeyForObjectCatalog(asin)));
@@ -773,11 +783,11 @@ public class NpArray extends TensorGenerator {
             leaves.add(DType.INT64);
             continue;
           }
-          // An element built by the `float`, `int` or `bool` builtin converts as a literal of its
-          // type does.
+          // An element that is a number or bool of unknown value, such as one built by the `float`,
+          // `int` or `bool` builtin, converts as a literal of its type does.
           DType scalarElement =
               fieldPTS == null || fieldPTS.isEmpty()
-                  ? pythonScalarBuiltinElementDType(builder, asin, fieldIndex)
+                  ? pythonScalarElementDType(builder, asin, fieldIndex)
                   : null;
           if (scalarElement != null) {
             leaves.add(numpyDTypeOfPythonScalar(scalarElement));

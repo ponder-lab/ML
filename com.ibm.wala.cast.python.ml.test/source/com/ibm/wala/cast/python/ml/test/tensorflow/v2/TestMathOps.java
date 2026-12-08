@@ -83,11 +83,17 @@ public class TestMathOps extends AbstractTensorTest {
    * <p>The count rose from fifteen to sixteen when comparison operators were typed (wala/ML#1074):
    * the {@code logits < min_values} condition of the closing {@code tf.where} is a {@code bool}
    * tensor, as at run time.
+   *
+   * <p>The count rose from sixteen to eighteen when {@code tf.cumsum} was modeled (wala/ML#1420):
+   * {@code cumulative_probs} is a {@code (1, 5)} {@code float32} tensor and {@code cumulative_probs
+   * <= p} a {@code (1, 5)} {@code bool} one, and the values computed from them, through {@code
+   * indices} and {@code min_values}, take their run-time shapes, where an axis read unknown or
+   * unresolved before.
    */
   @Test
   public void testTopPLogits()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    test("tf2_test_top_p_logits.py", "top_p_logits", 1, 16, Map.of(2, Set.of(TENSOR_1_5_FLOAT32)));
+    test("tf2_test_top_p_logits.py", "top_p_logits", 1, 18, Map.of(2, Set.of(TENSOR_1_5_FLOAT32)));
   }
 
   /**
@@ -1399,8 +1405,9 @@ public class TestMathOps extends AbstractTensorTest {
    * href="https://github.com/wala/ML/issues/584">wala/ML#584</a>. Resolving such an {@code images}
    * operand throws inside the generator; before the fix that aborted the whole type computation and
    * the result dropped its tensor classification entirely. The result must still be recognized as a
-   * tensor — here ⊤ shape and ⊤ dtype, since a comprehension's computed elements (unlike a
-   * literal's constants) yield no statically inferable dtype.
+   * tensor. Its shape is ⊤, since the comprehensions' lengths are not known (wala/ML#1404), and its
+   * dtype is {@code int32}, since their elements, {@code x * n + y + 1}, are ints of unknown value
+   * (wala/ML#780).
    */
   @Test
   public void testExtractPatchesComprehension()
@@ -1410,7 +1417,7 @@ public class TestMathOps extends AbstractTensorTest {
         "f",
         1,
         1,
-        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE)));
+        Map.of(2, Set.of(new TensorType(INT_32, null))));
   }
 
   /** Pure-passthrough generator test for {@code tf.math.tan} (wala/ML#422). */

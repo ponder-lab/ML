@@ -55,4 +55,20 @@ public class TestScalarCoercion extends AbstractTensorTest {
       throws ClassHierarchyException, CancelException, IOException {
     test(FILE, "scale_by_literal", 1, 2, Map.of(2, Set.of(FED)));
   }
+
+  /**
+   * A Python int of unknown value, {@code self.delta} scaled by {@code -1}, subtracted from a
+   * parameter imposes no dtype on it, as a literal does not (wala/ML#780): the parameter keeps the
+   * {@code float32} the caller passes.
+   */
+  @Test
+  public void testUnknownIntKeepsFedDType()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_subtract_unknown_int.py",
+        "Monitor.__call__",
+        1,
+        2,
+        Map.of(3, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
 }

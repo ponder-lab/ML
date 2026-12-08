@@ -69,6 +69,7 @@ import com.ibm.wala.ipa.callgraph.ContextKey;
 import com.ibm.wala.ipa.callgraph.ContextSelector;
 import com.ibm.wala.ipa.callgraph.IAnalysisCacheView;
 import com.ibm.wala.ipa.callgraph.impl.ContextInsensitiveSelector;
+import com.ibm.wala.ipa.callgraph.propagation.AbstractFieldPointerKey;
 import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
 import com.ibm.wala.ipa.callgraph.propagation.ConcreteTypeKey;
 import com.ibm.wala.ipa.callgraph.propagation.ConstantKey;
@@ -110,6 +111,7 @@ import com.ibm.wala.util.CancelException;
 import com.ibm.wala.util.NullProgressMonitor;
 import com.ibm.wala.util.collections.HashMapFactory;
 import com.ibm.wala.util.collections.HashSetFactory;
+import com.ibm.wala.util.collections.Iterator2Iterable;
 import com.ibm.wala.util.collections.Pair;
 import com.ibm.wala.util.graph.Graph;
 import com.ibm.wala.util.graph.dominators.Dominators;
@@ -135,6 +137,7 @@ import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
@@ -1168,6 +1171,39 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     // element (wala/ML#1190).
     builder.setElementEnumerate(TensorFlowTypes.DATASET_ELEMENT_ENUMERATE);
 
+    // An arm a guard rules out adds no constraints, once the guard's operand is checked to take no
+    // value the points-to sets do not hold (wala/ML#1256).
+    builder.setGuardValidator(
+        new PythonSSAPropagationCallGraphBuilder.GuardValidator() {
+          @Override
+          public void beginRound() {
+            TensorGenerator.clearUnseenValueCaches(builder);
+          }
+
+          @Override
+          public boolean mayTakeUnseenValue(CGNode node, int vn) {
+            return TensorGenerator.mayTakeUnseenValueDuringBuild(builder, node, vn);
+          }
+
+          @Override
+          public PythonSSAPropagationCallGraphBuilder.Truth isInstance(
+              InstanceKey object,
+              InstanceKey classObject,
+              PythonSSAPropagationCallGraphBuilder.SetReader reader) {
+            return IsInstanceOracle.isInstance(object, classObject, reader);
+          }
+
+          @Override
+          public boolean isTensorPredicate(InstanceKey callee) {
+            return IsTensorOracle.isTensorPredicate(callee);
+          }
+
+          @Override
+          public PythonSSAPropagationCallGraphBuilder.Truth isTensor(InstanceKey object) {
+            return IsTensorOracle.isTensor(object);
+          }
+        });
+
     // A zip's element is the structure of datasets it is given, each replaced by its element
     // (wala/ML#164).
     // A dataset `tfds.load` returns is no subclass of `Dataset`, but writes both fields as one
@@ -2104,6 +2140,15 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
         CGNode localPointerKeyNode = kk.getNode();
         DefUse du = localPointerKeyNode.getDU();
         SSAInstruction inst = du.getDef(vn);
+
+        // A value defined in an arm a guard rules out is never made (wala/ML#1256).
+        if (inst != null
+            && inst.iIndex() >= 0
+            && builder instanceof PythonSSAPropagationCallGraphBuilder python
+            && localPointerKeyNode.getIR() != null
+            && python.isDeferred(
+                localPointerKeyNode, localPointerKeyNode.getIR().getBasicBlockForInstruction(inst)))
+          continue;
 
         if (inst instanceof SSAAbstractInvokeInstruction) {
           // We potentially have a function call that generates a tensor.
@@ -3575,7 +3620,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
    * @param builder The propagation call graph builder.
    * @return The nodes.
    */
-  private static Set<CGNode> mayRunTraced(PropagationCallGraphBuilder builder) {
+  static Set<CGNode> mayRunTraced(PropagationCallGraphBuilder builder) {
     CallGraph cg = builder.getCallGraph();
     Deque<CGNode> worklist = new ArrayDeque<>();
     Set<CGNode> ret = HashSetFactory.make();
@@ -5126,6 +5171,92 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
   }
 
   /**
+   * Suppresses the edges a store in a decidably dead block adds, from its value into the fields of
+   * the objects it writes (wala/ML#1399). A store that never runs writes nothing, but the dataflow
+   * union has no branch sensitivity: a {@code get_shape_list} utility's store of {@code tf.shape}
+   * elements at the axes a {@code None} test collected otherwise reaches every size read off the
+   * list, where no axis is {@code None} and the store does not run. The dataflow graph holds one
+   * edge per variable pair, so a value with a use in a block that may run keeps its edges: that use
+   * may write the same field.
+   *
+   * @param builder The builder.
+   * @param dataflow The dataflow graph.
+   * @param flowVarsByKey The dataflow variables by pointer key.
+   * @param heapModel The heap model.
+   * @param deadNodes The call-graph nodes that never run, every block of which is dead.
+   * @param suppressions The suppressed edges, by destination, which gain the store edges.
+   * @return The number of edges suppressed.
+   */
+  private static int suppressDeadStores(
+      PropagationCallGraphBuilder builder,
+      Graph<PointsToSetVariable> dataflow,
+      Map<PointerKey, PointsToSetVariable> flowVarsByKey,
+      HeapModel heapModel,
+      Set<CGNode> deadNodes,
+      Map<PointsToSetVariable, Set<PointsToSetVariable>> suppressions) {
+    int count = 0;
+    for (CGNode node : builder.getCallGraph()) {
+      IR ir = node.getIR();
+      if (ir == null || node.getDU() == null) continue;
+      SSACFG cfg = ir.getControlFlowGraph();
+      boolean deadNode = deadNodes.contains(node);
+      Predicate<ISSABasicBlock> dead =
+          block ->
+              deadNode
+                  || Boolean.FALSE.equals(
+                      TensorGenerator.computeBlockFeasibility(builder, node, block));
+      for (ISSABasicBlock block : cfg) {
+        if (!dead.test(block)) continue;
+        for (SSAInstruction inst : block) {
+          if (!(inst instanceof AstPropertyWrite store)) continue;
+          int value = store.getValue();
+          PointsToSetVariable valueVar =
+              value > 0 ? flowVarsByKey.get(heapModel.getPointerKeyForLocal(node, value)) : null;
+          if (valueVar == null || mayFlowFromLiveUse(node, cfg, value, dead)) continue;
+          OrdinalSet<InstanceKey> objects =
+              builder
+                  .getPointerAnalysis()
+                  .getPointsToSet(heapModel.getPointerKeyForLocal(node, store.getObjectRef()));
+          for (PointsToSetVariable field : Iterator2Iterable.make(dataflow.getSuccNodes(valueVar)))
+            if (field.getPointerKey() instanceof AbstractFieldPointerKey key
+                && objects.contains(key.getInstanceKey())
+                && suppressions.computeIfAbsent(field, k -> HashSetFactory.make()).add(valueVar)) {
+              count++;
+              LOGGER.fine(
+                  () ->
+                      "Suppressing the dead store edge into "
+                          + describe(key)
+                          + " in "
+                          + describe(node)
+                          + " (wala/ML#1399).");
+            }
+        }
+      }
+    }
+    return count;
+  }
+
+  /**
+   * Whether a value has a use that may run: a use in a block not decidably dead, or a φ, whose arm
+   * is not read here.
+   *
+   * @param node The node.
+   * @param cfg The node's control-flow graph.
+   * @param value The value.
+   * @param dead Whether a block is decidably dead.
+   * @return {@code true} iff such a use exists.
+   */
+  private static boolean mayFlowFromLiveUse(
+      CGNode node, SSACFG cfg, int value, Predicate<ISSABasicBlock> dead) {
+    for (Iterator<SSAInstruction> uses = node.getDU().getUses(value); uses.hasNext(); ) {
+      SSAInstruction use = uses.next();
+      if (use instanceof SSAPhiInstruction || use.iIndex() < 0) return true;
+      if (!dead.test(cfg.getBlockForInstruction(use.iIndex()))) return true;
+    }
+    return false;
+  }
+
+  /**
    * The argument bindings a call site induces in the dataflow graph: its positional argument {@code
    * i} flows into parameter {@code i + 1} of each possible callee (the builder's calling
    * constraints bind positionally; a keyword call binds through its trampoline, whose parameters
@@ -5320,6 +5451,9 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     // engine's memoization and cycle convergence just as the seeds do (an unguarded read recurses
     // unboundedly through producer delegation on cyclic subjects).
     WorklistTypeResolver.install(builder);
+    // What the call-graph builder's guard checks read was read off a growing analysis
+    // (wala/ML#1256).
+    TensorGenerator.clearUnseenValueCaches(builder);
     boolean completed = false;
     try {
       Graph<PointsToSetVariable> dataflow =
@@ -6114,6 +6248,10 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       }
       int callCount = callSuppressions;
       LOGGER.fine(() -> "Dead-call-site suppressed argument and result edges: " + callCount);
+      int storeCount =
+          suppressDeadStores(
+              builder, dataflow, flowVarsByKey, heapModel, deadNodes, armSuppressions);
+      LOGGER.fine(() -> "Dead-store suppressed field edges: " + storeCount + " (wala/ML#1399).");
 
       Map<PointsToSetVariable, Set<PointsToSetVariable>> markerEdges =
           markerEdges(builder, dataflow, flowVarsByKey, heapModel);
@@ -6541,7 +6679,8 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
    * so it loads after numpy too. SentencePiece's id encodings are lists of Python ints a text
    * model's prompt is built from. scikit-learn's `train_test_split` halves are lists of the input's
    * elements. TensorFlow Addons' optimizers are Keras optimizers (wala/ML#1050). TensorFlow
-   * Datasets' `load` returns datasets of `tensorflow.xml` (wala/ML#1155).
+   * Datasets' `load` returns datasets of `tensorflow.xml` (wala/ML#1155). The `tf_sparse` library's
+   * `SparseMatrix` is a class an `isinstance` test names (wala/ML#1053).
    */
   private static final List<String> SUMMARIES =
       List.of(
@@ -6551,7 +6690,8 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
           "sentencepiece.xml",
           "sklearn.xml",
           "tensorflow_addons.xml",
-          "tensorflow_datasets.xml");
+          "tensorflow_datasets.xml",
+          "tf_sparse.xml");
 
   protected void addBypassLogic(IClassHierarchy cha, AnalysisOptions options) {
     super.addBypassLogic(cha, options);

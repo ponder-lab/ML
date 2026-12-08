@@ -83,8 +83,9 @@ public class TestNoneParameter extends AbstractTensorTest {
   }
 
   /**
-   * A call's result that a program function returns as {@code None}. The same function's tensor
-   * return reaches the parameter with its dtype unknown, a separate imprecision.
+   * A call's result that a program function returns as {@code None}. Where the argument is {@code
+   * None}, the function's tensor return does not run, so it adds no tensor of unknown dtype (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>).
    */
   @Test
   public void testReturnedNone() throws ClassHierarchyException, CancelException, IOException {
@@ -93,7 +94,7 @@ public class TestNoneParameter extends AbstractTensorTest {
         "returned",
         1,
         2,
-        Map.of(2, Set.of(TENSOR_2_FLOAT32, TensorType.of(UNKNOWN, 2), NoneType.INSTANCE)));
+        Map.of(2, Set.of(TENSOR_2_FLOAT32, NoneType.INSTANCE)));
   }
 
   /** An attribute the program sets to {@code None}, read and passed. */
@@ -301,8 +302,9 @@ public class TestNoneParameter extends AbstractTensorTest {
   /**
    * A parameter left to its {@code None} default, but asserted not {@code None} on the one path
    * that keeps it, merged in a phi with a tensor assigned on the other: the phi carries no {@code
-   * None}. The tensor assigned from {@code tf.constant(start)} reaches the parameter with its type
-   * unknown, a separate imprecision.
+   * None}. The tensor assigned from {@code tf.constant(start)} is a scalar {@code int32}: the
+   * assignment runs only where a call passes {@code start}, not where {@code start} is {@code None}
+   * (<a href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>).
    */
   @Test
   public void testAssertedNotNoneThroughPhi()
@@ -312,11 +314,7 @@ public class TestNoneParameter extends AbstractTensorTest {
         "asserted_sink",
         2,
         4,
-        Map.of(
-            2,
-            Set.of(TENSOR_2_FLOAT32),
-            3,
-            Set.of(TensorType.of(INT_32), TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE)));
+        Map.of(2, Set.of(TENSOR_2_FLOAT32), 3, Set.of(TensorType.of(INT_32))));
   }
 
   /**
@@ -406,8 +404,8 @@ public class TestNoneParameter extends AbstractTensorTest {
   /**
    * A method's parameter left to its {@code None} default, asserted not {@code None} below a
    * comment and a blank line on the one path that keeps it: the assertion rules {@code None} out.
-   * The tensor assigned from {@code tf.constant(start)} reaches the parameter with its type
-   * unknown, a separate imprecision.
+   * The tensor assigned from {@code tf.constant(start)} is a scalar {@code int32}, as the
+   * assignment runs only where a call passes {@code start} (wala/ML#1256).
    */
   @Test
   public void testMethodAssertedNotNone()
@@ -417,11 +415,7 @@ public class TestNoneParameter extends AbstractTensorTest {
         "method_sink",
         2,
         4,
-        Map.of(
-            2,
-            Set.of(TENSOR_2_FLOAT32),
-            3,
-            Set.of(TensorType.of(INT_32), TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE)));
+        Map.of(2, Set.of(TENSOR_2_FLOAT32), 3, Set.of(TensorType.of(INT_32))));
   }
 
   /**

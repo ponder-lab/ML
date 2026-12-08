@@ -50,7 +50,8 @@ positive = np.zeros(shape[1])
 assert positive.shape == (4,)
 consume_positive(positive)
 
-# A list's length can change after it is built, so its negative subscript is not read.
+# A list literal that nothing changes reads its negative subscript as one element
+# (https://github.com/wala/ML/issues/1398).
 lengths = [2, 4]
 from_list = np.zeros(lengths[-1])
 assert from_list.shape == (4,)

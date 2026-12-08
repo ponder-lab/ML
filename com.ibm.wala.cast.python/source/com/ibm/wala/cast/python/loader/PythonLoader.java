@@ -667,22 +667,46 @@ public abstract class PythonLoader extends CAstAbstractModuleLoader {
       scriptOf.put(p.fst, script);
       byScript.put(script, p.fst);
     }
+    Map<String, Set<String>> classes = BaseDependencies.getClasses(typeDictionary);
     for (Pair<CAstEntity, ModuleEntry> p : topLevelEntities) {
-      Set<String> modules = recorded.get(scriptOf.get(p.fst));
-      if (modules == null) continue;
-      for (String module : modules) {
-        // A module is a script, `m.py`, or a package, whose classes and re-exports its
-        // initialization module holds, `m/__init__.py` (wala/ML#1042).
-        String path = module.replace('.', '/');
-        String plain = path + ".py";
-        String init = path + "/" + MODULE_INITIALIZATION_ENTITY_NAME + ".py";
-        for (Map.Entry<String, CAstEntity> e : byScript.entrySet())
-          if ((scriptNameMatches(e.getKey(), plain) || scriptNameMatches(e.getKey(), init))
-              && e.getValue() != p.fst)
-            baseDependencies.computeIfAbsent(p.fst, k -> HashSetFactory.make()).add(e.getValue());
+      for (String module : recorded.getOrDefault(scriptOf.get(p.fst), Collections.emptySet()))
+        addModuleDependency(p.fst, module, byScript);
+      // A base recorded as its class depends on the script that defines the class, followed
+      // through package re-exports, rather than on the package that re-exports it: when the package
+      // and the defining module import each other, ordering by the package lets the defining module
+      // come after the subclass's (wala/ML#1400). A class that resolves to no script in scope falls
+      // back to its module.
+      for (String qualified : classes.getOrDefault(scriptOf.get(p.fst), Collections.emptySet())) {
+        String defining = BaseDependencies.resolve(typeDictionary, qualified);
+        CAstEntity target = defining == null ? null : byScript.get(defining);
+        if (target != null) {
+          if (target != p.fst)
+            baseDependencies.computeIfAbsent(p.fst, k -> HashSetFactory.make()).add(target);
+        } else
+          addModuleDependency(p.fst, qualified.substring(0, qualified.lastIndexOf('.')), byScript);
       }
     }
     return translator;
+  }
+
+  /**
+   * Records that an entity takes a class base from a module: every script in scope that is the
+   * module, {@code m.py}, or the package whose initialization module holds its classes and
+   * re-exports, {@code m/__init__.py} (wala/ML#1042).
+   *
+   * @param entity The entity whose class takes the base.
+   * @param module The dotted module path.
+   * @param byScript The top-level entities in scope, by script name.
+   */
+  private void addModuleDependency(
+      CAstEntity entity, String module, Map<String, CAstEntity> byScript) {
+    String path = module.replace('.', '/');
+    String plain = path + ".py";
+    String init = path + "/" + MODULE_INITIALIZATION_ENTITY_NAME + ".py";
+    for (Map.Entry<String, CAstEntity> e : byScript.entrySet())
+      if ((scriptNameMatches(e.getKey(), plain) || scriptNameMatches(e.getKey(), init))
+          && e.getValue() != entity)
+        baseDependencies.computeIfAbsent(entity, k -> HashSetFactory.make()).add(e.getValue());
   }
 
   /**

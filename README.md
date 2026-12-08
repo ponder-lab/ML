@@ -79,5 +79,9 @@ Tensor values loaded from data files (`np.load`, `pickle.load`, `tf.io.read_file
 
 Annotations extend the analysis but never override it. An entry seeds a binding only where inference produced no type; a disagreement with an inferred type is reported, and the annotation is not applied. Entries that match no analyzed binding are also reported. Applied seeds carry a dedicated `ANNOTATION` provenance, keeping evidence that rests on user-supplied facts auditable downstream. See [wala/ML#370](https://github.com/wala/ML/issues/370).
 
+## Values a Loop Feeds Back
+
+Inside a loop, the analysis may read a value before the loop's iterations have given it one. An unknown shape computed from such a value is held back until the type resolver settles, so it does not stay beside the shapes the loop's values have. This is on by default. Passing `-Dariadne.typeResolution.withholdInterimUnknown=false` to the JVM restores the earlier behavior, in which such an unknown shape is kept. See [wala/ML#680](https://github.com/wala/ML/issues/680).
+
 [WALA]: https://github.com/wala/WALA
 [CONTRIBUTING.md]: CONTRIBUTING.md#building

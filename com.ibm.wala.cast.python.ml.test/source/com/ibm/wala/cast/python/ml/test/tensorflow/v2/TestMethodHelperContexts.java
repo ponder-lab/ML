@@ -44,21 +44,17 @@ public class TestMethodHelperContexts extends AbstractTensorTest {
 
   /**
    * The index converted by a recursive helper that a method calls: the helper's recursive calls
-   * have one node for both of the method's calls, so the index reads the features' types beside its
-   * own. A call a function makes to itself keeps one site, since a second would unroll the
-   * recursion by one call whose nodes merge again below it.
+   * have one node for both of the method's calls, so the index reads the features' type beside its
+   * own. The converter's {@code isinstance} test is decided (wala/ML#1053), so its {@code np.array}
+   * arm, which no array argument takes, contributes no converted type. A call a function makes to
+   * itself keeps one site, since a second would unroll the recursion by one call whose nodes merge
+   * again below it.
    *
    * <p>TODO: Reads {@link #INDEX} alone once wala/ML#1318 separates a recursive helper's callers.
    */
   @Test
   public void testWalkedIndex() throws ClassHierarchyException, CancelException, IOException {
-    test(
-        FILE,
-        "consume_walked_index",
-        1,
-        1,
-        Map.of(
-            2, Set.of(INDEX, TensorType.of(FLOAT_32, 5), FEATURES, TensorType.of(INT_32, 5, 4))));
+    test(FILE, "consume_walked_index", 1, 1, Map.of(2, Set.of(INDEX, FEATURES)));
   }
 
   /**
@@ -70,12 +66,6 @@ public class TestMethodHelperContexts extends AbstractTensorTest {
    */
   @Test
   public void testTickedIndex() throws ClassHierarchyException, CancelException, IOException {
-    test(
-        FILE,
-        "consume_ticked_index",
-        1,
-        1,
-        Map.of(
-            2, Set.of(INDEX, TensorType.of(FLOAT_32, 5), FEATURES, TensorType.of(INT_32, 5, 4))));
+    test(FILE, "consume_ticked_index", 1, 1, Map.of(2, Set.of(INDEX, FEATURES)));
   }
 }

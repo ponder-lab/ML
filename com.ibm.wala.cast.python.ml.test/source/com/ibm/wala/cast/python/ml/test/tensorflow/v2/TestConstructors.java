@@ -47,6 +47,7 @@ import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_UNKNOWN_SHAPE_FLOAT32;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_UNRESOLVED_UNRESOLVED_FLOAT32;
 import static java.util.Arrays.asList;
+import static java.util.Collections.emptyList;
 
 import com.ibm.wala.cast.python.ml.client.Constant;
 import com.ibm.wala.cast.python.ml.client.Linspace;
@@ -56,7 +57,6 @@ import com.ibm.wala.cast.python.ml.client.NpZeros;
 import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
-import com.ibm.wala.cast.python.ml.types.TensorType.SymbolicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
 import com.ibm.wala.util.CancelException;
@@ -1482,9 +1482,11 @@ public class TestConstructors extends AbstractTensorTest {
    * well, which the batch-size read cannot take (<a
    * href="https://github.com/wala/ML/issues/1337">wala/ML#1337</a>).
    *
-   * <p>The batch size is {@code bs or 2}, which keeps {@code bs}'s {@code None} among its values
-   * (<a href="https://github.com/wala/ML/issues/1338">wala/ML#1338</a>), so the batch also reads
-   * with an unknown batch axis.
+   * <p>The batch size is {@code bs or 2}, whose branch on {@code bs}'s {@code None} is decided, so
+   * {@code bs}'s {@code None} does not reach it (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>; <a
+   * href="https://github.com/wala/ML/issues/1338">wala/ML#1338</a> keeps it where the branch is not
+   * decided).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -1505,12 +1507,7 @@ public class TestConstructors extends AbstractTensorTest {
         "defaults_collision",
         1,
         1,
-        // TODO: wala/ML#1338, `TENSOR_2_3_FLOAT32` alone once `bs or 2` drops the `None`.
-        Map.of(
-            2,
-            Set.of(
-                TENSOR_2_3_FLOAT32,
-                new TensorType(FLOAT_32, asList(new SymbolicDim("?"), new NumericDim(3))))));
+        Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
     test(
         files,
         "second/tf2_test_defaults.py",
@@ -2212,8 +2209,9 @@ public class TestConstructors extends AbstractTensorTest {
   /**
    * {@code k or 7} with {@code k} of {@code 3} evaluates to {@code k}, so the range is {@code
    * (3,)}. Lowering {@code or} to a made-up {@code False} when {@code k} is truthy dropped that
-   * value and left only {@code (7,)}. The {@code 7} stays beside it: the branch on {@code k}'s
-   * truthiness is not decided.
+   * value and left only {@code (7,)}. The branch on {@code k}'s truthiness is decided, so the
+   * {@code 7} the other arm gives does not reach the range (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>).
    */
   @Test
   public void testRangeOverOrOperand()
@@ -2223,13 +2221,14 @@ public class TestConstructors extends AbstractTensorTest {
         "consume_or",
         1,
         1,
-        Map.of(2, Set.of(TensorType.of(INT_32, 3), TensorType.of(INT_32, 7))));
+        Map.of(2, Set.of(TensorType.of(INT_32, 3))));
   }
 
   /**
    * {@code k and 5} evaluates to {@code k} itself when {@code k} is falsy, so with {@code k} of
    * {@code 2} or {@code 0} the bound is {@code 5} or {@code 0}. Lowering {@code and} to a made-up
-   * {@code False} dropped the {@code 0}. The {@code 2} is the undecided branch's left operand.
+   * {@code False} dropped the {@code 0}. Each call's branch on {@code k} is decided, so the {@code
+   * 2} that the call passing {@code 2} never gives does not reach the range (wala/ML#1256).
    */
   @Test
   public void testRangeOverAndOperand()
@@ -2239,9 +2238,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume_and",
         1,
         1,
-        Map.of(
-            2,
-            Set.of(TensorType.of(INT_32, 5), TensorType.of(INT_32, 0), TensorType.of(INT_32, 2))));
+        Map.of(2, Set.of(TensorType.of(INT_32, 5), TensorType.of(INT_32, 0))));
   }
 
   /**
@@ -2296,7 +2293,8 @@ public class TestConstructors extends AbstractTensorTest {
 
   /**
    * A shape list whose first element may be the constant {@code 4} or a scalar tensor: the position
-   * keeps both, one member per possibility.
+   * keeps both, one member per possibility. The flag that picks one is one the analysis cannot read
+   * (wala/ML#1256).
    */
   @Test
   public void testZerosShapeListConstantOrTensorElement()
@@ -2504,5 +2502,284 @@ public class TestConstructors extends AbstractTensorTest {
         1,
         1,
         Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT64)));
+  }
+
+  /**
+   * A list literal that grows by {@code append} has a length that is not known, rather than the
+   * literal's (wala/ML#1404).
+   */
+  @Test
+  public void testConstantOfGrownList()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_list_length_grown.py",
+        "f",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(INT_32, asList(UnresolvedDim.INSTANCE)))));
+  }
+
+  /**
+   * A list a comprehension builds has a length that is not known, rather than one (wala/ML#1404).
+   */
+  @Test
+  public void testConstantOfComprehension()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_list_length_comprehension.py",
+        "f",
+        1,
+        1,
+        Map.of(
+            2, Set.of(new TensorType(INT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(2))))));
+  }
+
+  /**
+   * A shape argument that grows by {@code append} has a rank that is not known, rather than the
+   * literal's (wala/ML#1404).
+   */
+  @Test
+  public void testZerosOfGrownShape()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_shape_argument_grown.py",
+        "f",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(FLOAT_32, null))));
+  }
+
+  /**
+   * A shape argument appended a value whose points-to set is empty, {@code json.loads("3")}, has a
+   * rank that is not known, rather than the literal's (wala/ML#1404): the append adds nothing to
+   * the list's appended contents, but the list grew.
+   */
+  @Test
+  public void testZerosOfShapeAppendedUnmodeledValue()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_shape_argument_unmodeled_append.py",
+        "f",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(FLOAT_32, null))));
+  }
+
+  /**
+   * A shape argument built from {@code []} by appending values whose points-to sets are empty has a
+   * rank that is not known, rather than rank 0 (wala/ML#1404).
+   */
+  @Test
+  public void testZerosOfShapeBuiltFromUnmodeledAppends()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_shape_argument_unmodeled_appends.py",
+        "f",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(FLOAT_32, null))));
+  }
+
+  /**
+   * A list literal appended a value whose points-to set is empty has a length that is not known,
+   * rather than the literal's (wala/ML#1404).
+   */
+  @Test
+  public void testConstantOfListAppendedUnmodeledValue()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_list_length_unmodeled_append.py",
+        "f",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(INT_32, asList(UnresolvedDim.INSTANCE)))));
+  }
+
+  /**
+   * An {@code enumerate} index over a list that may grow is an int of unknown value, so {@code
+   * tf.fill([n], i)} is int32 (wala/ML#780).
+   */
+  @Test
+  public void testFillOfEnumerateIndex()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_fill_enumerate_index.py", "f", 1, 1, Map.of(2, Set.of(TensorType.of(INT_32, 3))));
+  }
+
+  /**
+   * An {@code enumerate} index over a list that may grow, given to {@code tf.constant}, is an int32
+   * scalar (wala/ML#780).
+   */
+  @Test
+  public void testConstantOfEnumerateIndex()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_enumerate_index.py",
+        "f",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
+  }
+
+  /**
+   * A {@code tf.constant} whose {@code dtype} argument is another tensor's {@code .dtype} has that
+   * tensor's dtype, not its literal's (<a
+   * href="https://github.com/wala/ML/issues/1426">wala/ML#1426</a>).
+   */
+  @Test
+  public void testConstantDTypeAttribute()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_dtype_attribute.py",
+        "consume_direct",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /** As {@link #testConstantDTypeAttribute}, through a helper's parameter. */
+  @Test
+  public void testConstantDTypeAttributeOfParameter()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_dtype_attribute.py",
+        "consume_param",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /**
+   * A helper's {@code tf.constant}, at a call of the helper that gives no dtype: the literal's
+   * dtype, whatever another call of the helper gives (<a
+   * href="https://github.com/wala/ML/issues/1426">wala/ML#1426</a>).
+   */
+  @Test
+  public void testConstantDTypeOmittedInHelper()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_dtype_attribute.py",
+        "consume_made_omitted",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
+  }
+
+  /**
+   * The same helper's {@code tf.constant}, at a call that gives another tensor's {@code .dtype}
+   * through the helper's parameter (<a
+   * href="https://github.com/wala/ML/issues/1426">wala/ML#1426</a>).
+   */
+  @Test
+  public void testConstantDTypeAttributeInHelper()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_dtype_attribute.py",
+        "consume_made_attribute",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /**
+   * A {@code dtype} that may be {@code None} or a dtype object gives both the literal's dtype and
+   * the object's (<a href="https://github.com/wala/ML/issues/1426">wala/ML#1426</a>).
+   */
+  @Test
+  public void testConstantDTypeMember()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_dtype_attribute.py",
+        "consume_member",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32, SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /**
+   * A {@code dtype} that may be {@code None} or another tensor's {@code .dtype}, which no points-to
+   * set holds (<a href="https://github.com/wala/ML/issues/1426">wala/ML#1426</a>). The program
+   * gives an {@code int32} and a {@code float32} constant.
+   */
+  @Test
+  public void testConstantDTypeUnseenMember()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    // TODO: wala/ML#1427, expected () int32 beside a member covering float32 once fixed.
+    test(
+        "tf2_test_constant_dtype_attribute.py",
+        "consume_unseen_member",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
+  }
+
+  /**
+   * A {@code tf.constant} whose {@code dtype} argument is a string names that dtype (<a
+   * href="https://github.com/wala/ML/issues/1426">wala/ML#1426</a>).
+   */
+  @Test
+  public void testConstantDTypeString()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_dtype_attribute.py",
+        "consume_string",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /**
+   * Another tensor's {@code .dtype} passed positionally through a helper's parameter (<a
+   * href="https://github.com/wala/ML/issues/1426">wala/ML#1426</a>).
+   */
+  @Test
+  public void testConstantDTypePositionalInHelper()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_dtype_attribute.py",
+        "consume_positional_in_helper",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /**
+   * A {@code tf.zeros_like} given another tensor's {@code .dtype} (<a
+   * href="https://github.com/wala/ML/issues/1426">wala/ML#1426</a>).
+   */
+  @Test
+  public void testZerosLikeDTypeAttribute()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_dtype_attribute.py",
+        "consume_zeros_like",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /**
+   * A {@code tf.constant} whose {@code dtype} argument does not resolve has an unknown dtype, not
+   * its literal's (<a href="https://github.com/wala/ML/issues/1426">wala/ML#1426</a>).
+   */
+  @Test
+  public void testConstantUnresolvedDType()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_dtype_attribute.py",
+        "consume_unresolved",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(UNKNOWN, emptyList()))));
+  }
+
+  /**
+   * NumPy converts an {@code enumerate} index over a list that may grow as it does an int: {@code
+   * np.full([3], i)} is int64 (wala/ML#780).
+   */
+  @Test
+  public void testNpFullOfEnumerateIndex()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_np_full_enumerate_index.py", "f", 1, 1, Map.of(2, Set.of(TENSOR_3_INT64)));
   }
 }

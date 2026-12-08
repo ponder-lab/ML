@@ -314,6 +314,10 @@ public abstract class AbstractTensorTest extends TestPythonMLCallGraphShape {
 
   protected static final TensorType TENSOR_2_5_INT32 = TensorType.of(INT_32, 2, 5);
 
+  protected static final TensorType TENSOR_2_5_FLOAT32 = TensorType.of(FLOAT_32, 2, 5);
+
+  protected static final TensorType TENSOR_2_6_FLOAT32 = TensorType.of(FLOAT_32, 2, 6);
+
   protected static final TensorType TENSOR_3_3_FLOAT32 = TensorType.of(FLOAT_32, 3, 3);
 
   protected static final TensorType TENSOR_3_3_INT32 = TensorType.of(INT_32, 3, 3);
@@ -847,6 +851,54 @@ public abstract class AbstractTensorTest extends TestPythonMLCallGraphShape {
         expectedNumberOfTensorParameters,
         expectedNumberOfTensorVariables,
         emptyMap());
+  }
+
+  /**
+   * Checks that a function has no node in the call graph, as one called only from an arm a guard
+   * rules out has none (<a href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>). The
+   * file's own body must have one, so a file that does not load does not pass.
+   *
+   * @param filename The file declaring the function.
+   * @param functionName The function.
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  protected void testUnreached(String filename, String functionName)
+      throws ClassHierarchyException, CancelException, IOException {
+    testUnreached(new String[] {filename}, filename, functionName, "");
+  }
+
+  /**
+   * As {@link #testUnreached(String, String)}, for a function of a project of several files.
+   *
+   * @param projectFilenames The script module file names making up the project.
+   * @param filename The file declaring the function.
+   * @param functionName The function.
+   * @param pythonPath The Python path root for module resolution.
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test files.
+   */
+  protected void testUnreached(
+      String[] projectFilenames, String filename, String functionName, String pythonPath)
+      throws ClassHierarchyException, CancelException, IOException {
+    PythonTensorAnalysisEngine engine =
+        makeEngine(
+            PythonTensorAnalysisEngine.DEFAULT_TARGETED_CFA_DEPTH,
+            this.getPathFiles(pythonPath),
+            projectFilenames);
+    PythonSSAPropagationCallGraphBuilder builder = engine.defaultCallGraphBuilder();
+    addPytestEntrypoints(builder);
+    CallGraph CG = builder.makeCallGraph(builder.getOptions());
+    String script = "script " + filename.replace('/', '.');
+    assertTrue(
+        "The file's body must be in the call graph.",
+        getFunctionSignatures(CG).anyMatch(s -> s.equals(script + ".do()LRoot;")));
+    assertTrue(
+        "The function must not be in the call graph.",
+        getFunctionSignatures(CG)
+            .noneMatch(s -> s.equals(script + "." + functionName + ".do()LRoot;")));
   }
 
   protected void test(

@@ -52,9 +52,11 @@ import com.ibm.wala.cast.python.ssa.PythonBinaryOpInstruction;
 import com.ibm.wala.cast.python.ssa.PythonInstructionVisitor;
 import com.ibm.wala.cast.python.ssa.PythonInvokeInstruction;
 import com.ibm.wala.cast.python.ssa.PythonPropertyRead;
+import com.ibm.wala.cast.python.ssa.PythonPropertyWrite;
 import com.ibm.wala.cast.python.types.PythonTypes;
 import com.ibm.wala.cast.python.util.ContainerMutations;
 import com.ibm.wala.cast.types.AstMethodReference;
+import com.ibm.wala.cfg.ControlFlowGraph;
 import com.ibm.wala.classLoader.CallSiteReference;
 import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.classLoader.IField;
@@ -91,20 +93,24 @@ import com.ibm.wala.ipa.cha.IClassHierarchy;
 import com.ibm.wala.ipa.summaries.SummarizedMethod;
 import com.ibm.wala.ipa.summaries.SummarizedMethodWithNames;
 import com.ibm.wala.shrike.shrikeBT.IBinaryOpInstruction;
+import com.ibm.wala.shrike.shrikeBT.IConditionalBranchInstruction;
 import com.ibm.wala.shrike.shrikeBT.IShiftInstruction;
 import com.ibm.wala.shrike.shrikeBT.IUnaryOpInstruction;
 import com.ibm.wala.ssa.DefUse;
 import com.ibm.wala.ssa.IR;
+import com.ibm.wala.ssa.IRView;
 import com.ibm.wala.ssa.ISSABasicBlock;
 import com.ibm.wala.ssa.SSAAbstractInvokeInstruction;
 import com.ibm.wala.ssa.SSAArrayLoadInstruction;
 import com.ibm.wala.ssa.SSAArrayStoreInstruction;
 import com.ibm.wala.ssa.SSABinaryOpInstruction;
 import com.ibm.wala.ssa.SSACFG;
+import com.ibm.wala.ssa.SSAConditionalBranchInstruction;
 import com.ibm.wala.ssa.SSAGetInstruction;
 import com.ibm.wala.ssa.SSAInstruction;
 import com.ibm.wala.ssa.SSAInvokeInstruction;
 import com.ibm.wala.ssa.SSANewInstruction;
+import com.ibm.wala.ssa.SSAPhiInstruction;
 import com.ibm.wala.ssa.SSAPutInstruction;
 import com.ibm.wala.ssa.SSAUnaryOpInstruction;
 import com.ibm.wala.ssa.SymbolTable;
@@ -114,8 +120,10 @@ import com.ibm.wala.types.MethodReference;
 import com.ibm.wala.types.TypeName;
 import com.ibm.wala.types.TypeReference;
 import com.ibm.wala.util.CancelException;
+import com.ibm.wala.util.MonitorUtil.IProgressMonitor;
 import com.ibm.wala.util.collections.HashMapFactory;
 import com.ibm.wala.util.collections.HashSetFactory;
+import com.ibm.wala.util.collections.Iterator2Iterable;
 import com.ibm.wala.util.collections.Pair;
 import com.ibm.wala.util.intset.IntIterator;
 import com.ibm.wala.util.intset.IntSet;
@@ -125,6 +133,7 @@ import com.ibm.wala.util.intset.OrdinalSet;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
@@ -158,6 +167,49 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * extent.
    */
   public static final String LIST_OPERATION_CONTENTS_FIELD = "__list_operation_contents__";
+
+  /**
+   * The synthetic field of a list holding the values stored into it at an index the analysis cannot
+   * read, such as {@code xs[i] = v} with {@code i} an {@code int} of unknown value (<a
+   * href="https://github.com/wala/ML/issues/1394">wala/ML#1394</a>). Such a store replaces one of
+   * the list's elements and cannot add one, so {@code UnreadIndexStoresOperator} flows this field
+   * into every integer-named field the list's catalog names, including those it names later, and
+   * into its {@value #LIST_APPEND_CONTENTS_FIELD} and {@value #LIST_OPERATION_CONTENTS_FIELD} once
+   * the catalog names them, since the elements kept there have no known position. The type-mapped
+   * field the store also writes cannot serve a read at a constant index, since every store at a
+   * constant index writes it too.
+   */
+  public static final String LIST_UNREAD_INDEX_STORES_FIELD = "__list_unread_index_stores__";
+
+  /**
+   * The synthetic field of a dictionary holding the values stored into it under a key the analysis
+   * cannot read, such as {@code d[k] = v} with {@code k} a {@code str} of unknown value (<a
+   * href="https://github.com/wala/ML/issues/1397">wala/ML#1397</a>). Such a store may replace the
+   * value of any key the dictionary has, or add a key, so every read of the dictionary at a
+   * constant key reads this field beside the field the key names: the constraint visitor's
+   * reflected-read lookup returns both. The type-mapped field the store also writes cannot serve
+   * such a read, since it names no key.
+   */
+  public static final String DICT_UNREAD_KEY_STORES_FIELD = "__dict_unread_key_stores__";
+
+  /**
+   * The attributes of a dictionary, which a read at the same constant name reads rather than an
+   * element (wala/ML#1397): the IR reads {@code d.get} and {@code d["get"]} alike, and a method
+   * read must not see the values stored under an unread key, or a call of it would call them.
+   */
+  private static final Set<String> DICT_ATTRIBUTES =
+      Set.of(
+          "clear",
+          "copy",
+          "fromkeys",
+          "get",
+          "items",
+          "keys",
+          "pop",
+          "popitem",
+          "setdefault",
+          "update",
+          "values");
 
   /**
    * The synthetic field of a {@code d.items()} tuple holding the dictionaries whose items it stands
@@ -1458,6 +1510,57 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     }
 
     /**
+     * Adds the constraints of a block's instructions, as the builder's block visit does, for a
+     * block whose arm opens (<a href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>).
+     *
+     * @param block The block.
+     * @return {@code false} iff the node changed while its block was visited, so that the builder
+     *     visits it again from the start.
+     */
+    boolean addBlockInstructions(ISSABasicBlock block) {
+      setBasicBlock(block);
+      for (SSAInstruction instruction : block)
+        if (instruction != null) {
+          instruction.visit(this);
+          if (getBuilder().wasChanged(node)) return false;
+        }
+      return true;
+    }
+
+    /**
+     * Adds the constraints of the φs of a block for the one edge into it from another block, as the
+     * builder's private φ visit does for every edge out of a block (wala/ML#1256): the φ takes its
+     * operand for that edge.
+     *
+     * @param from The edge's source.
+     * @param to The edge's target.
+     */
+    void addPhiOperands(ISSABasicBlock from, ISSABasicBlock to) {
+      if (!(to instanceof SSACFG.BasicBlock target) || !target.hasPhi()) return;
+      ControlFlowGraph<SSAInstruction, ISSABasicBlock> cfg = ir.getControlFlowGraph();
+      int n = 0;
+      for (ISSABasicBlock back : Iterator2Iterable.make(cfg.getPredNodes(to))) {
+        if (back.equals(from)) break;
+        ++n;
+      }
+      for (SSAPhiInstruction phi : Iterator2Iterable.make(target.iteratePhis())) {
+        if (phi == null) continue;
+        PointerKey def = getPointerKeyForLocal(phi.getDef());
+        if (getBuilder().hasNoInterestingUses(node, phi.getDef(), du)) {
+          system.recordImplicitPointsToSet(def);
+          continue;
+        }
+        int use = phi.getUse(n);
+        if (use <= 0) continue;
+        if (contentsAreInvariant(symbolTable, du, use)) {
+          system.recordImplicitPointsToSet(getPointerKeyForLocal(use));
+          for (InstanceKey element : getInvariantContents(symbolTable, du, node, use))
+            system.newConstraint(def, element);
+        } else system.newConstraint(def, assignOperator, getPointerKeyForLocal(use));
+      }
+    }
+
+    /**
      * A reflected field read on the None constant reads nothing (wala/ML#964).
      *
      * @param I The receiver.
@@ -1467,7 +1570,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     @Override
     public Iterator<PointerKey> getPointerKeysForReflectedFieldRead(InstanceKey I, InstanceKey F) {
       if (isNoneConstant(I)) return Collections.emptyIterator();
-      return super.getPointerKeysForReflectedFieldRead(I, F);
+      Iterator<PointerKey> keys = super.getPointerKeysForReflectedFieldRead(I, F);
+      PointerKey unread = getBuilder().getUnreadKeyStoresKeyForRead(I, F);
+      if (unread == null) return keys;
+      List<PointerKey> all = new ArrayList<>();
+      keys.forEachRemaining(all::add);
+      all.add(unread);
+      return all.iterator();
     }
 
     /**
@@ -1480,7 +1589,68 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     @Override
     public Iterator<PointerKey> getPointerKeysForReflectedFieldWrite(InstanceKey I, InstanceKey F) {
       if (isNoneConstant(I)) return Collections.emptyIterator();
-      return super.getPointerKeysForReflectedFieldWrite(I, F);
+      Iterator<PointerKey> keys = super.getPointerKeysForReflectedFieldWrite(I, F);
+      PointerKey unread = this.getUnreadIndexStoresKey(I, F);
+      if (unread == null) unread = this.getUnreadKeyStoresKey(I, F);
+      if (unread == null) return keys;
+      List<PointerKey> all = new ArrayList<>();
+      keys.forEachRemaining(all::add);
+      all.add(unread);
+      return all.iterator();
+    }
+
+    /**
+     * The field a store into a list at an index the analysis cannot read also writes
+     * (wala/ML#1394), {@value PythonSSAPropagationCallGraphBuilder#LIST_UNREAD_INDEX_STORES_FIELD},
+     * with the operator that flows it into the list's integer-named fields registered on the list's
+     * catalog. The index is unread when it is an {@code int} or a {@code bool} whose value is
+     * unknown, a scalar's type-level key; any other key, such as a slice, is not an element's
+     * index.
+     *
+     * <p>Registering the operator here is the constraint visitor's own work: this is the visitor's
+     * reflected-write lookup, which runs while the visitor adds a write's constraints, not the heap
+     * model's key factory, which a client such as ModRef reads without building anything.
+     *
+     * @param I The receiver.
+     * @param F The field name key.
+     * @return The field, or {@code null} when the receiver is no list or the index is no unread
+     *     integer.
+     */
+    private PointerKey getUnreadIndexStoresKey(InstanceKey I, InstanceKey F) {
+      if (!(F instanceof ConcreteTypeKey) || F instanceof ConstantKey) return null;
+      TypeReference index = F.concreteType().getReference();
+      if (!PYTHON_INT.equals(index) && !PythonTypes.PYTHON_BOOL.equals(index)) return null;
+      if (I.concreteType() == null || !I.concreteType().getReference().equals(PythonTypes.list))
+        return null;
+      IField field = resolveRootField(getClassHierarchy(), LIST_UNREAD_INDEX_STORES_FIELD);
+      if (field == null) return null;
+      PythonSSAPropagationCallGraphBuilder builder = getBuilder();
+      PointerKey stores = builder.getPointerKeyForInstanceField(I, field);
+      builder
+          .getSystem()
+          .newSideEffect(
+              builder.new UnreadIndexStoresOperator(I, stores),
+              ((AstPointerKeyFactory) builder.getPointerKeyFactory())
+                  .getPointerKeyForObjectCatalog(I));
+      return stores;
+    }
+
+    /**
+     * The field a store into a dictionary under a key the analysis cannot read also writes
+     * (wala/ML#1397), {@value PythonSSAPropagationCallGraphBuilder#DICT_UNREAD_KEY_STORES_FIELD}.
+     * The key is unread when it is a scalar whose value is unknown, a scalar type's type-level key,
+     * since such a key may equal any constant key; any other key, such as a tuple, equals no
+     * constant a read names.
+     *
+     * @param I The receiver.
+     * @param F The key.
+     * @return The field, or {@code null} when the receiver is no dictionary or the key is no unread
+     *     scalar.
+     */
+    private PointerKey getUnreadKeyStoresKey(InstanceKey I, InstanceKey F) {
+      if (!(F instanceof ConcreteTypeKey) || F instanceof ConstantKey || scalarTypeOf(F) == null)
+        return null;
+      return getBuilder().getUnreadKeyStoresKey(I);
     }
 
     /**
@@ -2548,10 +2718,10 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     }
 
     /**
-     * Reads a negative constant subscript of a tuple as the element it denotes, by a side effect on
-     * the subscripted object's points-to set (wala/ML#988). A literal or otherwise implicitly
-     * represented object is read directly, since a side effect must not materialize its key (the
-     * wala/ML#668 trap).
+     * Reads a negative constant subscript of a list or tuple as the elements it may denote, by a
+     * side effect on the subscripted object's points-to set (wala/ML#988, wala/ML#1398). A literal
+     * or otherwise implicitly represented object is read directly, since a side effect must not
+     * materialize its key (the wala/ML#668 trap).
      *
      * @param instruction The property read.
      */
@@ -2566,7 +2736,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       int index = member.intValue();
       NegativeSubscriptOperator operator =
           getBuilder()
-          .new NegativeSubscriptOperator(getPointerKeyForLocal(instruction.getDef()), index);
+          .new NegativeSubscriptOperator(
+              getPointerKeyForLocal(instruction.getDef()), index, instruction.iIndex());
       int objectVn = instruction.getObjectRef();
       PointerKey objectKey = getPointerKeyForLocal(objectVn);
       if (contentsAreInvariant(symtab, du, objectVn) || system.isImplicit(objectKey)) {
@@ -2930,6 +3101,14 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       for (int i = 0; i < 2; i++) {
         if (keys[i] == null) continue;
         int other = 1 - i;
+        // A sequence repeats only by an integer or a bool; a literal multiplier of any other kind,
+        // such as the float of `xs * 2.0`, raises a `TypeError`, so no list results (wala/ML#1423).
+        if (operator == IBinaryOpInstruction.Operator.MUL
+            && operands[other] > 0
+            && symtab.isConstant(operands[other])) {
+          TypeReference multiplier = scalarTypeOfValue(symtab.getConstantValue(operands[other]));
+          if (!PYTHON_INT.equals(multiplier) && !PYTHON_BOOL.equals(multiplier)) continue;
+        }
         ListOperationOperator listOperation =
             getBuilder()
             .new ListOperationOperator(
@@ -3008,6 +3187,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
      * {@link #scalarResultTypes} gives it. An operand with no scalar member gives nothing, as for a
      * binary operator.
      *
+     * <p>A sign or {@code ~} over an array also gives a fresh key, as a binary operator does
+     * ({@link #processArrayOperation}), so a result that may be a tensor does not point to a
+     * scalar's key alone (<a href="https://github.com/wala/ML/issues/780">wala/ML#780</a>). An
+     * operand whose key is implicit but whose contents are not invariant, such as a phi nothing
+     * else uses, has no members to read here, so it gives nothing (<a
+     * href="https://github.com/wala/ML/issues/1406">wala/ML#1406</a>).
+     *
      * @param instruction The unary operator.
      */
     @Override
@@ -3027,17 +3213,28 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       PointerKey[] keys = new PointerKey[2];
       Set<TypeReference>[] fixed = newScalarTypeSets();
       if (use <= 0) return;
+      Map<TypeReference, TypeReference> arrayTypes = getBuilder().freshBinaryOpResultTypes;
+      ArrayOperationOperator array =
+          arrayTypes.isEmpty()
+              ? null
+              : getBuilder()
+              .new ArrayOperationOperator(node, instruction.iIndex(), resultKey, arrayTypes);
       if (symtab.isConstant(use)) {
         TypeReference type = scalarTypeOfValue(symtab.getConstantValue(use));
         if (type != null) fixed[0].add(type);
       } else {
         PointerKey key = getPointerKeyForLocal(use);
-        if (contentsAreInvariant(symtab, du, use) || system.isImplicit(key)) {
+        if (contentsAreInvariant(symtab, du, use)) {
           for (InstanceKey ik : getInvariantContents(symtab, du, node, use)) {
             TypeReference type = scalarTypeOf(ik);
             if (type != null) fixed[0].add(type);
+            if (array != null) array.contribute(ik);
           }
-        } else keys[0] = key;
+        } else if (system.isImplicit(key)) return;
+        else {
+          keys[0] = key;
+          if (array != null) system.newSideEffect(array, key);
+        }
       }
       ScalarOperationOperator scalarOperation =
           getBuilder()
@@ -4597,9 +4794,11 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * or a {@code float} when either is one. The elements are those of the list and tuple keys the
    * iterable holds, gathered into a contents field of a key allocated at the call for this purpose
    * alone, as a list operation gathers its operands' elements. A non-scalar element, such as a
-   * tensor, forms no pair, so a sum of tensors gives no key; a sum over a list holding both scalars
-   * and tensors gives the scalars' key alone, the limit any union over modeled members has. The
-   * builtin's body still allocates its untyped result, which has no key.
+   * tensor, forms no pair. Each element or {@code start} of a type {@link
+   * #freshBinaryOpResultTypes} names instead gives a fresh key of the mapped type at the call, as
+   * for a binary operator over an array, so a sum over a list holding both scalars and tensors
+   * gives the scalars' key beside a tensor's (wala/ML#780). The builtin's body still allocates its
+   * untyped result, which has no key.
    *
    * @param caller The node containing the call.
    * @param call The {@code sum} call.
@@ -4639,6 +4838,17 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       else fixed[1].add(PYTHON_INT);
     }
     newScalarOperation(caller, call, ScalarBuiltin.SUM, keys, fixed);
+    // A tensor among the elements or the start makes the sum a tensor, which forms no scalar pair:
+    // a fresh key joins the result, as for a binary operator over an array (wala/ML#780).
+    if (!freshBinaryOpResultTypes.isEmpty()) {
+      ArrayOperationOperator array =
+          new ArrayOperationOperator(
+              caller,
+              call.iIndex(),
+              getPointerKeyForLocal(caller, call.getDef()),
+              freshBinaryOpResultTypes);
+      for (PointerKey key : keys) if (key != null) getSystem().newSideEffect(array, key);
+    }
   }
 
   /**
@@ -5727,6 +5937,74 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       public String toString() {
         return "rebuilt fields of " + source;
       }
+    }
+  }
+
+  /**
+   * Flows the values stored into a list at an index the analysis cannot read into every
+   * integer-named field the list's catalog names, and into its appended and operation contents once
+   * it names them, as the names arrive (<a
+   * href="https://github.com/wala/ML/issues/1394">wala/ML#1394</a>); see {@link
+   * #LIST_UNREAD_INDEX_STORES_FIELD}. Equal for the same list, so the propagation system keeps one
+   * per list however many such stores it has.
+   */
+  private final class UnreadIndexStoresOperator extends UnaryOperator<PointsToSetVariable> {
+    private final InstanceKey list;
+    private final PointerKey stores;
+
+    /** The indices flowed so far. */
+    private final Set<String> indices = HashSetFactory.make();
+
+    private UnreadIndexStoresOperator(InstanceKey list, PointerKey stores) {
+      this.list = list;
+      this.stores = stores;
+    }
+
+    @Override
+    public byte evaluate(PointsToSetVariable l, PointsToSetVariable catalog) {
+      if (catalog.getValue() == null) return NOT_CHANGED;
+      IClassHierarchy cha = getClassHierarchy();
+      catalog
+          .getValue()
+          .foreach(
+              c -> {
+                if (!(getSystem().getInstanceKey(c) instanceof ConstantKey<?> name)) return;
+                // An index is named by an integer constant, or by its digits as a string. The
+                // elements a list keeps without a position, appended or from a list operation, are
+                // ones the store may replace too.
+                Object value = name.getValue();
+                String index =
+                    value instanceof Integer
+                        ? value.toString()
+                        : value instanceof String digits
+                                && (digits.matches("-?\\d+")
+                                    || LIST_APPEND_CONTENTS_FIELD.equals(digits)
+                                    || LIST_OPERATION_CONTENTS_FIELD.equals(digits))
+                            ? digits
+                            : null;
+                if (index == null || !indices.add(index)) return;
+                IField field = resolveRootField(cha, index);
+                if (field == null) return;
+                getSystem()
+                    .newConstraint(
+                        getPointerKeyForInstanceField(list, field), assignOperator, stores);
+              });
+      return NOT_CHANGED;
+    }
+
+    @Override
+    public int hashCode() {
+      return list.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof UnreadIndexStoresOperator other && list.equals(other.list);
+    }
+
+    @Override
+    public String toString() {
+      return "unread-index stores of " + list;
     }
   }
 
@@ -7820,7 +8098,10 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       }
     }
 
-    /** {@code d.pop(key, default)} and {@code d.get(key, default)}: the field, and the default. */
+    /**
+     * {@code d.pop(key, default)} and {@code d.get(key, default)}: the field, the values stored
+     * under a key the analysis cannot read (wala/ML#1397), and the default.
+     */
     private void readField(InstanceKey receiver) {
       AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
       IField field = resolveRootField(getClassHierarchy(), key);
@@ -7828,6 +8109,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       getSystem()
           .newConstraint(
               resultKey, assignOperator, factory.getPointerKeyForInstanceField(receiver, field));
+      PointerKey unread = getUnreadKeyStoresKey(receiver);
+      if (unread != null) getSystem().newConstraint(resultKey, assignOperator, unread);
       if (!argumentFlowed) {
         argumentFlowed = true;
         if (argumentKeys != null) {
@@ -8394,23 +8677,73 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   }
 
   /**
-   * Reads a negative constant subscript of a tuple, {@code t[-k]}, as element {@code n - k} of each
-   * tuple {@code t} may be, where {@code n} is that tuple's length (wala/ML#988). A tuple's
-   * elements are fields named by their index from {@code 0}, so the ordinary field read names a
-   * field no tuple has, and the read's result was empty. The length is taken from the tuple's
-   * allocation: the constant-index writes to the fresh tuple in the allocating method, which must
-   * be exactly {@code 0} through {@code n - 1}. A tuple whose length is not known that way, and any
-   * key that is not a tuple, contributes nothing, as before. A list is left alone, since its length
-   * can change after it is built.
+   * The field a read of a dictionary at a constant key also reads (wala/ML#1397), {@value
+   * #DICT_UNREAD_KEY_STORES_FIELD}: the values stored into it under a key the analysis cannot read.
+   * A name that is a dictionary's attribute or a dunder is read as the attribute, since the IR
+   * reads {@code d.get} and {@code d["get"]} alike, and a method read must not see those values, or
+   * a call of it would call them.
+   *
+   * @param I The receiver.
+   * @param F The key.
+   * @return The field, or {@code null} when the receiver is no dictionary or the key is no constant
+   *     an element may be stored under.
+   */
+  private PointerKey getUnreadKeyStoresKeyForRead(InstanceKey I, InstanceKey F) {
+    if (!(F instanceof ConstantKey<?> constant)) return null;
+    Object name = constant.getValue();
+    if (name instanceof String string) {
+      if (DICT_ATTRIBUTES.contains(string) || string.startsWith("__")) return null;
+    } else if (!(name instanceof Number)) return null;
+    return getUnreadKeyStoresKey(I);
+  }
+
+  /**
+   * A dictionary's {@value #DICT_UNREAD_KEY_STORES_FIELD} (wala/ML#1397).
+   *
+   * @param dict A key.
+   * @return The field, or {@code null} when the key is no dictionary.
+   */
+  private PointerKey getUnreadKeyStoresKey(InstanceKey dict) {
+    if (dict.concreteType() == null || !dict.concreteType().getReference().equals(PythonTypes.dict))
+      return null;
+    IField field = resolveRootField(getClassHierarchy(), DICT_UNREAD_KEY_STORES_FIELD);
+    if (field == null) return null;
+    return ((AstPointerKeyFactory) getPointerKeyFactory())
+        .getPointerKeyForInstanceField(dict, field);
+  }
+
+  /**
+   * Reads a negative constant subscript of a list or tuple, {@code xs[-k]}, as the elements it may
+   * denote (wala/ML#988, wala/ML#1398). The elements are fields named by their index from {@code
+   * 0}, so the ordinary field read names a field no list or tuple has, and the read's result was
+   * empty; the elements kept without a position are read as for any subscript. Each key {@code xs}
+   * may be is read by its kind:
+   *
+   * <ul>
+   *   <li>A tuple of known length {@code n} gives element {@code n - k}. The length is taken from
+   *       the tuple's allocation: the constant-index writes to the fresh tuple in the allocating
+   *       method, which must be exactly {@code 0} through {@code n - 1}.
+   *   <li>A list literal of length {@code n} gives element {@code n - k} while it may hold its
+   *       literal's elements alone; see {@link LiteralNegativeRead}.
+   *   <li>A list or tuple whose length is not known that way gives every element, as a read at an
+   *       unknown index does.
+   * </ul>
+   *
+   * Any other key contributes nothing.
    */
   public final class NegativeSubscriptOperator extends UnaryOperator<PointsToSetVariable> {
     private final PointerKey resultKey;
     private final int index;
+
+    /** The program counter of the read, for the log. */
+    private final int pc;
+
     private final Set<InstanceKey> read = HashSetFactory.make();
 
-    private NegativeSubscriptOperator(PointerKey resultKey, int index) {
+    private NegativeSubscriptOperator(PointerKey resultKey, int index, int pc) {
       this.resultKey = resultKey;
       this.index = index;
+      this.pc = pc;
     }
 
     @Override
@@ -8420,21 +8753,37 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     }
 
     /**
-     * Adds the constraint reading element {@code n + index} of the given key into the result, if
-     * the key is a tuple of known length {@code n} and the element exists.
+     * Adds the constraints reading the elements of the given key that the subscript may denote.
      *
      * @param key A key the subscripted object may be.
      */
     private void read(InstanceKey key) {
       if (!read.add(key)) return;
-      if (!(key instanceof AllocationSiteInNode asin)) return;
       IClassHierarchy cha = getClassHierarchy();
+      IClass listClass = cha.lookupClass(PythonTypes.list);
       IClass tupleClass = cha.lookupClass(PythonTypes.tuple);
-      if (tupleClass == null || !key.concreteType().equals(tupleClass)) return;
-      int length = knownTupleLength(asin);
-      int element = length + index;
-      if (length < 0 || element < 0) return;
-      IField field = resolveRootField(cha, Integer.toString(element));
+      boolean isList = listClass != null && key.concreteType().equals(listClass);
+      if (!isList && (tupleClass == null || !key.concreteType().equals(tupleClass))) return;
+      int length = literalLength(key);
+      if (length < 0) {
+        logger.fine(() -> "negative subscript " + index + " of " + key + " reads every element");
+        readEvery(key);
+      } else if (isList) {
+        literalNegativeReads.add(new LiteralNegativeRead(key, this, length));
+        readElement(key, length + index);
+      } else readElement(key, length + index);
+    }
+
+    /**
+     * Adds the constraint reading the given element of the given key into the result, if the
+     * element exists.
+     *
+     * @param key A list or tuple.
+     * @param element The element's index.
+     */
+    private void readElement(InstanceKey key, int element) {
+      if (element < 0) return;
+      IField field = resolveRootField(getClassHierarchy(), Integer.toString(element));
       if (field == null) return;
       logger.fine(() -> "negative subscript " + index + " of " + key + " reads element " + element);
       getSystem()
@@ -8443,6 +8792,19 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
               assignOperator,
               ((AstPointerKeyFactory) getPointerKeyFactory())
                   .getPointerKeyForInstanceField(key, field));
+    }
+
+    /**
+     * Adds the constraints reading every element of the given key into the result, through its
+     * catalog of field names as the names arrive.
+     *
+     * @param key A list or tuple.
+     */
+    private void readEvery(InstanceKey key) {
+      getSystem()
+          .newSideEffect(
+              new ElementCopyOperator(key, resultKey, pc),
+              ((AstPointerKeyFactory) getPointerKeyFactory()).getPointerKeyForObjectCatalog(key));
     }
 
     @Override
@@ -10607,16 +10969,17 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * Solves, then revises what was read off a list literal that the program may change in a way the
    * analysis does not record, and solves again, until nothing is left to revise: each slice of such
    * a literal is widened (wala/ML#1250), and each count of one, an {@code enumerate} index or a
-   * {@code len}, may be any {@code int} (wala/ML#1246). A slice trims a literal to its elements in
-   * range, and a count takes its length, only while nothing may have grown, shrunk or reordered the
-   * list ({@link SliceResultOperator}, {@link ContainerCountOperator}), and whether something may
-   * is known only once the call graph is built: the routes include {@code extend} and {@code
-   * insert}, a slice assignment, a call that resolves to no target, and a function the call graph
-   * does not reach ({@link ContainerMutations}). It also revises the {@code training} values
-   * Keras's call context gives layers, which can be read only once the analysis is solved
-   * (wala/ML#1249). When nothing is left to revise, the mutations the last check read are recorded
-   * as those of the built call graph, but only when no solve ran after they were read; otherwise
-   * they are read again on first use.
+   * {@code len}, may be any {@code int} (wala/ML#1246), and each negative subscript of one is read
+   * as more of its elements (wala/ML#1398). A slice trims a literal to its elements in range, and a
+   * count takes its length, only while nothing may have grown, shrunk or reordered the list ({@link
+   * SliceResultOperator}, {@link ContainerCountOperator}), and whether something may is known only
+   * once the call graph is built: the routes include {@code extend} and {@code insert}, a slice
+   * assignment, a call that resolves to no target, and a function the call graph does not reach
+   * ({@link ContainerMutations}). It also revises the {@code training} values Keras's call context
+   * gives layers, which can be read only once the analysis is solved (wala/ML#1249). When nothing
+   * is left to revise, the mutations the last check read are recorded as those of the built call
+   * graph, but only when no solve ran after they were read; otherwise they are read again on first
+   * use.
    *
    * @return The solver.
    */
@@ -10630,7 +10993,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         // Both checks run every round, so one's revision does not put off the other's.
         boolean lists = reviseForChangedLists();
         boolean contexts = reviseTrainingContexts();
-        if (!lists && !contexts) break;
+        boolean guards = validateGuards();
+        if (!lists && !contexts && !guards) break;
         solver.solve(monitor);
         solves++;
       }
@@ -10649,8 +11013,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   private int scannedMutationsSolves;
 
   /**
-   * Widens each slice, and opens each count, of a list literal that the program may change
-   * unrecorded and that is not revised yet; see {@link #makeSolver}.
+   * Widens each slice, opens each count, and widens each negative subscript of a list literal that
+   * the program may change unrecorded and that is not revised yet, and opens each count and grows
+   * each negative subscript of one an {@code append} is called on; see {@link #makeSolver}.
    *
    * @return {@code true} iff something was revised, so the analysis must be solved again.
    */
@@ -10678,7 +11043,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     if (revised) return true;
     List<LiteralSlice> slices = literalSlices.stream().filter(s -> !s.widened).toList();
     List<LiteralCount> counts = literalCounts.stream().filter(c -> !c.opened).toList();
-    if (slices.isEmpty() && counts.isEmpty()) return false;
+    List<LiteralNegativeRead> negatives =
+        literalNegativeReads.stream().filter(n -> !n.widened).toList();
+    if (slices.isEmpty() && counts.isEmpty() && negatives.isEmpty()) return false;
     ContainerMutations mutations = ContainerMutations.compute(this, nonResizingLibraries);
     scannedMutations = mutations;
     scannedMutationsSolves = solves;
@@ -10687,9 +11054,21 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         slice.widen();
         revised = true;
       }
+    // A count is opened on an `append` as well, whatever it appends: one of a value whose
+    // points-to set is empty grows the list but adds nothing to its appended contents, whose
+    // growth `ContainerCountOperator` watches (wala/ML#1412).
     for (LiteralCount count : counts)
-      if (mutations.mayRepositionUnappended(this, count.literal)) {
+      if (mutations.mayRepositionUnappended(this, count.literal)
+          || mutations.isAppended(this, count.literal)) {
         count.open();
+        revised = true;
+      }
+    for (LiteralNegativeRead negative : negatives)
+      if (mutations.mayRepositionUnappended(this, negative.literal)) {
+        negative.widen();
+        revised = true;
+      } else if (!negative.grown && mutations.isAppended(this, negative.literal)) {
+        negative.grow();
         revised = true;
       }
     return revised;
@@ -11021,6 +11400,83 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   }
 
   /**
+   * The negative subscripts of list literals, each read as one element while the list may hold its
+   * literal's elements alone (wala/ML#1398); see {@link LiteralNegativeRead}.
+   */
+  private final Set<LiteralNegativeRead> literalNegativeReads = HashSetFactory.make();
+
+  /**
+   * A negative constant subscript {@code xs[-k]} of a list literal of length {@code n}, which reads
+   * the literal's element {@code n - k} while the list may hold its literal's elements alone
+   * (wala/ML#1398). A list can change after it is built, so the read is widened twice over:
+   *
+   * <ul>
+   *   <li>Once an {@code append} is called on the list, it is read as any of the literal's elements
+   *       from {@code n - k} on: each element appended pushes the position back by one, and the
+   *       appended elements themselves are read as for any subscript. The call is what is read, not
+   *       the list's appended contents, since an appended value whose points-to set is empty grows
+   *       the list but adds nothing to them (wala/ML#1404).
+   *   <li>Once the program may change the list by a route the analysis does not record among its
+   *       positioned elements, such as {@code insert}, {@code pop} or a call that resolves to no
+   *       target, it is read as any element ({@link ContainerMutations}).
+   * </ul>
+   *
+   * Equal for the same literal and read.
+   */
+  private static final class LiteralNegativeRead {
+
+    /** The subscripted literal. */
+    private final InstanceKey literal;
+
+    /** The subscript. */
+    private final NegativeSubscriptOperator read;
+
+    /** The literal's length. */
+    private final int length;
+
+    /** Whether the read takes the literal's elements from {@code n - k} on. */
+    private boolean grown;
+
+    /** Whether the read takes every element. */
+    private boolean widened;
+
+    private LiteralNegativeRead(InstanceKey literal, NegativeSubscriptOperator read, int length) {
+      this.literal = literal;
+      this.read = read;
+      this.length = length;
+    }
+
+    /** Reads the literal's elements from {@code n - k} on. */
+    private void grow() {
+      if (grown || widened) return;
+      grown = true;
+      logger.fine(() -> "growing " + read + " over the literal " + literal);
+      for (int element = Math.max(0, length + read.index); element < length; element++)
+        read.readElement(literal, element);
+    }
+
+    /** Reads every element of the list. */
+    private void widen() {
+      if (widened) return;
+      widened = true;
+      logger.fine(() -> "widening " + read + " over the literal " + literal);
+      read.readEvery(literal);
+    }
+
+    @Override
+    public int hashCode() {
+      return literal.hashCode() * 31 + read.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof LiteralNegativeRead other
+          && literal.equals(other.literal)
+          && read.equals(other.read);
+    }
+  }
+
+  /**
    * The assignment from a {@code slice} call's receiver to its result (wala/ML#916): every key
    * passes through except one of a {@link #freshSliceResultTypes fresh type}, which becomes the
    * fresh allocation of the type it maps to at the call. Equal for the same call, so the constraint
@@ -11326,6 +11782,824 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   @Override
   public PythonConstraintVisitor makeVisitor(CGNode node) {
     return new PythonConstraintVisitor(this, node);
+  }
+
+  /**
+   * Decides, once the analysis is solved, whether a guard's operand may take a value no points-to
+   * set holds, so that its points-to set does not stand for every value it takes (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>). The tensor analysis installs
+   * one, since it reads what makes a value unseen; without one, no arm is cut.
+   */
+  public interface GuardValidator {
+
+    /** Starts a round of checks, after a solve: what earlier rounds read may have grown since. */
+    void beginRound();
+
+    /**
+     * Whether a value may take a value no points-to set holds.
+     *
+     * @param node The node whose IR defines the value.
+     * @param vn The value.
+     * @return {@code true} iff such a value may reach it.
+     */
+    boolean mayTakeUnseenValue(CGNode node, int vn);
+
+    /**
+     * Whether an object is an instance of a class an {@code isinstance} test names (<a
+     * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>), read off the current
+     * points-to sets. Without an answer, the test decides nothing.
+     *
+     * @param object The object.
+     * @param classObject The class object.
+     * @param reader Reads another value's set, which the guard then watches and checks.
+     * @return {@link Truth#TRUE} or {@link Truth#FALSE} when the sets decide it, {@link
+     *     Truth#NEITHER} when a set the answer reads holds nothing yet, and {@link Truth#BOTH}
+     *     otherwise.
+     */
+    default Truth isInstance(InstanceKey object, InstanceKey classObject, SetReader reader) {
+      return Truth.BOTH;
+    }
+
+    /**
+     * Whether a function object is a predicate that answers whether its one argument is a tensor,
+     * such as {@code tf.is_tensor} (<a
+     * href="https://github.com/wala/ML/issues/1415">wala/ML#1415</a>). Without an answer, no call
+     * is read as such a test.
+     *
+     * @param callee The function object.
+     * @return {@code true} iff a call of it is a tensor test.
+     */
+    default boolean isTensorPredicate(InstanceKey callee) {
+      return false;
+    }
+
+    /**
+     * Whether an object is a tensor, as a tensor test answers it (<a
+     * href="https://github.com/wala/ML/issues/1415">wala/ML#1415</a>). Without an answer, the test
+     * decides nothing.
+     *
+     * @param object The object.
+     * @return {@link Truth#TRUE} or {@link Truth#FALSE} when the object decides it, and {@link
+     *     Truth#BOTH} otherwise.
+     */
+    default Truth isTensor(InstanceKey object) {
+      return Truth.BOTH;
+    }
+  }
+
+  /** Reads a value's points-to set for a guard (wala/ML#1053). */
+  @FunctionalInterface
+  public interface SetReader {
+
+    /**
+     * The objects a value holds now. The guard reading them is read again when the set grows, and
+     * opened once the analysis is solved if the value may take a value no set holds.
+     *
+     * @param node The node whose IR defines the value.
+     * @param vn The value.
+     * @return The objects, or {@code null} when the value has no set of its own.
+     */
+    Collection<InstanceKey> read(CGNode node, int vn);
+  }
+
+  /** The guard validator, or {@code null}, in which case no arm is cut (wala/ML#1256). */
+  private GuardValidator guardValidator;
+
+  /**
+   * Sets the guard validator, which turns on cutting the arms a guard rules out (wala/ML#1256).
+   *
+   * @param guardValidator The validator.
+   */
+  public void setGuardValidator(GuardValidator guardValidator) {
+    this.guardValidator = guardValidator;
+  }
+
+  /** The arms each node's guards rule out, by node (wala/ML#1256). */
+  private final Map<CGNode, ArmPruning> armPrunings = HashMapFactory.make();
+
+  /**
+   * Whether a block of a node is in an arm its guards rule out, so that its instructions added no
+   * constraints (<a href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>). A reader of a
+   * node's instructions after the analysis, such as a pass that seeds a call's result, skips such a
+   * block, as the pointer analysis did.
+   *
+   * @param node The node.
+   * @param block The block, of the node's IR.
+   * @return {@code true} iff the block is deferred.
+   */
+  public boolean isDeferred(CGNode node, ISSABasicBlock block) {
+    ArmPruning pruning = armPrunings.get(node);
+    return pruning != null && !pruning.visited.get(block.getNumber());
+  }
+
+  /**
+   * Whether an edge of a node is in an arm its guards rule out, so that the φs of its target took
+   * no operand from it (<a href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>). An edge
+   * out of a block that runs can be ruled out, as the edge of {@code if flag: y = a} straight into
+   * the merge where {@code flag} is decided true, so a reader of a φ's operand {@code i} asks about
+   * the edge from the {@code i}th predecessor of the φ's block, not about that block alone.
+   *
+   * @param node The node.
+   * @param from The edge's source, a block of the node's IR.
+   * @param to The edge's target, a block of the node's IR.
+   * @return {@code true} iff the edge is deferred.
+   */
+  public boolean isDeferred(CGNode node, ISSABasicBlock from, ISSABasicBlock to) {
+    ArmPruning pruning = armPrunings.get(node);
+    return pruning != null && !pruning.edges.contains(Pair.make(from.getNumber(), to.getNumber()));
+  }
+
+  /**
+   * The indices of the instructions of a node that are in deferred blocks ({@link #isDeferred}).
+   *
+   * @param node The node.
+   * @return The indices, empty when no block of the node is deferred.
+   */
+  public BitSet deferredInstructions(CGNode node) {
+    BitSet deferred = new BitSet();
+    ArmPruning pruning = armPrunings.get(node);
+    IR ir = node.getIR();
+    if (pruning == null || ir == null) return deferred;
+    for (ISSABasicBlock block : ir.getControlFlowGraph())
+      if (!pruning.visited.get(block.getNumber()))
+        for (SSAInstruction instruction : block)
+          if (instruction != null && instruction.iIndex() >= 0) deferred.set(instruction.iIndex());
+    return deferred;
+  }
+
+  /**
+   * Adds a node's constraints from the blocks its guards do not rule out, and defers the others
+   * until a guard's operand grows so that an arm may be taken (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>). Without a guard validator,
+   * every block is visited, as before.
+   */
+  @Override
+  protected void addNodeInstructionConstraints(CGNode node, IProgressMonitor monitor)
+      throws CancelException {
+    if (guardValidator == null) {
+      super.addNodeInstructionConstraints(node, monitor);
+      return;
+    }
+    this.monitor = monitor;
+    ArmPruning pruning = armPrunings.computeIfAbsent(node, ArmPruning::new);
+    pruning.restart();
+    pruning.refresh(makeVisitor(node));
+  }
+
+  /**
+   * The arms a node's guards rule out, read off the points-to sets as they grow (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>). A block is visited once some
+   * path of edges that may be taken reaches it from the entry or from a block with no normal
+   * predecessor, as a handler has none; an edge is never taken when the branch ending its source
+   * cannot take it, read by {@link #decideBranch}. A φ takes its operand for an edge once the edge
+   * may be taken. Sets only grow, so arms only open: an arm that has not run cannot have made the
+   * value that first makes its test true, and every other maker of that value is in the solution.
+   * Each guard that keeps an arm closed watches its operands' sets, and is checked by the guard
+   * validator after each solve; one whose operand may take an unseen value is opened for good.
+   */
+  private final class ArmPruning {
+
+    /** The node. */
+    private final CGNode node;
+
+    /** The blocks whose instructions' constraints were added, by number. */
+    private final BitSet visited = new BitSet();
+
+    /** The edges whose φ operands were added, as source and target block numbers. */
+    private final Set<Pair<Integer, Integer>> edges = HashSetFactory.make();
+
+    /** The sets a guard watches. */
+    private final Set<PointerKey> watched = HashSetFactory.make();
+
+    /** The branches the guard validator opened, by instruction index. */
+    private final Set<Integer> forcedOpen = HashSetFactory.make();
+
+    /** The branches that close an edge, by instruction index, with the values they read. */
+    private final Map<Integer, Set<GuardRead>> closing = HashMapFactory.make();
+
+    /** Whether a refresh is in progress, as one that registers a watch evaluates it at once. */
+    private boolean refreshing;
+
+    /** Whether a refresh was asked for while one was in progress. */
+    private boolean pending;
+
+    private ArmPruning(CGNode node) {
+      this.node = node;
+    }
+
+    /**
+     * Forgets what was visited and watched, as the builder visits the node again from the start,
+     * possibly over a changed IR, whose value numbers may name other values. A watch registered
+     * again is the same operator, so the system keeps one.
+     */
+    private void restart() {
+      visited.clear();
+      edges.clear();
+      watched.clear();
+    }
+
+    /**
+     * Visits the blocks and edges that may be taken and were not visited yet, and watches the
+     * operands of the guards that close the others.
+     *
+     * @param visitor A visitor of the node.
+     */
+    private void refresh(PythonConstraintVisitor visitor) {
+      if (refreshing) {
+        pending = true;
+        return;
+      }
+      refreshing = true;
+      try {
+        do {
+          pending = false;
+          if (!refreshOnce(visitor)) return;
+        } while (pending);
+      } finally {
+        refreshing = false;
+      }
+    }
+
+    /**
+     * One pass of {@link #refresh}.
+     *
+     * @param visitor A visitor of the node.
+     * @return {@code false} iff the node changed, so that the builder visits it again.
+     */
+    private boolean refreshOnce(PythonConstraintVisitor visitor) {
+      IRView ir = getCFAContextInterpreter().getIRView(node);
+      DefUse du = getCFAContextInterpreter().getDU(node);
+      if (ir == null || du == null) return true;
+      ControlFlowGraph<SSAInstruction, ISSABasicBlock> cfg = ir.getControlFlowGraph();
+      SymbolTable symbolTable = ir.getSymbolTable();
+      // A φ's truth reads the operands of its live, open edges, and which blocks are live depends
+      // on the branches such truths decide, so the walk repeats with the blocks the last one found
+      // live until no more are: more live blocks only add operands and open edges, so the blocks
+      // found live only grow, to the least set closed under the edges that may be taken.
+      this.cfg = cfg;
+      BitSet live = new BitSet();
+      Set<Pair<Integer, Integer>> closed = HashSetFactory.make();
+      do {
+        assumed = live;
+        closing.clear();
+        closed.clear();
+        live = new BitSet();
+        Deque<ISSABasicBlock> work = new ArrayDeque<>();
+        for (ISSABasicBlock block : cfg)
+          if (block.equals(cfg.entry()) || cfg.getNormalPredecessors(block).isEmpty()) {
+            live.set(block.getNumber());
+            work.push(block);
+          }
+        while (!work.isEmpty()) {
+          ISSABasicBlock block = work.pop();
+          for (ISSABasicBlock successor : Iterator2Iterable.make(cfg.getSuccNodes(block))) {
+            Set<GuardRead> operands = HashSetFactory.make();
+            Integer branch = closingBranch(symbolTable, du, block, successor, operands, 0);
+            if (branch != null) {
+              closing.computeIfAbsent(branch, k -> HashSetFactory.make()).addAll(operands);
+              closed.add(Pair.make(block.getNumber(), successor.getNumber()));
+              continue;
+            }
+            if (live.get(successor.getNumber())) continue;
+            live.set(successor.getNumber());
+            work.push(successor);
+          }
+        }
+      } while (!live.equals(assumed));
+      for (ISSABasicBlock block : cfg) {
+        if (!live.get(block.getNumber())) continue;
+        if (!visited.get(block.getNumber())) {
+          visited.set(block.getNumber());
+          if (!visitor.addBlockInstructions(block)) return false;
+        }
+        for (ISSABasicBlock successor : Iterator2Iterable.make(cfg.getSuccNodes(block))) {
+          Pair<Integer, Integer> edge = Pair.make(block.getNumber(), successor.getNumber());
+          if (closed.contains(edge) || !edges.add(edge)) continue;
+          visitor.addPhiOperands(block, successor);
+        }
+      }
+      Set<GuardRead> operands = HashSetFactory.make();
+      for (Set<GuardRead> read : closing.values()) operands.addAll(read);
+      if (!closing.isEmpty()) {
+        Set<Integer> branches = new HashSet<>(closing.keySet());
+        logger.fine(() -> "Arms closed in " + node + " by the branches at " + branches + ".");
+      }
+      for (GuardRead operand : operands) watch(symbolTable, du, operand);
+      return true;
+    }
+
+    /** The control-flow graph of the walk in progress. */
+    private ControlFlowGraph<SSAInstruction, ISSABasicBlock> cfg;
+
+    /** The blocks the last walk found live, which the walk in progress reads φs against. */
+    private BitSet assumed = new BitSet();
+
+    /**
+     * The branch that closes an edge out of a block: the block ends in a two-way branch that cannot
+     * take the edge.
+     *
+     * @param operands The values the branch reads; gains them.
+     * @return The branch's instruction index, or {@code null} when the edge may be taken.
+     */
+    private Integer closingBranch(
+        SymbolTable symbolTable,
+        DefUse du,
+        ISSABasicBlock block,
+        ISSABasicBlock successor,
+        Set<GuardRead> operands,
+        int depth) {
+      if (block.getLastInstructionIndex() < 0
+          || block.getLastInstructionIndex() < block.getFirstInstructionIndex()
+          || !(block.getLastInstruction() instanceof SSAConditionalBranchInstruction branch)
+          || forcedOpen.contains(branch.iIndex())) return null;
+      Collection<ISSABasicBlock> normal = cfg.getNormalSuccessors(block);
+      if (normal.size() != 2 || !normal.contains(successor)) return null;
+      ISSABasicBlock target = cfg.getBlockForInstruction(branch.getTarget());
+      if (target == null) return null;
+      Truth holds = decideBranch(node, symbolTable, du, branch, operands, this, depth);
+      if (holds == Truth.BOTH || holds == Truth.of(successor.equals(target))) return null;
+      return branch.iIndex();
+    }
+
+    /**
+     * The operands of a φ that its live, open edges bring, read against the blocks the last walk
+     * found live.
+     *
+     * @param phi The φ.
+     * @param operands The values the edges' branches read; gains them.
+     * @return The operands' value numbers, or {@code null} when the φ's block is not found.
+     */
+    private List<Integer> liveOperands(
+        SymbolTable symbolTable,
+        DefUse du,
+        SSAPhiInstruction phi,
+        Set<GuardRead> operands,
+        int depth) {
+      for (ISSABasicBlock block : cfg)
+        for (SSAPhiInstruction candidate : Iterator2Iterable.make(block.iteratePhis()))
+          if (candidate != null && candidate.getDef() == phi.getDef()) {
+            List<Integer> live = new ArrayList<>();
+            int n = 0;
+            for (ISSABasicBlock pred : Iterator2Iterable.make(cfg.getPredNodes(block))) {
+              int i = n++;
+              if (!assumed.get(pred.getNumber())
+                  || closingBranch(symbolTable, du, pred, block, operands, depth + 1) != null)
+                continue;
+              if (i < phi.getNumberOfUses()) live.add(phi.getUse(i));
+            }
+            return live;
+          }
+      return null;
+    }
+
+    /** Watches a read value's set, unless it is fixed. */
+    private void watch(SymbolTable symbolTable, DefUse du, GuardRead read) {
+      PointerKey key = getPointerKeyForLocal(read.node(), read.vn());
+      if ((read.node().equals(node) && contentsAreInvariant(symbolTable, du, read.vn()))
+          || system.isImplicit(key)
+          || !watched.add(key)) return;
+      system.newSideEffect(new GuardWatch(node, key), key);
+    }
+
+    /**
+     * Opens each closing branch an operand of which may take an unseen value.
+     *
+     * @return {@code true} iff a branch was opened.
+     */
+    private boolean validate() {
+      boolean opened = false;
+      for (Map.Entry<Integer, Set<GuardRead>> guard : new ArrayList<>(closing.entrySet()))
+        for (GuardRead operand : guard.getValue())
+          if (guardValidator.mayTakeUnseenValue(operand.node(), operand.vn())) {
+            forcedOpen.add(guard.getKey());
+            opened = true;
+            logger.fine(
+                () ->
+                    "Opening the branch at "
+                        + guard.getKey()
+                        + " in "
+                        + node
+                        + ": its operand "
+                        + operand
+                        + " may take an unseen value.");
+            break;
+          }
+      if (opened) refresh(makeVisitor(node));
+      return opened;
+    }
+  }
+
+  /**
+   * A value a node's guards read: a local of the node, or of another node whose set a guard reads
+   * through, as the input of a call that made an object the guard tests (wala/ML#1053).
+   *
+   * @param node The node whose IR defines the value.
+   * @param vn The value.
+   */
+  private record GuardRead(CGNode node, int vn) {}
+
+  /** Reads a node's guards again when a set they read grows (wala/ML#1256). */
+  private final class GuardWatch extends UnaryOperator<PointsToSetVariable> {
+    private final CGNode node;
+    private final PointerKey key;
+
+    private GuardWatch(CGNode node, PointerKey key) {
+      this.node = node;
+      this.key = key;
+    }
+
+    @Override
+    public byte evaluate(PointsToSetVariable lhs, PointsToSetVariable operand) {
+      ArmPruning pruning = armPrunings.get(node);
+      if (pruning != null) pruning.refresh(makeVisitor(node));
+      return NOT_CHANGED;
+    }
+
+    @Override
+    public int hashCode() {
+      return node.hashCode() * 31 + key.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof GuardWatch other && node.equals(other.node) && key.equals(other.key);
+    }
+
+    @Override
+    public String toString() {
+      return "guard watch of " + key + " for " + node;
+    }
+  }
+
+  /**
+   * What the current points-to sets say of a condition's truth (wala/ML#1256): known true or false,
+   * either, or not yet anything, when a set it reads holds nothing yet.
+   */
+  public enum Truth {
+    TRUE,
+    FALSE,
+    BOTH,
+    NEITHER;
+
+    /** The truth of a {@code bool}. */
+    public static Truth of(boolean b) {
+      return b ? TRUE : FALSE;
+    }
+
+    /** The truth of one value or another: the join, with {@link #NEITHER} at the bottom. */
+    public Truth or(Truth other) {
+      if (this == NEITHER) return other;
+      if (other == NEITHER || this == other) return this;
+      return BOTH;
+    }
+
+    /** The truth of the negation. */
+    public Truth not() {
+      return this == TRUE ? FALSE : this == FALSE ? TRUE : this;
+    }
+  }
+
+  /**
+   * Decides a two-way branch off the current points-to sets (wala/ML#1256): the branch compares a
+   * condition with {@code 0}, so it holds iff the condition is false, or true for {@code !=}.
+   *
+   * @param node The node.
+   * @param symbolTable The node's symbol table.
+   * @param du The node's def-use.
+   * @param branch The branch.
+   * @param operands The values read; gains them.
+   * @param pruning The node's arm pruning, which reads a φ's live operands.
+   * @param depth How deep the reading is.
+   * @return Whether the branch's comparison holds: {@link Truth#BOTH} when it is not decided, and
+   *     {@link Truth#NEITHER} when a set it reads holds nothing yet, so neither edge is taken yet.
+   */
+  private Truth decideBranch(
+      CGNode node,
+      SymbolTable symbolTable,
+      DefUse du,
+      SSAConditionalBranchInstruction branch,
+      Set<GuardRead> operands,
+      ArmPruning pruning,
+      int depth) {
+    if (!(branch.getOperator() instanceof IConditionalBranchInstruction.Operator operator)
+        || (operator != IConditionalBranchInstruction.Operator.EQ
+            && operator != IConditionalBranchInstruction.Operator.NE)) return Truth.BOTH;
+    int condition;
+    if (isZero(symbolTable, branch.getUse(1))) condition = branch.getUse(0);
+    else if (isZero(symbolTable, branch.getUse(0))) condition = branch.getUse(1);
+    else return Truth.BOTH;
+    Truth truth = guardTruth(node, symbolTable, du, condition, operands, pruning, depth);
+    return operator == IConditionalBranchInstruction.Operator.EQ ? truth.not() : truth;
+  }
+
+  /** Whether a value is the constant {@code 0} or {@code False} a branch tests a condition with. */
+  private static boolean isZero(SymbolTable symbolTable, int vn) {
+    if (vn <= 0 || !symbolTable.isConstant(vn)) return false;
+    Object value = symbolTable.getConstantValue(vn);
+    return Boolean.FALSE.equals(value)
+        || (value instanceof Number number && number.doubleValue() == 0);
+  }
+
+  /**
+   * The truth of a condition off the current points-to sets (wala/ML#1256), for four forms only:
+   * {@code not x}; a φ, as an {@code or} or an {@code and} makes, which is as true as the operands
+   * its live, open edges bring; {@code x is None}, {@code x is not None} and their {@code ==}
+   * forms, when every member of {@code x}'s set is the {@code None} constant, or every one is
+   * another constant; and any other value but a comparison, when its set holds only constants of
+   * one truth. A set that holds nothing yet makes the condition {@link Truth#NEITHER} true nor
+   * false yet: no edge is taken until the set grows, and one that never does is opened once the
+   * analysis is solved, since it may take a value no set holds. A {@code @click.option} default
+   * (wala/ML#971) decides nothing. A loop's end test, a comparison of the key it takes with {@code
+   * None}, never folds: the key's set never holds the {@code None} that ends the loop.
+   *
+   * @return The condition's truth.
+   */
+  private Truth guardTruth(
+      CGNode node,
+      SymbolTable symbolTable,
+      DefUse du,
+      int vn,
+      Set<GuardRead> operands,
+      ArmPruning pruning,
+      int depth) {
+    if (vn <= 0 || depth > 4) return Truth.BOTH;
+    SSAInstruction def = du.getDef(vn);
+    if (def instanceof SSAUnaryOpInstruction not)
+      return not.getOpcode() == IUnaryOpInstruction.Operator.NEG
+          ? guardTruth(node, symbolTable, du, not.getUse(0), operands, pruning, depth + 1).not()
+          : Truth.BOTH;
+    if (def instanceof SSAPhiInstruction phi) {
+      List<Integer> live = pruning.liveOperands(symbolTable, du, phi, operands, depth);
+      if (live == null) return Truth.BOTH;
+      Truth truth = Truth.NEITHER;
+      for (int operand : live)
+        truth = truth.or(guardTruth(node, symbolTable, du, operand, operands, pruning, depth + 1));
+      return truth;
+    }
+    if (def instanceof SSABinaryOpInstruction binary) {
+      if (!(binary.getOperator() instanceof CAstBinaryOp op)) return Truth.BOTH;
+      boolean equal;
+      switch (op) {
+        case EQ:
+        case STRICT_EQ:
+          equal = true;
+          break;
+        case NE:
+        case STRICT_NE:
+          equal = false;
+          break;
+        default:
+          return Truth.BOTH;
+      }
+      int tested;
+      if (symbolTable.isNullConstant(binary.getUse(1))) tested = binary.getUse(0);
+      else if (symbolTable.isNullConstant(binary.getUse(0))) tested = binary.getUse(1);
+      else return Truth.BOTH;
+      SSAInstruction testedDef = du.getDef(tested);
+      if (testedDef instanceof EachElementGetInstruction
+          || testedDef instanceof ForElementGetInstruction) return Truth.BOTH;
+      Collection<InstanceKey> keys = guardContents(node, symbolTable, du, tested);
+      if (keys == null) return Truth.BOTH;
+      operands.add(new GuardRead(node, tested));
+      if (keys.isEmpty()) return Truth.NEITHER;
+      boolean none = false, other = false;
+      for (InstanceKey key : keys) {
+        if (!(key instanceof ConstantKey<?> constant) || isClickDefault(key)) return Truth.BOTH;
+        if (constant.getValue() == null) none = true;
+        else other = true;
+      }
+      if (none == other) return Truth.BOTH;
+      return Truth.of(none == equal);
+    }
+    if (def instanceof PythonInvokeInstruction call) {
+      Truth truth = isInstanceTruth(node, symbolTable, du, call, operands);
+      if (truth != null) return truth;
+      truth = isTensorTruth(node, symbolTable, du, call, operands);
+      if (truth != null) return truth;
+    }
+    if (def instanceof EachElementGetInstruction || def instanceof ForElementGetInstruction)
+      return Truth.BOTH;
+    Collection<InstanceKey> keys = guardContents(node, symbolTable, du, vn);
+    if (keys == null) return Truth.BOTH;
+    operands.add(new GuardRead(node, vn));
+    if (keys.isEmpty()) return Truth.NEITHER;
+    Truth truth = Truth.NEITHER;
+    for (InstanceKey key : keys) {
+      if (!(key instanceof ConstantKey<?> constant) || isClickDefault(key)) return Truth.BOTH;
+      Boolean member = truthOf(constant.getValue());
+      if (member == null) return Truth.BOTH;
+      truth = truth.or(Truth.of(member));
+    }
+    return truth;
+  }
+
+  /**
+   * The truth of a tensor test, such as {@code tf.is_tensor(x)}, off the current points-to sets (<a
+   * href="https://github.com/wala/ML/issues/1415">wala/ML#1415</a>), as the guard validator answers
+   * whether each object {@code x} may be is a tensor. The test holds when every object is, fails
+   * when none is, and is {@link Truth#NEITHER} while {@code x} holds nothing yet.
+   *
+   * @return The truth, or {@code null} when the call is not such a test.
+   */
+  private Truth isTensorTruth(
+      CGNode node,
+      SymbolTable symbolTable,
+      DefUse du,
+      PythonInvokeInstruction call,
+      Set<GuardRead> operands) {
+    if (guardValidator == null
+        || call.getNumberOfUses() != 2
+        || call.getNumberOfKeywordParameters() != 0
+        || call.firstStarredPosition() != -1) return null;
+    Collection<InstanceKey> callees = guardContents(node, symbolTable, du, call.getUse(0));
+    if (callees == null || callees.isEmpty()) return null;
+    for (InstanceKey callee : callees) if (!guardValidator.isTensorPredicate(callee)) return null;
+    Collection<InstanceKey> objects = guardContents(node, symbolTable, du, call.getUse(1));
+    if (objects == null) return Truth.BOTH;
+    operands.add(new GuardRead(node, call.getUse(1)));
+    if (objects.isEmpty()) return Truth.NEITHER;
+    Truth truth = Truth.NEITHER;
+    for (InstanceKey object : objects) {
+      truth = truth.or(guardValidator.isTensor(object));
+      if (truth == Truth.BOTH) break;
+    }
+    return truth;
+  }
+
+  /** The type of the {@code isinstance} builtin's function object. */
+  private static final String ISINSTANCE_BUILTIN_TYPE_NAME = "Lwala/builtin/isinstance";
+
+  /**
+   * The truth of {@code isinstance(x, C)} off the current points-to sets (<a
+   * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>), where {@code C} is a class or
+   * a tuple literal of classes, as the guard validator answers whether each object {@code x} may be
+   * is an instance of each class. An object is an instance when it is one of some class; the test
+   * holds when every object is, fails when none is, and is {@link Truth#NEITHER} while {@code x}, a
+   * class, or a set an answer reads holds nothing yet.
+   *
+   * @return The truth, or {@code null} when the call is not such a test.
+   */
+  private Truth isInstanceTruth(
+      CGNode node,
+      SymbolTable symbolTable,
+      DefUse du,
+      PythonInvokeInstruction call,
+      Set<GuardRead> operands) {
+    if (guardValidator == null
+        || call.getNumberOfUses() != 3
+        || call.getNumberOfKeywordParameters() != 0
+        || call.firstStarredPosition() != -1) return null;
+    Collection<InstanceKey> callees = guardContents(node, symbolTable, du, call.getUse(0));
+    if (callees == null || callees.isEmpty()) return null;
+    for (InstanceKey callee : callees)
+      if (!ISINSTANCE_BUILTIN_TYPE_NAME.equals(
+          callee.concreteType().getReference().getName().toString())) return null;
+    Collection<InstanceKey> objects = guardContents(node, symbolTable, du, call.getUse(1));
+    if (objects == null) return Truth.BOTH;
+    operands.add(new GuardRead(node, call.getUse(1)));
+    List<Integer> classValues = classValues(symbolTable, du, call.getUse(2));
+    if (classValues == null) return Truth.BOTH;
+    boolean empty = objects.isEmpty();
+    List<Collection<InstanceKey>> classes = new ArrayList<>();
+    for (int classValue : classValues) {
+      Collection<InstanceKey> read = guardContents(node, symbolTable, du, classValue);
+      if (read == null) return Truth.BOTH;
+      operands.add(new GuardRead(node, classValue));
+      if (read.isEmpty()) empty = true;
+      classes.add(read);
+    }
+    if (empty) return Truth.NEITHER;
+    SetReader reader =
+        (n, v) -> {
+          PointerKey key = getPointerKeyForLocal(n, v);
+          if (system.isImplicit(key)) return null;
+          operands.add(new GuardRead(n, v));
+          List<InstanceKey> keys = new ArrayList<>();
+          IntSet set = system.findOrCreatePointsToSet(key).getValue();
+          if (set != null) set.foreach(i -> keys.add(system.getInstanceKey(i)));
+          return keys;
+        };
+    Truth truth = Truth.NEITHER;
+    for (InstanceKey object : objects) {
+      // An instance of one element of the tuple is an instance of the tuple; else any element's
+      // doubt is the object's, and a set still to fill makes it wait.
+      Truth member = Truth.FALSE;
+      for (Collection<InstanceKey> classValue : classes) {
+        Truth answer = instanceOfOneOf(object, classValue, reader);
+        if (answer == Truth.TRUE) {
+          member = Truth.TRUE;
+          break;
+        }
+        if (answer == Truth.BOTH) member = Truth.BOTH;
+        else if (answer == Truth.NEITHER && member == Truth.FALSE) member = Truth.NEITHER;
+      }
+      truth = truth.or(member);
+      if (truth == Truth.BOTH) break;
+    }
+    return truth;
+  }
+
+  /**
+   * Whether an object is an instance of the class a value holds, where the value holds one of
+   * several class objects at run time, unknown which: it is when it is an instance of each, is not
+   * when it is an instance of none, and is either way otherwise.
+   *
+   * @param object The object.
+   * @param classObjects The class objects the value may be.
+   * @param reader Reads another value's set.
+   * @return The answer, {@link Truth#NEITHER} while one it reads holds nothing yet.
+   */
+  private Truth instanceOfOneOf(
+      InstanceKey object, Collection<InstanceKey> classObjects, SetReader reader) {
+    boolean isOne = false, isNotOne = false, pending = false;
+    for (InstanceKey classObject : classObjects) {
+      Truth answer = guardValidator.isInstance(object, classObject, reader);
+      if (answer == Truth.BOTH) return Truth.BOTH;
+      if (answer == Truth.TRUE) isOne = true;
+      else if (answer == Truth.FALSE) isNotOne = true;
+      else pending = true;
+    }
+    if (isOne && isNotOne) return Truth.BOTH;
+    if (pending) return Truth.NEITHER;
+    return Truth.of(isOne);
+  }
+
+  /**
+   * The values an {@code isinstance} test's class operand names: the elements of a tuple literal
+   * the node builds, or the operand itself when it is no literal.
+   *
+   * @return The values, or {@code null} for a literal whose elements cannot be read, as a starred
+   *     one.
+   */
+  private static List<Integer> classValues(SymbolTable symbolTable, DefUse du, int vn) {
+    if (!(du.getDef(vn) instanceof SSANewInstruction literal)
+        || !literal.getConcreteType().equals(PythonTypes.tuple)) return List.of(vn);
+    List<Integer> elements = new ArrayList<>();
+    for (Iterator<SSAInstruction> uses = du.getUses(vn); uses.hasNext(); ) {
+      SSAInstruction use = uses.next();
+      if (use instanceof SSAPutInstruction put && !put.isStatic() && put.getRef() == vn) {
+        if (!isPosition(put.getDeclaredField().getName().toString())) return null;
+        elements.add(put.getVal());
+      } else if (use instanceof PythonPropertyWrite write && write.getObjectRef() == vn) {
+        int member = write.getMemberRef();
+        if (!symbolTable.isNumberConstant(member)
+            && !(symbolTable.isStringConstant(member)
+                && isPosition(symbolTable.getStringValue(member)))) return null;
+        elements.add(write.getValue());
+      }
+    }
+    return elements.isEmpty() ? null : elements;
+  }
+
+  /** Whether a field name is a non-negative integer, a position in a tuple. */
+  private static boolean isPosition(String name) {
+    return !name.isEmpty() && name.chars().allMatch(Character::isDigit);
+  }
+
+  /**
+   * The truth of a constant: {@code None}, a {@code bool}, a number or a string; else {@code null}.
+   */
+  private static Boolean truthOf(Object value) {
+    if (value == null) return false;
+    if (value instanceof Boolean b) return b;
+    if (value instanceof Number number) return number.doubleValue() != 0;
+    if (value instanceof String string) return !string.isEmpty();
+    return null;
+  }
+
+  /**
+   * The objects a value holds now: its constant, its invariant contents, or its points-to set.
+   *
+   * @return The objects, empty when the set holds none yet, or {@code null} when the value has no
+   *     set of its own to read.
+   */
+  private Collection<InstanceKey> guardContents(
+      CGNode node, SymbolTable symbolTable, DefUse du, int vn) {
+    PointerKey key = getPointerKeyForLocal(node, vn);
+    List<InstanceKey> keys = new ArrayList<>();
+    if (contentsAreInvariant(symbolTable, du, vn))
+      Collections.addAll(keys, getInvariantContents(symbolTable, du, node, vn, this));
+    // A value with no set of its own, as one with no interesting use, is not read.
+    else if (system.isImplicit(key)) return null;
+    else {
+      IntSet set = system.findOrCreatePointsToSet(key).getValue();
+      if (set != null) set.foreach(i -> keys.add(system.getInstanceKey(i)));
+    }
+    return keys;
+  }
+
+  /**
+   * Checks each guard that keeps an arm closed with the guard validator, once the analysis is
+   * solved, and opens those whose operands may take an unseen value (wala/ML#1256).
+   *
+   * @return {@code true} iff an arm was opened, so the analysis must be solved again.
+   */
+  private boolean validateGuards() {
+    if (guardValidator == null) return false;
+    guardValidator.beginRound();
+    boolean opened = false;
+    for (ArmPruning pruning : new ArrayList<>(armPrunings.values())) opened |= pruning.validate();
+    return opened;
   }
 
   public static class PythonInterestingVisitor extends AstInterestingVisitor

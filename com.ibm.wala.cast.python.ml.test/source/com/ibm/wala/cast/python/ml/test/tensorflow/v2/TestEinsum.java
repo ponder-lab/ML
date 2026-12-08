@@ -329,8 +329,9 @@ public class TestEinsum extends AbstractTensorTest {
    * Two einsum call sites once proved disagreeing constraints for the same operand (wala/ML#704),
    * but the guard's flag is the constant {@code True} at the call, so the rank-3 site is dead and
    * no longer contributes (wala/ML#763): the surviving site's constraint asserts the runtime-true
-   * rank 2 with the trailing 3. {@link #testEinsumOperandRefinement5()} keeps the disagreement
-   * scenario alive on an opaque flag.
+   * rank 2 with the trailing 3. The dead site's result is not made either, so it is no tensor local
+   * (<a href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>). {@link
+   * #testEinsumOperandRefinement5()} keeps the disagreement scenario alive on an opaque flag.
    *
    * @throws ClassHierarchyException if the class hierarchy cannot be built.
    * @throws IllegalArgumentException if the input fixture is malformed.
@@ -344,7 +345,7 @@ public class TestEinsum extends AbstractTensorTest {
         "tf2_test_einsum_operand_refinement.py",
         "choose",
         3,
-        5,
+        4,
         Map.of(
             2,
             Set.of(new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(3)))),

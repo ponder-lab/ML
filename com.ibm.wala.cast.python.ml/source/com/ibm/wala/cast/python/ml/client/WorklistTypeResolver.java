@@ -82,6 +82,12 @@ final class WorklistTypeResolver {
   private static final int EVALUATION_CAP = 100;
 
   /**
+   * Rounds of a cyclic component's settled recomputation beyond which the sweep stops repeating it
+   * (wala/ML#1414); counted in the settlement census when it fires.
+   */
+  private static final int SETTLED_CYCLE_ROUND_CAP = 16;
+
+  /**
    * The depth of nested inline evaluations at which a first-sighted read unwinds them (see {@link
    * DepthUnwind}). A whole-program analysis can have a dependency chain longer than a default
    * thread stack holds as nested evaluations; below the bound, scheduling is unchanged.
@@ -246,6 +252,45 @@ final class WorklistTypeResolver {
   private final Deque<Object> evaluating = new ArrayDeque<>();
 
   /**
+   * The system property that turns off {@link #withholdInterimUnknown}, clause 3 of wala/ML#758 as
+   * an engine rule (wala/ML#680), when set to {@code false}; the withholding is on otherwise.
+   */
+  static final String WITHHOLD_INTERIM_UNKNOWN_PROPERTY =
+      "ariadne.typeResolution.withholdInterimUnknown";
+
+  /**
+   * Whether a memberless unknown shape that an evaluation computed after reading an interim ⊥ is
+   * withheld until the settlement pass (wala/ML#680). Inside a loop, a transfer that answers ⊤ for
+   * an operand still at ⊥ freezes a mark no settled operand justifies, and once every member of the
+   * cycle carries it, the settled recomputation reproduces it from the members' settled values. The
+   * engine instead stores ⊥ for such a result and requests the key's settled recomputation, which
+   * restores ⊤ where the operands finally resolve nothing, as {@link
+   * TensorGenerator#isObservationFinal} does per transfer. A partial result keeps its mark: a fold
+   * that decides from its members would memoize a block verdict the restored mark could not undo.
+   * On unless {@link #WITHHOLD_INTERIM_UNKNOWN_PROPERTY} is {@code false}.
+   */
+  private final boolean withholdInterimUnknown =
+      Boolean.parseBoolean(System.getProperty(WITHHOLD_INTERIM_UNKNOWN_PROPERTY, "true"));
+
+  /**
+   * Parallel to {@link #evaluating}: whether each evaluation in progress has read an interim ⊥, per
+   * {@link #noteInterimBottomRead}.
+   */
+  private final Deque<boolean[]> interimBottomReads = new ArrayDeque<>();
+
+  /** The queries whose memberless unknown result the fixpoint withheld; cleared by settlement. */
+  private final Set<Object> withheld = HashSetFactory.make();
+
+  /** How many results {@link #withholdInterimUnknown} withheld. */
+  private long withheldResults;
+
+  /**
+   * How many times {@link #mayObserveInterim} held only because a withheld key's ⊥ was pending,
+   * with no cycle seen and an empty worklist.
+   */
+  private long interimOnlyByWithheld;
+
+  /**
    * The logical clock of state writes, for the settlement pass's skip of a query whose inputs have
    * not changed since its last settled recomputation. See {@link #cyclicCause}.
    */
@@ -368,8 +413,8 @@ final class WorklistTypeResolver {
 
   /**
    * The settlement census: passes, guarded passes, recomputations, the recomputations made by
-   * guarded passes and those of them a guard decided, skips, the skips made by guarded passes and
-   * checked skips.
+   * guarded passes and those of them a guard decided, skips, the skips made by guarded passes,
+   * checked skips, and the cyclic components whose repeated recomputation stopped at the round cap.
    */
   private long settlementPasses,
       guardedSettlementPasses,
@@ -378,7 +423,8 @@ final class WorklistTypeResolver {
       guardDecidedRecomputations,
       settledSkips,
       guardedSettledSkips,
-      checkedSkips;
+      checkedSkips,
+      settledCycleRoundCaps;
 
   /** Why a settlement sweep recomputes a query, for the settlement census (wala/ML#1293). */
   enum RecomputationCause {
@@ -578,6 +624,14 @@ final class WorklistTypeResolver {
     if (engine == null) return null;
     SETTLEMENT_CENSUS.fine(() -> "Settlement census: " + engine.settlementCensus() + ".");
     SETTLEMENT_CENSUS.fine(() -> "Walk census: " + engine.walkCensus() + ".");
+    SETTLEMENT_CENSUS.fine(
+        () ->
+            "Interim unknowns withheld (wala/ML#680): "
+                + (engine.withholdInterimUnknown ? "on, " : "off, ")
+                + engine.withheldResults
+                + " results; "
+                + engine.interimOnlyByWithheld
+                + " reads interim only because a withheld value was pending.");
     SETTLEMENT_CENSUS.fine(
         () ->
             "Tracked values: "
@@ -1118,6 +1172,34 @@ final class WorklistTypeResolver {
       this.cycleSeen = true;
     this.recordConsumedVersion(reader, key);
     this.track(key);
+    this.noteInterimBottomRead(key);
+  }
+
+  /**
+   * Marks the evaluation in progress as having read an interim ⊥ when the key's value is ⊥ and may
+   * still grow: the key is on the stack, pending an unwind, enqueued, stale, or itself withheld.
+   * Off while settling, when every read is final.
+   *
+   * @param key The query read.
+   */
+  private void noteInterimBottomRead(Object key) {
+    if (!this.withholdInterimUnknown || this.settling) return;
+    boolean[] frame = this.interimBottomReads.peek();
+    if (frame == null || frame[0] || !isBottomValue(this.state.get(key))) return;
+    if (this.inStack.contains(key)
+        || this.unwindPending.containsKey(key)
+        || this.enqueued.contains(key)
+        || this.staleReaders.contains(key)
+        || this.withheld.contains(key)) frame[0] = true;
+  }
+
+  /**
+   * How many results {@link #withholdInterimUnknown} withheld.
+   *
+   * @return The count.
+   */
+  long withheldResults() {
+    return this.withheldResults;
   }
 
   /**
@@ -1225,6 +1307,7 @@ final class WorklistTypeResolver {
     // pre-completion version, which lags as soon as the read value grows.
     this.recordConsumedVersion(reader, key);
     this.track(key);
+    this.noteInterimBottomRead(key);
     Object value = this.state.get(key);
     if (value == NULL_DTYPE) return null;
     if (value != null) return value;
@@ -1234,13 +1317,17 @@ final class WorklistTypeResolver {
   /**
    * Returns whether an evaluation running now could observe an interim (still-converging) value.
    * Interim values are observable only through an on-stack read (a cycle, which sets the cycle
-   * flag) or a read of an enqueued key (a nonempty worklist); without either, hybrid inline
+   * flag), a read of an enqueued key (a nonempty worklist), or a read of a withheld key, whose ⊥
+   * stands until the settlement pass restores it (wala/ML#680); without any, hybrid inline
    * scheduling makes every read final on return.
    *
    * @return {@code true} iff a value read now may later grow.
    */
   boolean mayObserveInterim() {
-    return this.cycleSeen || !this.worklist.isEmpty();
+    if (this.cycleSeen || !this.worklist.isEmpty()) return true;
+    if (this.withheld.isEmpty()) return false;
+    this.interimOnlyByWithheld++;
+    return true;
   }
 
   /**
@@ -1441,7 +1528,9 @@ final class WorklistTypeResolver {
         + this.unchangedSettlementPasses
         + " passes replaced nothing; recomputations took "
         + TimeUnit.NANOSECONDS.toMillis(this.sweepRecomputeNanos)
-        + " ms; recomputations by cause: "
+        + " ms; cyclic components stopped at the round cap: "
+        + this.settledCycleRoundCaps
+        + "; recomputations by cause: "
         + this.causeCensus();
   }
 
@@ -1783,6 +1872,7 @@ final class WorklistTypeResolver {
       this.staleReaders.clear();
       this.settlementRequested.clear();
       this.reentryDeferredAtSettlement.clear();
+      this.withheld.clear();
     }
     if (replaced == 0) this.unchangedSettlementPasses++;
     if (replaced > 0) {
@@ -1945,58 +2035,138 @@ final class WorklistTypeResolver {
             if (!region.contains(key) && targets.contains(key))
               throw new AssertionError("A settlement target lies outside the region: " + key + ".");
         if (targets.isEmpty()) continue;
-        Map<Object, Object> replacements = HashMapFactory.make();
-        long recomputeStart = System.nanoTime();
-        for (Object key : targets) {
-          // The clock at the entry of the attempt that completes: an unwound attempt reruns, and
-          // the writes the pending chain makes before the rerun precede every read the rerun
-          // records.
-          long[] entry = {0};
-          replacements.put(
-              key,
-              this.unwinding(
-                  () -> {
-                    entry[0] = this.clock;
-                    return this.recomputeSettled(key);
-                  }));
-          this.settledRecomputations++;
-          if (this.guardedSettlement) {
-            this.guardedSettledRecomputations++;
-            if (this.recomputationGuardDecided) this.guardDecidedRecomputations++;
+        Set<Object> replacedHere =
+            this.recomputeTargets(targets, causes, changed, probeFilter, false);
+        replaced += replacedHere.size();
+        // A round recomputes a component's targets against the values settled before it, so a
+        // replacement in a cyclic component has not reached the component's members that read it,
+        // as it reaches later components through the changed set. Where the replacement is the arm
+        // a transfer deferred until its observation was final, such as a floor on a read that was
+        // empty while the cycle converged, the members reading it are recomputed again until a
+        // round changes nothing, so the arm reaches the rest of its cycle (wala/ML#1414). Each of
+        // those rounds joins its recomputation into the value settled before it rather than
+        // replacing it: every input is already a settled value, so there is no interim artifact
+        // to drop, and the join makes the rounds ascend, so a component whose members would trade
+        // values settles on their union instead of on whichever value the last round left. Other
+        // replacements reach their cyclic readers in a later pass, if one runs, as before.
+        if (full) replacedHere.retainAll(this.settlementRequested);
+        else replacedHere.clear();
+        for (int round = 1; cyclic && !replacedHere.isEmpty(); round++) {
+          if (round > SETTLED_CYCLE_ROUND_CAP) {
+            // The rounds ascend, so a member that reads, directly or around the cycle, a value the
+            // last round replaced holds a value computed from smaller inputs, below the fixpoint.
+            // The component is strongly connected, so every member does: each takes the unknown
+            // element joined into its value, an answer above any the remaining rounds could reach.
+            this.settledCycleRoundCaps++;
+            for (Object key : scc) {
+              Object settled = this.state.get(key);
+              Object top =
+                  join(
+                      settled,
+                      Boolean.TRUE.equals(this.shapeKinds.get(key))
+                          ? ShapeResult.unknown()
+                          : EnumSet.of(DType.UNKNOWN));
+              if (top.equals(settled)) continue;
+              this.putState(key, top);
+              this.stamp(key, false);
+              changed.add(key);
+              replaced++;
+            }
+            LOGGER.fine(
+                () ->
+                    "The settled recomputation of a cyclic component of "
+                        + scc.size()
+                        + " queries stopped at the round cap; its members take the unknown"
+                        + " element.");
+            break;
           }
-          this.recordSettledRecomputation(key, entry[0]);
-        }
-        this.sweepRecomputeNanos += System.nanoTime() - recomputeStart;
-        for (Map.Entry<Object, Object> replacement : replacements.entrySet()) {
-          Object key = replacement.getKey();
-          Object value = replacement.getValue();
-          Object settled = this.state.get(key);
-          if (probeFilter != null && String.valueOf(key).contains(probeFilter))
-            LOGGER.fine(() -> "CANON-PROBE recompute " + brief(key) + " := " + brief(value));
-          int cause = causes.get(key).ordinal();
-          if (value == null || value.equals(settled)) {
-            this.recomputationsByCause[cause][RecomputationOutcome.SAME.ordinal()]++;
-            continue;
-          }
-          if (isBottomValue(value) && !isBottomValue(settled)) {
-            this.recomputationsByCause[cause][RecomputationOutcome.KEPT.ordinal()]++;
-            continue;
-          }
-          this.recomputationsByCause[cause][RecomputationOutcome.REPLACED.ordinal()]++;
-          if (this.replacedBySettlement != null
-              && Integer.valueOf(value.hashCode())
-                  .equals(this.replacedBySettlement.put(key, Objects.hashCode(settled))))
-            this.restoredByCause[cause]++;
-          this.putState(key, value);
-          this.stamp(key, false);
-          changed.add(key);
-          replaced++;
+          List<Object> again = new ArrayList<>();
+          causes.clear();
+          for (Object key : scc)
+            if (this.readsAny(key, replacedHere)) {
+              again.add(key);
+              causes.put(key, RecomputationCause.CHANGED_READ);
+            }
+          if (again.isEmpty()) break;
+          replacedHere = this.recomputeTargets(again, causes, changed, probeFilter, true);
+          replaced += replacedHere.size();
         }
       }
     } finally {
       this.checkedSweepRegion = null;
     }
     return replaced;
+  }
+
+  /**
+   * Recomputes a sweep's targets in one component against the settled state, then writes back each
+   * replacement that differs from the settled value; see {@link #sweep}.
+   *
+   * @param targets The queries to recompute.
+   * @param causes The cause of each target, for the census.
+   * @param changed The keys whose settled values changed; grown by the write-back.
+   * @param probeFilter The canonicalization probe's key filter, or {@code null}.
+   * @param joining Whether each recomputation joins into the settled value rather than replacing
+   *     it, as in a cyclic component's repeated rounds (wala/ML#1414).
+   * @return The keys whose settled values were replaced.
+   */
+  private Set<Object> recomputeTargets(
+      List<Object> targets,
+      Map<Object, RecomputationCause> causes,
+      Set<Object> changed,
+      String probeFilter,
+      boolean joining) {
+    Set<Object> replacedKeys = HashSetFactory.make();
+    Map<Object, Object> replacements = HashMapFactory.make();
+    long recomputeStart = System.nanoTime();
+    for (Object key : targets) {
+      // The clock at the entry of the attempt that completes: an unwound attempt reruns, and the
+      // writes the pending chain makes before the rerun precede every read the rerun records.
+      long[] entry = {0};
+      replacements.put(
+          key,
+          this.unwinding(
+              () -> {
+                entry[0] = this.clock;
+                return this.recomputeSettled(key);
+              }));
+      this.settledRecomputations++;
+      if (this.guardedSettlement) {
+        this.guardedSettledRecomputations++;
+        if (this.recomputationGuardDecided) this.guardDecidedRecomputations++;
+      }
+      this.recordSettledRecomputation(key, entry[0]);
+    }
+    this.sweepRecomputeNanos += System.nanoTime() - recomputeStart;
+    for (Map.Entry<Object, Object> replacement : replacements.entrySet()) {
+      Object key = replacement.getKey();
+      Object settled = this.state.get(key);
+      Object value =
+          joining && replacement.getValue() != null
+              ? this.widen(key, join(settled, replacement.getValue()))
+              : replacement.getValue();
+      if (probeFilter != null && String.valueOf(key).contains(probeFilter))
+        LOGGER.fine(() -> "CANON-PROBE recompute " + brief(key) + " := " + brief(value));
+      int cause = causes.get(key).ordinal();
+      if (value == null || value.equals(settled)) {
+        this.recomputationsByCause[cause][RecomputationOutcome.SAME.ordinal()]++;
+        continue;
+      }
+      if (isBottomValue(value) && !isBottomValue(settled)) {
+        this.recomputationsByCause[cause][RecomputationOutcome.KEPT.ordinal()]++;
+        continue;
+      }
+      this.recomputationsByCause[cause][RecomputationOutcome.REPLACED.ordinal()]++;
+      if (this.replacedBySettlement != null
+          && Integer.valueOf(value.hashCode())
+              .equals(this.replacedBySettlement.put(key, Objects.hashCode(settled))))
+        this.restoredByCause[cause]++;
+      this.putState(key, value);
+      this.stamp(key, false);
+      changed.add(key);
+      replacedKeys.add(key);
+    }
+    return replacedKeys;
   }
 
   /**
@@ -2723,8 +2893,22 @@ final class WorklistTypeResolver {
     boolean unwound = false;
     this.evaluating.push(key);
     this.inStack.add(key);
+    boolean[] frame = {false};
+    this.interimBottomReads.push(frame);
     try {
       result = transfer.get();
+      // A memberless unknown shape computed after an interim ⊥ read is withheld until settlement
+      // (wala/ML#680); an exception's ⊤ below is not, so a genuine unknown call is never stripped.
+      if (frame[0]
+          && !this.settling
+          && Boolean.TRUE.equals(this.shapeKinds.get(key))
+          && (result == null
+              || (result instanceof ShapeResult r && r.members().isEmpty() && r.hasUnknown()))) {
+        result = ShapeResult.bottom();
+        this.withheld.add(key);
+        this.withheldResults++;
+        this.requestSettledRecomputation();
+      }
     } catch (DepthUnwind e) {
       // An unwound evaluation leaves no value and stays unevaluated; it reruns once the chain under
       // it has been evaluated.
@@ -2747,6 +2931,7 @@ final class WorklistTypeResolver {
       result = this.shapeKinds.get(key) ? ShapeResult.unknown() : EnumSet.of(DType.UNKNOWN);
       this.caughtQueryExceptions++;
     } finally {
+      this.interimBottomReads.pop();
       this.evaluating.pop();
       this.inStack.remove(key);
       if (!unwound) this.evaluated.add(key);

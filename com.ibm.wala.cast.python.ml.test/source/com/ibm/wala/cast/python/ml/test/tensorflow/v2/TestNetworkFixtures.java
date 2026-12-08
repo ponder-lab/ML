@@ -1173,7 +1173,9 @@ public class TestNetworkFixtures extends AbstractTensorTest {
    * int32}, {@code y_predict} as {@code (4, 10) float32}, and {@code input_mask} as {@code (4,)
    * float32}, flowing from the {@code tf.constant(np.ones(...))} call site. The loss the {@code
    * sparse_categorical_crossentropy} call returns, and the mean of it, are tensors too since that
-   * function is modeled (wala/ML#1373).
+   * function is modeled (wala/ML#1373). The loss is made with {@code use_mask=True}, so the {@code
+   * else} arm's mean never runs and is no tensor local (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -1187,7 +1189,7 @@ public class TestNetworkFixtures extends AbstractTensorTest {
         "tf2_test_masked_sparse_ce.py",
         "MaskSparseCategoricalCrossentropy.__call__",
         3,
-        10,
+        9,
         Map.of(
             3, Set.of(TENSOR_4_INT32),
             4, Set.of(TENSOR_4_10_FLOAT32),
@@ -1303,7 +1305,9 @@ public class TestNetworkFixtures extends AbstractTensorTest {
   @Test
   public void testLstmCall()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    test("tf2_test_lstm_call.py", "LSTM.call", 1, 5, Map.of(3, Set.of(TENSOR_256_28_28_FLOAT32)));
+    // The call passes `is_training=True`, so the softmax under `if not is_training:` never runs and
+    // its result is no tensor local (wala/ML#1256).
+    test("tf2_test_lstm_call.py", "LSTM.call", 1, 4, Map.of(3, Set.of(TENSOR_256_28_28_FLOAT32)));
   }
 
   /**
@@ -1523,6 +1527,15 @@ public class TestNetworkFixtures extends AbstractTensorTest {
    * modeled (<a href="https://github.com/wala/ML/issues/595">wala/ML#595</a>): {@code self._kernel}
    * now dispatches, so {@code outputs} (the {@code Dense} result), the residual {@code outputs +=
    * features} value, and the return alias gained tensor types &mdash; a precision gain.
+   *
+   * <p>It rose from 7 to 8 when {@code tf.sparse.sparse_dense_matmul} was modeled (<a
+   * href="https://github.com/wala/ML/issues/1354">wala/ML#1354</a>): the sparse arm's product,
+   * which had no points-to set, is now a typed dense tensor.
+   *
+   * <p>It fell back to 7 when {@code isinstance} tests were decided while the pointer analysis runs
+   * (<a href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>): {@code adj} is a {@code
+   * tf.SparseTensor}, so the arm that multiplies it by {@code tf.linalg.matmul} never runs, and its
+   * product is no longer made.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -2088,6 +2101,12 @@ public class TestNetworkFixtures extends AbstractTensorTest {
    * Function body mirrors {@code create_attention_mask_from_input_mask} from {@code
    * kyzhouhzau/NLPGNN/nlpgnn/tools.py}, a real-world function that builds a 3D attention mask from
    * a 2D input mask, for tensor-type inference coverage. Both parameters infer concretely.
+   *
+   * <p>The three sizes read off the shape lists, {@code batch_size}, {@code from_seq_length} and
+   * {@code to_seq_length}, are Python integers, not tensors among the locals: {@code
+   * get_shape_list} stores {@code tf.shape(tensor)[index]} into its list at the axes whose size is
+   * {@code None}, and here every axis is known, so its {@code dim is None} guard is never taken and
+   * the store does not run (<a href="https://github.com/wala/ML/issues/1399">wala/ML#1399</a>).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.

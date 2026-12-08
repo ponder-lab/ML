@@ -34,6 +34,7 @@ import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_5_RAGGED_INT32;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_INT32_UNKNOWN_SHAPE;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_NONE_32_FLOAT32;
+import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.UINT_8;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType.FLOAT32;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType.FLOAT64;
@@ -3091,5 +3092,83 @@ public class TestElementwiseOps extends AbstractTensorTest {
         1,
         1,
         Map.of(2, Set.of(TensorType.of(FLOAT_32, 3), new TensorType(FLOAT_32, null))));
+  }
+
+  /**
+   * A {@code sum} over a list holding a tensor and a Python number is a tensor, not the Python
+   * scalar its number alone would give (wala/ML#780).
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1407; once a {@code sum} over tensors is typed, this
+   * reads {@code (2, 3)} of {@code float32}.
+   */
+  @Test
+  public void testSumOfTensorAndNumber()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_sum_mixed_list.py",
+        "f",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE)));
+  }
+
+  /**
+   * A {@code sum} over a list of a float that a tensor is appended to is a tensor (wala/ML#780).
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1407; once a {@code sum} over tensors is typed, this
+   * reads {@code (2)} of {@code float32}.
+   */
+  @Test
+  public void testSumOfNumberAndAppendedTensor()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_sum_mixed_appended.py",
+        "f",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE)));
+  }
+
+  /**
+   * A {@code sum} over a list holding a Python number and a tensor, converted to a tensor, is the
+   * tensor's sum, not a converted scalar (wala/ML#780).
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1407; once a {@code sum} over tensors is typed, this
+   * reads {@code (2, 3)} of {@code float32}.
+   */
+  @Test
+  public void testConvertedSumOfNumberAndTensor()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_sum_mixed_converted.py",
+        "f",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE)));
+  }
+
+  /**
+   * A unary minus over a value that may be a tensor or a Python number is a tensor where the value
+   * is one, not the Python scalar its number alone would give (wala/ML#780).
+   */
+  @Test
+  public void testNegationOfTensorOrNumber()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_negate_mixed.py", "f", 1, 1, Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
+  }
+
+  /**
+   * A unary minus over a conditional expression that nothing else uses is analyzed, where it threw
+   * a {@code ClassCastException} (wala/ML#1406). The call passes the constant {@code True}, so the
+   * conditional's other arm never runs and is cut from the points-to sets, and the negation reads
+   * {@code (2, 3)} of {@code float32} alone (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>). Its dtype read as unknown
+   * while the arm was cut after the analysis alone, as one whose guard only a later fold decides
+   * still is (wala/ML#1406).
+   */
+  @Test
+  public void testNegationOfConditionalExpression()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_negate_conditional.py", "f", 1, 1, Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
   }
 }

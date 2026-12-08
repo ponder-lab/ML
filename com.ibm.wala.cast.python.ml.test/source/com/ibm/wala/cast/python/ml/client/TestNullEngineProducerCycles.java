@@ -234,6 +234,20 @@ public class TestNullEngineProducerCycles extends AbstractTensorTest {
   }
 
   /**
+   * A sum a loop feeds back into itself, of a tensor that reads beside an unknown dtype and a
+   * {@code float32} one, read outside an analysis run (<a
+   * href="https://github.com/wala/ML/issues/1424">wala/ML#1424</a>): {@code (3, 4)} float32, the
+   * program's value.
+   */
+  @Test
+  public void testNarrowedLoopReadDirectly()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    assertEquals(
+        Set.of(TensorType.of(FLOAT_32, 3, 4)),
+        readDirectly("tf2_test_tensor_dtype_narrowing.py", "consume_looped"));
+  }
+
+  /**
    * The same values read inside an analysis run, where the resolver converges the cycles (<a
    * href="https://github.com/wala/ML/issues/1174">wala/ML#1174</a>).
    */
@@ -241,9 +255,10 @@ public class TestNullEngineProducerCycles extends AbstractTensorTest {
   public void testCyclesInsideAnalysis()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
     Map<String, Set<TensorType>> types = readInsideAnalysis();
-    assertEquals(
-        Set.of(TensorType.of(FLOAT_32, 2, 3), TensorType.of(UNKNOWN, 2, 3)),
-        types.get("consume_array"));
+    // The program's value. Deciding `tf.is_tensor` (wala/ML#1415) cuts the cast arm, whose float32
+    // tensor and unknown dtype fed the cycle, and a float list times a float literal no longer
+    // reads as a list or as float32 (wala/ML#1423).
+    assertEquals(Set.of(TENSOR_2_3_FLOAT64), types.get("consume_array"));
     assertEquals(Set.of(TENSOR_2_3_INT32), types.get("consume_recast"));
     assertEquals(Set.of(TENSOR_NONE_3_INT32), types.get("consume_grown"));
     assertEquals(Set.of(TENSOR_2_3_INT32, new TensorType(INT_32, null)), types.get("consume_cast"));

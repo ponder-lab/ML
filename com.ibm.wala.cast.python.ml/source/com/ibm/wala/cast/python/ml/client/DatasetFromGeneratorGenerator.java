@@ -5,6 +5,7 @@ import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.dict;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyCatalogKeys;
 import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
@@ -146,7 +147,7 @@ public class DatasetFromGeneratorGenerator extends DatasetGenerator
             && (asin.concreteType().getReference().equals(tuple)
                 || asin.concreteType().getReference().equals(list))) {
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   builder
                       .getPointerAnalysis()
                       .getPointsToSet(
@@ -193,7 +194,7 @@ public class DatasetFromGeneratorGenerator extends DatasetGenerator
             && (asin.concreteType().getReference().equals(tuple)
                 || asin.concreteType().getReference().equals(list))) {
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   builder
                       .getPointerAnalysis()
                       .getPointsToSet(
@@ -311,7 +312,7 @@ public class DatasetFromGeneratorGenerator extends DatasetGenerator
           // This results in the dataset elements being identified as having any of
           // the types/shapes present in the signature.
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   builder
                       .getPointerAnalysis()
                       .getPointsToSet(
@@ -397,7 +398,7 @@ public class DatasetFromGeneratorGenerator extends DatasetGenerator
             && (asin.concreteType().getReference().equals(tuple)
                 || asin.concreteType().getReference().equals(list))) {
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   builder
                       .getPointerAnalysis()
                       .getPointsToSet(
@@ -440,7 +441,7 @@ public class DatasetFromGeneratorGenerator extends DatasetGenerator
             && (asin.concreteType().getReference().equals(tuple)
                 || asin.concreteType().getReference().equals(list))) {
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   builder
                       .getPointerAnalysis()
                       .getPointsToSet(
@@ -627,7 +628,7 @@ public class DatasetFromGeneratorGenerator extends DatasetGenerator
           // This results in the dataset elements being identified as having any of
           // the dtypes present in the signature.
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   builder
                       .getPointerAnalysis()
                       .getPointsToSet(

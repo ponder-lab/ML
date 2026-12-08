@@ -65,8 +65,8 @@ public class TestFitTFRecordMap extends AbstractTensorTest {
    * A map whose function returns {@code (x, y)} on one call and a tensor of another shape on
    * another, which is the dataset {@code fit} is given: the inputs are that tensor batched, which
    * reading the element where it is a tensor, rather than as the pair's members, gives, and not the
-   * pair's label. The batched {@code x} is imprecision: the analysis cannot tell which call returns
-   * the pair, so the step may take the pair's first member.
+   * pair's label. Each call's flag rules the other return out, so the step does not take the pair's
+   * first member (wala/ML#1256).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws CancelException On analysis cancellation.
@@ -80,7 +80,7 @@ public class TestFitTFRecordMap extends AbstractTensorTest {
         "consume_fit_inputs",
         1,
         1,
-        Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 3), TensorType.of(FLOAT_32, 2, 4))));
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 3))));
   }
 
   /**
@@ -109,9 +109,10 @@ public class TestFitTFRecordMap extends AbstractTensorTest {
   /**
    * A map over a {@code TFRecordDataset} whose function returns {@code (x, y)} on one call and a
    * computed tensor alone on another, the call whose dataset {@code fit} is given: the inputs keep
-   * no {@code y}. They read the batched computed tensor, {@code (2, 3)} at run time, beside the
-   * batched {@code x} of the other call's pair, which the analysis cannot rule out. The record
-   * count is not read, so each batch may also be partial.
+   * no {@code y}. They read the batched computed tensor, {@code (2, 3)} at run time, and not the
+   * batched {@code x} of the other call's pair, since each call's flag rules the other return out
+   * (<a href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>). The record count is not
+   * read, so each batch may also be partial.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws CancelException On analysis cancellation.
@@ -129,9 +130,7 @@ public class TestFitTFRecordMap extends AbstractTensorTest {
             2,
             Set.of(
                 TensorType.of(FLOAT_32, 2, 3),
-                new TensorType(FLOAT_32, asList(new SymbolicDim("?"), new NumericDim(3))),
-                TensorType.of(FLOAT_32, 2, 4),
-                new TensorType(FLOAT_32, asList(new SymbolicDim("?"), new NumericDim(4))))));
+                new TensorType(FLOAT_32, asList(new SymbolicDim("?"), new NumericDim(3))))));
   }
 
   /**
@@ -165,9 +164,10 @@ public class TestFitTFRecordMap extends AbstractTensorTest {
   /**
    * A map over a {@code TFRecordDataset} whose function returns {@code (x, y)} on one call and a
    * computed rank-2 tensor alone on another, the call whose dataset {@code fit} is given: the
-   * inputs read the batched tensor, {@code (2, 2, 3)} at run time, and the batched {@code x} the
-   * step takes from the pair, but no row of the tensor, which the step never takes. The record
-   * count is not read, so each batch may also be partial.
+   * inputs read the batched tensor, {@code (2, 2, 3)} at run time, and neither the batched {@code
+   * x} of the other call's pair, which that call's flag rules out (wala/ML#1256), nor a row of the
+   * tensor, which the step never takes. The record count is not read, so each batch may also be
+   * partial.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws CancelException On analysis cancellation.
@@ -186,8 +186,7 @@ public class TestFitTFRecordMap extends AbstractTensorTest {
             Set.of(
                 TensorType.of(FLOAT_32, 2, 2, 3),
                 new TensorType(
-                    FLOAT_32, asList(new SymbolicDim("?"), new NumericDim(2), new NumericDim(3))),
-                TensorType.of(FLOAT_32, 2, 4),
-                new TensorType(FLOAT_32, asList(new SymbolicDim("?"), new NumericDim(4))))));
+                    FLOAT_32,
+                    asList(new SymbolicDim("?"), new NumericDim(2), new NumericDim(3))))));
   }
 }

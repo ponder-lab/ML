@@ -23,8 +23,9 @@ public class TestDatasetMaybeTupleMember extends AbstractTensorTest {
 
   /**
    * The element of a map whose function returns {@code (x, y)} on one call and a tensor of shape
-   * {@code (3,)} on another: the tensor, beside the pair's members, which are imprecision, since
-   * the analysis cannot tell which call returns the pair.
+   * {@code (3,)} on another: the tensor alone, since the call that returns it passes a flag that
+   * rules the pair's return out (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws CancelException On analysis cancellation.
@@ -32,20 +33,11 @@ public class TestDatasetMaybeTupleMember extends AbstractTensorTest {
    */
   @Test
   public void testMapElement() throws ClassHierarchyException, CancelException, IOException {
-    test(
-        MAP_FILE,
-        "consume_element",
-        1,
-        1,
-        Map.of(
-            2,
-            Set.of(
-                TensorType.of(FLOAT_32, 3), TensorType.of(FLOAT_32, 4), TensorType.of(FLOAT_32))));
+    test(MAP_FILE, "consume_element", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 3))));
   }
 
   /**
-   * Position 0 of the element of that map: a row of the tensor, a scalar, beside the pair's first
-   * member, which is imprecision.
+   * Position 0 of the element of that map: a row of the tensor, a scalar (wala/ML#1256).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws CancelException On analysis cancellation.
@@ -53,12 +45,7 @@ public class TestDatasetMaybeTupleMember extends AbstractTensorTest {
    */
   @Test
   public void testMapMember() throws ClassHierarchyException, CancelException, IOException {
-    test(
-        MAP_FILE,
-        "consume_member",
-        1,
-        1,
-        Map.of(2, Set.of(TensorType.of(FLOAT_32), TensorType.of(FLOAT_32, 4))));
+    test(MAP_FILE, "consume_member", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32))));
   }
 
   /**

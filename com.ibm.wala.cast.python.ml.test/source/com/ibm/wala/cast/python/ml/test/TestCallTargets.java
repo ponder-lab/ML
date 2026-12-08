@@ -11,9 +11,11 @@ import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.ibm.wala.ssa.SSAAbstractInvokeInstruction;
 import com.ibm.wala.ssa.SSAInstruction;
+import com.ibm.wala.util.collections.Pair;
 import java.io.File;
+import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -61,8 +63,8 @@ public class TestCallTargets extends TestPythonMLCallGraphShape {
    */
   private static Set<String> programTargetsIn(String function) {
     Set<String> ret = new TreeSet<>();
-    for (SSAAbstractInvokeInstruction call : callsIn(function).keySet())
-      for (CGNode target : CallTargets.programTargets(builder, callsIn(function).get(call), call))
+    for (Pair<SSAAbstractInvokeInstruction, CGNode> call : callsIn(function))
+      for (CGNode target : CallTargets.programTargets(builder, call.snd, call.fst))
         ret.add(name(target));
     return ret;
   }
@@ -76,22 +78,25 @@ public class TestCallTargets extends TestPythonMLCallGraphShape {
    */
   private static Map<String, Boolean> boundTargetsIn(String function) {
     Map<String, Boolean> ret = new TreeMap<>();
-    Map<SSAAbstractInvokeInstruction, CGNode> calls = callsIn(function);
-    for (SSAAbstractInvokeInstruction call : calls.keySet())
-      CallTargets.parameterBoundTargets(builder, calls.get(call), call)
+    for (Pair<SSAAbstractInvokeInstruction, CGNode> call : callsIn(function))
+      CallTargets.parameterBoundTargets(builder, call.snd, call.fst)
           .forEach((target, bound) -> ret.put(name(target), bound));
     return ret;
   }
 
-  /** The calls in a fixture function's nodes, each with its node. */
-  private static Map<SSAAbstractInvokeInstruction, CGNode> callsIn(String function) {
-    Map<SSAAbstractInvokeInstruction, CGNode> ret = new LinkedHashMap<>();
+  /**
+   * The calls in a fixture function's nodes, each with its node. A function called in several
+   * contexts has a node for each, which may share one IR, so a call is listed once per node.
+   */
+  private static List<Pair<SSAAbstractInvokeInstruction, CGNode>> callsIn(String function) {
+    List<Pair<SSAAbstractInvokeInstruction, CGNode>> ret = new ArrayList<>();
     for (CGNode node : callGraph) {
       // Only program code: an instance-method trampoline is named like the method it forwards to.
       if (!CallTargets.isProgramCode(node) || !name(node).equals(function) || node.getIR() == null)
         continue;
       for (SSAInstruction instruction : node.getIR().getInstructions())
-        if (instruction instanceof SSAAbstractInvokeInstruction call) ret.put(call, node);
+        if (instruction instanceof SSAAbstractInvokeInstruction call)
+          ret.add(Pair.make(call, node));
     }
     assertTrue("`" + function + "` must be in the call graph.", !ret.isEmpty());
     return ret;

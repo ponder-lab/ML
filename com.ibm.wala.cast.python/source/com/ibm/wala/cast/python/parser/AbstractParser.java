@@ -51,8 +51,8 @@ public abstract class AbstractParser {
         "__file__",
         "__name__",
         "abs",
-        "all",
-        "any",
+        // No `all` or `any`: they are builtins with summaries in `BuiltinFunctions`
+        // (wala/ML#1129).
         "bin",
         "bytes",
         "callable",
@@ -92,7 +92,7 @@ public abstract class AbstractParser {
         "reversed",
         "set",
         "super",
-        "tuple",
+        // No `tuple`: it is a builtin with a summary in `BuiltinFunctions` (wala/ML#1129).
         "vars",
 
         // names found in recent IPython

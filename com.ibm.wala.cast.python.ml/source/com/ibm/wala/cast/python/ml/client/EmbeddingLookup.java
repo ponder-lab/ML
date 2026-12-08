@@ -91,6 +91,12 @@ public class EmbeddingLookup extends PassThroughUnaryTensorGenerator {
     ShapeResult idsShapes =
         this.shapeResultOfArgumentValue(
             builder, this.getIndicesParameterPosition(), this.getIndicesParameterName());
+    // Clause 3 (wala/ML#758): an evaluation that consumed a still-converging (⊥) operand
+    // contributes ⊥, so the ascent delivers the resolved shape instead of freezing a transient ⊤
+    // mark; the settled recomputation restores ⊤ when the operand finally resolves nothing. An
+    // operand a loop feeds back is ⊥ when it is first read (wala/ML#1421).
+    if ((paramsShapes.isBottom() || idsShapes.isBottom()) && !isObservationFinal(builder))
+      return ShapeResult.bottom();
     if (paramsShapes.members().isEmpty() || idsShapes.members().isEmpty())
       return ShapeResult.unknown();
 

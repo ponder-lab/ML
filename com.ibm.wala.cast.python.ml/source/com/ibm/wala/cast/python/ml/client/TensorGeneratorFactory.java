@@ -16,6 +16,7 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ADJUST_HUE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ADJUST_SATURATION;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ARGMAX;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ARGMIN;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ARGSORT;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ARRAY_OPS_RESHAPE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ASIN;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ASINH;
@@ -52,6 +53,7 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.CONV2D_TRANSPOSE
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.CONVERT_TO_TENSOR;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.COS;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.COSH;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.CUMSUM;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATASET;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATASET_APPLY_TYPE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATASET_BATCH_TYPE;
@@ -216,6 +218,11 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.RNN_STEP;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.ROUND;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.RSQRT;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SCATTER_ND;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SEGMENT_MAX;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SEGMENT_MEAN;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SEGMENT_MIN;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SEGMENT_PROD;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SEGMENT_SUM;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SEQUENCE_MASK;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SEQUENTIAL_CALL;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SHAPE_OF;
@@ -232,6 +239,7 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SOFTSIGN;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_ADD;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_CATEGORICAL_CROSSENTROPY;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_CATEGORICAL_CROSSENTROPY_CALL;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_DENSE_MATMUL;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_EYE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_FROM_DENSE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_REORDER;
@@ -303,6 +311,7 @@ import com.ibm.wala.cast.python.ml.types.TensorFlowTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
+import com.ibm.wala.cast.python.ml.types.TfSparseTypes;
 import com.ibm.wala.cast.python.ssa.PythonInvokeInstruction;
 import com.ibm.wala.cast.python.ssa.PythonPropertyRead;
 import com.ibm.wala.cast.python.ssa.PythonPropertyWrite;
@@ -768,6 +777,8 @@ public class TensorGeneratorFactory {
       return anchor.makeGenerator(SparseToDense::new, SparseToDense::new);
     if (isType(type, SPARSE_REORDER.getDeclaringClass()))
       return anchor.makeGenerator(SparseReorder::new, SparseReorder::new);
+    if (isType(type, SPARSE_DENSE_MATMUL.getDeclaringClass()))
+      return anchor.makeGenerator(SparseDenseMatMul::new, SparseDenseMatMul::new);
     if (isType(type, SPARSE_EYE.getDeclaringClass()))
       return anchor.makeGenerator(SparseEye::new, SparseEye::new);
 
@@ -1009,6 +1020,16 @@ public class TensorGeneratorFactory {
         || isType(type, UNSORTED_SEGMENT_MAX.getDeclaringClass())
         || isType(type, UNSORTED_SEGMENT_MEAN.getDeclaringClass()))
       return anchor.makeGenerator(UnsortedSegmentReduction::new, UnsortedSegmentReduction::new);
+    if (isType(type, SEGMENT_SUM.getDeclaringClass())
+        || isType(type, SEGMENT_MAX.getDeclaringClass())
+        || isType(type, SEGMENT_MEAN.getDeclaringClass())
+        || isType(type, SEGMENT_MIN.getDeclaringClass())
+        || isType(type, SEGMENT_PROD.getDeclaringClass()))
+      return anchor.makeGenerator(SegmentReduction::new, SegmentReduction::new);
+    if (isType(type, CUMSUM.getDeclaringClass()))
+      return anchor.makeGenerator(Cumsum::new, Cumsum::new);
+    if (isType(type, ARGSORT.getDeclaringClass()))
+      return anchor.makeGenerator(Argsort::new, Argsort::new);
 
     // The keras dataset loaders also dispatch from the allocation-type prelude of the
     // three-argument createManualGenerator overload; these arms serve the declaring-class and
@@ -3432,6 +3453,47 @@ public class TensorGeneratorFactory {
     return true;
   }
 
+  /** How many callers deep {@link #neverRuns} looks for a call that may run. */
+  private static final int NEVER_RUNS_CALLER_DEPTH = 3;
+
+  /**
+   * Whether a call-graph node never runs: every call of it is in a block the branch fold rules out
+   * ({@link TensorGenerator#computeBlockFeasibility}), or in a caller that never runs, within
+   * {@code depth} callers (wala/ML#1417). An edge that no invoke instruction of the caller makes,
+   * such as the call a subscript makes of {@code __getitem__}, or that no call site of the caller
+   * makes, may run, as may a node with no caller, and a node past the depth.
+   *
+   * @param builder The builder.
+   * @param node The node.
+   * @param depth How many callers deep to look.
+   * @return {@code true} iff the node never runs by the above.
+   */
+  private static boolean neverRuns(PropagationCallGraphBuilder builder, CGNode node, int depth) {
+    CallGraph cg = builder.getCallGraph();
+    if (depth == 0 || cg.getPredNodeCount(node) == 0) return false;
+    for (Iterator<CGNode> callers = cg.getPredNodes(node); callers.hasNext(); ) {
+      CGNode caller = callers.next();
+      IR ir = caller.getIR();
+      if (ir == null) return false;
+      Boolean callerNeverRuns = null;
+      Iterator<CallSiteReference> sites = cg.getPossibleSites(caller, node);
+      // An edge with no site of the caller may run, as the engine's dead-node pass reads it.
+      if (!sites.hasNext()) return false;
+      while (sites.hasNext()) {
+        SSAAbstractInvokeInstruction[] calls = ir.getCalls(sites.next());
+        if (calls.length == 0) return false;
+        for (SSAAbstractInvokeInstruction call : calls) {
+          if (Boolean.FALSE.equals(
+              TensorGenerator.computeBlockFeasibility(
+                  builder, caller, ir.getBasicBlockForInstruction(call)))) continue;
+          if (callerNeverRuns == null) callerNeverRuns = neverRuns(builder, caller, depth - 1);
+          if (!callerNeverRuns) return false;
+        }
+      }
+    }
+    return true;
+  }
+
   /** How many property reads {@link #readsNonTensorAttribute} follows toward the receiver. */
   private static final int NON_TENSOR_ATTRIBUTE_READ_HOPS = 4;
 
@@ -3497,6 +3559,19 @@ public class TensorGeneratorFactory {
   private static final String[] TENSOR_LIBRARY_TYPE_ROOTS = {
     "Ltensorflow", "Lkeras", "Lnumpy", "Lscipy"
   };
+
+  /**
+   * Whether a type is in a modeled tensor-library namespace ({@link #TENSOR_LIBRARY_TYPE_ROOTS}).
+   *
+   * @param type The type.
+   * @return {@code true} iff the type's name is a root or lies under one.
+   */
+  private static boolean isInTensorLibrary(TypeReference type) {
+    String name = type.getName().toString();
+    for (String root : TENSOR_LIBRARY_TYPE_ROOTS)
+      if (name.equals(root) || name.startsWith(root + "/")) return true;
+    return false;
+  }
 
   /**
    * Whether a value is the result of a call whose callee is an attribute read on a receiver that
@@ -3743,6 +3818,14 @@ public class TensorGeneratorFactory {
         // internal: a binop over it is sparse-matrix algebra, not a tensor op. Only its dense
         // `dot` product boundary is typed (`SparseMatrixDot`).
         if (allocated.equals(ScipyTypes.SPARSE_MATRIX_TYPE)) continue;
+        // A `tf_sparse` sparse matrix is likewise untyped: a binop over it is the library's own
+        // sparse-matrix algebra, which returns another sparse matrix (wala/ML#1053).
+        if (allocated.equals(TfSparseTypes.SPARSE_MATRIX_TYPE)) continue;
+        // An allocation in a node that never runs, as a call in a store the branch fold rules out
+        // makes, reaches the operand only through an edge the tensor analysis cuts, so the operand
+        // it reaches reads as no tensor there (wala/ML#1417).
+        if (neverRuns(builder, ((AllocationSiteInNode) ik).getNode(), NEVER_RUNS_CALLER_DEPTH))
+          continue;
       }
       if (libraryAllocationsOnly) {
         // Only a tensor value counts. A library object that is not one, such as the class object
@@ -5102,27 +5185,33 @@ public class TensorGeneratorFactory {
       // Specific dispatch entries are checked first; this only fires when
       // nothing in the table matched.
       //
-      // The trampoline lookup is restricted to the `Ltensorflow/` namespace
+      // The trampolines searched are restricted to the `Ltensorflow/` namespace
       // so that `np.argmax(...)` and similar non-TF property reads aren't
       // misclassified even if a future numpy.xml ever introduces an
       // `argmax` class. All candidate constant-string member-names from the
       // points-to set are checked, not just the first, to avoid
       // iteration-order-dependent behavior on multi-candidate sites.
-      for (String propertyName : getPropertyReadMemberNames(source, builder)) {
-        if (!getTensorflowReadDataPropertyNames(builder).contains(propertyName)) continue;
-        final String capturedName = propertyName;
-        final TypeReference capturedFunction = calledFunction;
-        LOGGER.fine(
-            () ->
-                "TensorGeneratorFactory: dispatching `."
-                    + capturedName
-                    + "(...)` (calledFunction="
-                    + capturedFunction
-                    + ") via `read_data`-pattern trampoline-class lookup;"
-                    + " no dispatch-table entry — falling back to generic ⊤-shape /"
-                    + " UNKNOWN-dtype tensor source.");
-        return new ReadDataFallback(source);
-      }
+      //
+      // That restricts the trampoline, not the callee: the match is by member name alone, so a
+      // callee another library's summary models, such as `tf_sparse.eye`, would match `tf.eye`'s
+      // trampoline. The callee must therefore be in a tensor-library namespace too
+      // (wala/ML#1053).
+      if (isInTensorLibrary(calledFunction))
+        for (String propertyName : getPropertyReadMemberNames(source, builder)) {
+          if (!getTensorflowReadDataPropertyNames(builder).contains(propertyName)) continue;
+          final String capturedName = propertyName;
+          final TypeReference capturedFunction = calledFunction;
+          LOGGER.fine(
+              () ->
+                  "TensorGeneratorFactory: dispatching `."
+                      + capturedName
+                      + "(...)` (calledFunction="
+                      + capturedFunction
+                      + ") via `read_data`-pattern trampoline-class lookup;"
+                      + " no dispatch-table entry — falling back to generic ⊤-shape /"
+                      + " UNKNOWN-dtype tensor source.");
+          return new ReadDataFallback(source);
+        }
       throw new IllegalArgumentException(
           "Unknown call: " + calledFunction + " for source: " + describe(source) + ".");
     }

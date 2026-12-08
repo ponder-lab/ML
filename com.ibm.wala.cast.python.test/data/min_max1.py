@@ -38,6 +38,19 @@ def sink_max_starred(v):
     return v
 
 
+def sink_max_generator_expression(v):
+    return v
+
+
+def sink_max_generator(v):
+    return v
+
+
+def lengths(feats):
+    for f in feats:
+        yield len(f)
+
+
 def pick(a, b):
     return max(a, b)
 
@@ -55,3 +68,5 @@ assert sink_max_default(max([], default=9)) == 9
 assert sink_max_key(max([1, -11], key=abs)) == -11
 rest = [8, 2]
 assert sink_max_starred(max(1, *rest)) == 8
+assert sink_max_generator_expression(max(len(f) for f in [[1, 2], [3]])) == 2
+assert sink_max_generator(max(lengths([[4], [5, 6, 7]]))) == 3

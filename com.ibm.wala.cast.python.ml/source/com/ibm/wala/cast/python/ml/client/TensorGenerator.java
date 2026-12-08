@@ -24,12 +24,14 @@ import static com.ibm.wala.cast.python.types.PythonTypes.Root;
 import static com.ibm.wala.cast.python.types.PythonTypes.dict;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyCatalogKeys;
 import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.findAllocationSiteInNode;
 import static com.ibm.wala.cast.python.util.Util.findDefinition;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
 import static com.ibm.wala.cast.python.util.Util.getFunction;
 import static com.ibm.wala.cast.python.util.Util.getReceiverValueNumber;
+import static com.ibm.wala.cast.python.util.Util.isClientOnlyKey;
 import static com.ibm.wala.cast.python.util.Util.isPythonScalarKey;
 import static com.ibm.wala.cast.python.util.Util.onlyKeyWithoutClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.parseIntOrNull;
@@ -46,6 +48,7 @@ import com.ibm.wala.cast.ir.ssa.AstPropertyRead;
 import com.ibm.wala.cast.ir.ssa.AstPropertyWrite;
 import com.ibm.wala.cast.ir.ssa.CAstBinaryOp;
 import com.ibm.wala.cast.ir.ssa.CAstUnaryOp;
+import com.ibm.wala.cast.ir.ssa.EachElementGetInstruction;
 import com.ibm.wala.cast.loader.AstMethod;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.DescriptorKey;
@@ -67,6 +70,7 @@ import com.ibm.wala.cast.python.ssa.PythonInvokeInstruction;
 import com.ibm.wala.cast.python.ssa.PythonPropertyRead;
 import com.ibm.wala.cast.python.ssa.PythonPropertyWrite;
 import com.ibm.wala.cast.python.types.PythonTypes;
+import com.ibm.wala.cast.python.util.ContainerMutations;
 import com.ibm.wala.classLoader.CallSiteReference;
 import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.classLoader.IField;
@@ -88,6 +92,7 @@ import com.ibm.wala.ipa.callgraph.propagation.ReturnValueKey;
 import com.ibm.wala.ipa.callgraph.propagation.StaticFieldKey;
 import com.ibm.wala.shrike.shrikeBT.IBinaryOpInstruction;
 import com.ibm.wala.shrike.shrikeBT.IConditionalBranchInstruction;
+import com.ibm.wala.shrike.shrikeBT.IUnaryOpInstruction;
 import com.ibm.wala.ssa.DefUse;
 import com.ibm.wala.ssa.IR;
 import com.ibm.wala.ssa.ISSABasicBlock;
@@ -130,6 +135,7 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.WeakHashMap;
@@ -654,6 +660,7 @@ public abstract class TensorGenerator implements Cloneable {
     ATTRIBUTE_WRITERS_CACHE.remove(builder);
     METHOD_BODIES_BY_CLASS_PREFIX.remove(builder);
     MAY_RUN_IN_GRAPH_MODE.remove(builder);
+    MAY_RUN_TRACED.remove(builder);
     BLOCK_FEASIBILITIES.remove(builder);
     synchronized (CALLER_FOLDS) {
       CALLER_FOLDS.remove(builder);
@@ -662,6 +669,7 @@ public abstract class TensorGenerator implements Cloneable {
       MANUAL_GENERATORS.remove(builder);
     }
     PASSED_COMPREHENSION_READS.remove(builder);
+    MODULE_FIELD_DTYPES.remove(builder);
     TensorGeneratorFactory.clearDispatches(builder);
     DatasetMapGenerator.clearMappedComponents(builder);
     FlowFromDirectoryGenerator.clearClassAxes(builder);
@@ -1188,7 +1196,7 @@ public abstract class TensorGenerator implements Cloneable {
           // recurse into each value and union the results, mirroring the dict-structured dtype
           // handling (wala/ML#615). See wala/ML#673.
           OrdinalSet<InstanceKey> dictCatalogPts =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   pointerAnalysis.getPointsToSet(
                       ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                           .getPointerKeyForObjectCatalog(asin)));
@@ -1219,14 +1227,17 @@ public abstract class TensorGenerator implements Cloneable {
         if (reference.equals(list) || reference.equals(tuple)) {
           // We have a list of integers that represent the shape.
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   pointerAnalysis.getPointsToSet(
                       ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                           .getPointerKeyForObjectCatalog(asin)));
 
           // We expect the object catalog to contain a list of integers. Each element in the array
-          // correspondences to the set of possible dimensions for that index.
-          int elementCount = integerCatalogSize(objectCatalogPointsToSet);
+          // correspondences to the set of possible dimensions for that index. A list whose length
+          // is not known has a rank that is not known (wala/ML#1404).
+          OptionalInt length = getSequenceLength(builder, asin);
+          if (length.isEmpty()) return null;
+          int elementCount = length.getAsInt();
           if (elementCount == 0) {
             ret.add(Collections.emptyList());
             continue;
@@ -1670,7 +1681,7 @@ public abstract class TensorGenerator implements Cloneable {
   protected static boolean hasUnpositionedElements(
       PropagationCallGraphBuilder builder, AllocationSiteInNode asin) {
     OrdinalSet<InstanceKey> catalog =
-        excludeClientOnlyKeys(
+        excludeClientOnlyCatalogKeys(
             builder
                 .getPointerAnalysis()
                 .getPointsToSet(
@@ -1686,9 +1697,11 @@ public abstract class TensorGenerator implements Cloneable {
 
   /**
    * Counts the integer-indexed entries of an object catalog, ignoring non-integer attribute keys
-   * (see {@link #getFieldIndex}). This is the element count of the underlying list/tuple, used as
-   * the leading dimension; the raw catalog size would be inflated by attribute-name pollution (<a
-   * href="https://github.com/wala/ML/issues/603">wala/ML#603</a>).
+   * (see {@link #getFieldIndex}): the raw catalog size would be inflated by attribute-name
+   * pollution (<a href="https://github.com/wala/ML/issues/603">wala/ML#603</a>). The count is the
+   * underlying list or tuple's length only when {@link #getSequenceLength} knows one (<a
+   * href="https://github.com/wala/ML/issues/1404">wala/ML#1404</a>), so a reader that wants the
+   * length reads that instead.
    *
    * @param objectCatalog The object-catalog points-to set.
    * @return The number of integer-indexed (element) entries.
@@ -1698,6 +1711,56 @@ public abstract class TensorGenerator implements Cloneable {
     for (InstanceKey ik : objectCatalog)
       if (ik instanceof ConstantKey && getFieldIndex((ConstantKey<?>) ik) != null) count++;
     return count;
+  }
+
+  /**
+   * The length of a list or tuple, when the analysis knows it: the number of its constant indices
+   * ({@link #integerCatalogSize}), unless something is appended to it (<a
+   * href="https://github.com/wala/ML/issues/1404">wala/ML#1404</a>). Its appended elements have no
+   * position, so the indices count only those it was written with. Something is appended when the
+   * list's appended contents are not empty, as a comprehension's trampoline and a copy such as
+   * {@code list(x)} fill them, or when a call of {@code append} is made on it ({@link
+   * com.ibm.wala.cast.python.util.ContainerMutations#isAppended}), even of a value whose points-to
+   * set is empty, which adds nothing to those contents. A list an operation or a slice makes keeps
+   * its count: the builder writes its elements at their positions.
+   *
+   * <p>A list the program may change otherwise, by {@code extend}, {@code insert}, a slice
+   * assignment or an unresolved call, keeps its count too. {@link
+   * com.ibm.wala.cast.python.util.ContainerMutations#mayRepositionUnappended} finds those, but it
+   * also finds a literal an operation reads, such as the {@code [1]} of {@code [1] + t}, which no
+   * operation changes.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose pointer analysis models the list.
+   * @param container The list or tuple.
+   * @return The length, or empty when it is not known.
+   */
+  protected static OptionalInt getSequenceLength(
+      PropagationCallGraphBuilder builder, AllocationSiteInNode container) {
+    PointerAnalysis<InstanceKey> pointerAnalysis = builder.getPointerAnalysis();
+    // The appended contents unfiltered: an appended Python scalar of unknown value is an element
+    // too.
+    IField appended =
+        builder
+            .getClassHierarchy()
+            .resolveField(
+                FieldReference.findOrCreate(
+                    Root,
+                    findOrCreateAsciiAtom(
+                        PythonSSAPropagationCallGraphBuilder.LIST_APPEND_CONTENTS_FIELD),
+                    Root));
+    if (appended != null) {
+      OrdinalSet<InstanceKey> contents =
+          pointerAnalysis.getPointsToSet(
+              builder.getPointerKeyForInstanceField(container, appended));
+      if (contents != null && !contents.isEmpty()) return OptionalInt.empty();
+    }
+    if (ContainerMutations.of(builder).isAppended(builder, container)) return OptionalInt.empty();
+    return OptionalInt.of(
+        integerCatalogSize(
+            excludeClientOnlyCatalogKeys(
+                pointerAnalysis.getPointsToSet(
+                    ((AstPointerKeyFactory) builder.getPointerKeyFactory())
+                        .getPointerKeyForObjectCatalog(container)))));
   }
 
   /**
@@ -3808,7 +3871,7 @@ public abstract class TensorGenerator implements Cloneable {
   }
 
   /** The caller-argument mapping is ambiguous: a keyword-bearing call the position cannot cover. */
-  private static final int AMBIGUOUS_ARGUMENT = -1;
+  protected static final int AMBIGUOUS_ARGUMENT = -1;
 
   /**
    * Maps a callee parameter position to the caller-side argument value number.
@@ -4154,11 +4217,11 @@ public abstract class TensorGenerator implements Cloneable {
       }
     }
 
-    // A Python number or bool built by a builtin, `float(n)`, is a scalar; the builtin's summary
-    // allocates nothing the points-to set can hold, so the call is read structurally. So is a
+    // A Python number or bool of unknown value, `float(n)` or an `enumerate` index, is a scalar;
+    // a value reader leaves out what its points-to set holds, so it is read by its type. So is a
     // `str` of unknown value, as a string literal is (wala/ML#1242).
     if (partial == null
-        && (pythonScalarBuiltinDType(builder, node, valueNumber) != null
+        && (pythonScalarDType(builder, node, valueNumber) != null
             || isPythonStringOfUnknownValue(builder, node, valueNumber)))
       return ShapeResult.of(Set.of(emptyList()));
 
@@ -4594,6 +4657,10 @@ public abstract class TensorGenerator implements Cloneable {
    */
   static Boolean computeBlockFeasibility(
       PropagationCallGraphBuilder builder, CGNode node, ISSABasicBlock block) {
+    // A block the call-graph builder deferred, in an arm a guard rules out, added no constraints
+    // (wala/ML#1256).
+    if (builder instanceof PythonSSAPropagationCallGraphBuilder python
+        && python.isDeferred(node, block)) return Boolean.FALSE;
     // Under a phi fold, the fold's cycle break can make the walk's branch folds answer differently
     // than a fresh walk would, so such a verdict is neither read from nor written to the memo.
     if (!PHI_FOLD_ON_STACK.get().isEmpty()) {
@@ -4858,12 +4925,20 @@ public abstract class TensorGenerator implements Cloneable {
                   + ".");
       return null;
     }
+    // A dtype tested for truth, as `if x.dtype:`, is unequal to the zero the branch tests it
+    // against, and every NumPy and TensorFlow dtype is true. The front end compares a condition's
+    // value with zero alone, so no branch compares two dtypes.
     if (!(branch.getOperator() instanceof IConditionalBranchInstruction.Operator)) return null;
+    // The branch tests its condition's truth against zero, and `None` is false, as zero is
+    // (wala/ML#1416). A comparison in the program, `x == 0`, is folded with the binops below,
+    // where `None` equals no number.
+    Object condition = left == NONE ? Integer.valueOf(0) : left;
+    Object zero = right == NONE ? Integer.valueOf(0) : right;
     switch ((IConditionalBranchInstruction.Operator) branch.getOperator()) {
       case EQ:
-        return constantsEqual(left, right);
+        return constantsEqual(condition, zero);
       case NE:
-        return !constantsEqual(left, right);
+        return !constantsEqual(condition, zero);
       default:
         return null;
     }
@@ -5036,7 +5111,7 @@ public abstract class TensorGenerator implements Cloneable {
     if (vn <= 0 || node.getIR() == null || !visited.add(vn)) return null;
     if (env.containsKey(vn)) return env.get(vn);
     SymbolTable st = node.getIR().getSymbolTable();
-    if (st.isConstant(vn)) return st.getConstantValue(vn);
+    if (st.isConstant(vn)) return constantValueOf(st.getConstantValue(vn));
 
     SSAInstruction def = node.getDU().getDef(vn);
 
@@ -5086,9 +5161,15 @@ public abstract class TensorGenerator implements Cloneable {
     if (def instanceof SSABinaryOpInstruction) {
       SSABinaryOpInstruction binop = (SSABinaryOpInstruction) def;
       if (!(binop.getOperator() instanceof CAstBinaryOp)) return null;
+      if (isLoweredLoopTest(node, binop)) return null;
+      // A size read off a static shape whose every axis is known is never `None` (wala/ML#1399).
+      Integer noneTest = resolveNoneTestOfKnownSize(builder, node, binop);
+      if (noneTest != null) return noneTest;
       Object left = resolveComparableConstant(builder, node, binop.getUse(0), env, visited);
       Object right = resolveComparableConstant(builder, node, binop.getUse(1), env, visited);
       if (left == null || right == null) return null;
+      if (left instanceof DTypeConstant || right instanceof DTypeConstant)
+        return compareDTypes(left, right, (CAstBinaryOp) binop.getOperator());
       Boolean outcome;
       switch ((CAstBinaryOp) binop.getOperator()) {
         case EQ:
@@ -5128,6 +5209,13 @@ public abstract class TensorGenerator implements Cloneable {
       if (rank != null) return rank;
     }
 
+    // A dtype predicate `x.dtype` folds to the base's one dtype (wala/ML#1053), so a conversion
+    // guarded by `if x.dtype == np.float64:` is dead for an argument that is never float64.
+    if (def instanceof PythonPropertyRead) {
+      DType dtype = resolveDTypePredicate(builder, node, (PythonPropertyRead) def);
+      if (dtype != null) return new DTypeConstant(dtype);
+    }
+
     // A `len(v)` over a shape vector folds to the vector's common rank, as a rank predicate does:
     // the matrix round trip's guards `if len(tensor.shape) == 0:` and `if len(orig_shape_list) ==
     // 2:` decide when the vector's rank is known, and the infeasible arm otherwise returns the
@@ -5136,6 +5224,19 @@ public abstract class TensorGenerator implements Cloneable {
     if (def instanceof PythonInvokeInstruction invoke) {
       Integer rank = resolveLenOfShapeVector(builder, node, invoke);
       if (rank != null) return rank;
+    }
+
+    // `not xs` of a list that is empty whenever the test runs is `True` (wala/ML#1399), so a guard
+    // `if not xs: return` over a list whose every append is in a dead arm decides.
+    if (def instanceof SSAUnaryOpInstruction not
+        && not.getOpcode() == IUnaryOpInstruction.Operator.NEG
+        && isEmptyListWhenRead(builder, node, not.getUse(0))) return 1;
+
+    // An `isinstance(x, list)` test folds when the objects `x` may be decide it (wala/ML#1053), so
+    // a conversion guarded by it is dead for an argument of another type.
+    if (def instanceof PythonInvokeInstruction invoke) {
+      Integer instance = resolveIsInstance(builder, node, invoke);
+      if (instance != null) return instance;
     }
 
     // A receiver-field read folds when every instance holds the same single constant in the
@@ -5147,15 +5248,24 @@ public abstract class TensorGenerator implements Cloneable {
     }
 
     PointerKey pk = builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, vn);
-    InstanceKey only =
-        onlyKeyWithoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
+    OrdinalSet<InstanceKey> pts = builder.getPointerAnalysis().getPointsToSet(pk);
+    InstanceKey only = onlyKeyWithoutClientOnlyKeys(pts);
     if (only == null) return null;
     // A `@click.option` default decides no guard (wala/ML#971): it is the value of the one
     // invocation that passes no option, not the only binding the command line admits.
     if (PythonSSAPropagationCallGraphBuilder.isClickDefault(only)) return null;
-    if (!(only instanceof ConstantKey)) return null;
-    // The one constant stands for the operand only when every value that reaches it is seen: a
-    // write of a field it reads, a callee's return, or an argument a caller passes for it.
+    // The operand's value: a constant's, or the dtype a token names (wala/ML#1053).
+    Object value;
+    if (only instanceof ConstantKey) {
+      value = pointsToConstantValue(pts, (ConstantKey<?>) only);
+      if (value == null) return null;
+    } else {
+      DType token = dtypeOfToken(builder, only);
+      if (token == null) return null;
+      value = new DTypeConstant(token);
+    }
+    // The one value stands for the operand only when every value that reaches it is seen: a write
+    // of a field it reads, a callee's return, or an argument a caller passes for it.
     if (mayTakeUnseenValue(builder, node, vn, HashSetFactory.make())) {
       LOGGER.fine(
           () ->
@@ -5166,7 +5276,7 @@ public abstract class TensorGenerator implements Cloneable {
                   + " may take a value no points-to set holds; the guard declines.");
       return null;
     }
-    return ((ConstantKey<?>) only).getValue();
+    return value;
   }
 
   /**
@@ -5178,7 +5288,7 @@ public abstract class TensorGenerator implements Cloneable {
    * @return The argument's value number, {@code 0} when the call passes none by keyword, or {@link
    *     #AMBIGUOUS_ARGUMENT} when the call is not one whose keywords can be read.
    */
-  private static int keywordArgument(CGNode callee, int vn, SSAAbstractInvokeInstruction call) {
+  protected static int keywordArgument(CGNode callee, int vn, SSAAbstractInvokeInstruction call) {
     if (!(call instanceof PythonInvokeInstruction pyCall) || pyCall.firstStarredPosition() > 0)
       return AMBIGUOUS_ARGUMENT;
     String[] names = callee.getIR().getLocalNames(0, vn);
@@ -5186,6 +5296,48 @@ public abstract class TensorGenerator implements Cloneable {
     for (String keyword : pyCall.getKeywords())
       for (String name : names) if (keyword.equals(name)) return pyCall.getUse(keyword);
     return 0;
+  }
+
+  /**
+   * Set while the call-graph builder checks a guard that keeps an arm closed (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>): the walk then reads the
+   * points-to sets alone, not the branch folds, which can read shapes.
+   */
+  private static final ThreadLocal<Boolean> GUARD_CHECK_DURING_BUILD =
+      ThreadLocal.withInitial(() -> false);
+
+  /**
+   * Whether a value may take a value no points-to set holds ({@link #mayTakeUnseenValue}), asked by
+   * the call-graph builder of a guard that keeps an arm closed, between solves (<a
+   * href="https://github.com/wala/ML/issues/1256">wala/ML#1256</a>). A callee's every exit counts,
+   * since its guards are not read then.
+   *
+   * @param builder The builder.
+   * @param node The node whose IR defines the value.
+   * @param vn The value.
+   * @return Whether such a value may reach the value.
+   */
+  public static boolean mayTakeUnseenValueDuringBuild(
+      PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    GUARD_CHECK_DURING_BUILD.set(true);
+    try {
+      return mayTakeUnseenValue(builder, node, vn, HashSetFactory.make());
+    } finally {
+      GUARD_CHECK_DURING_BUILD.set(false);
+    }
+  }
+
+  /**
+   * Clears what {@link #mayTakeUnseenValue} reads off the pointer analysis and keeps, for a builder
+   * whose analysis has grown since (wala/ML#1256): its write indexes and its callees' exits.
+   *
+   * @param builder The builder.
+   */
+  public static void clearUnseenValueCaches(PropagationCallGraphBuilder builder) {
+    PROPERTY_WRITE_INDEX.remove(builder);
+    UNSEEN_EXITS.remove(builder);
+    UNSEEN_WRITES.remove(builder);
+    UNSEEN_GLOBAL_WRITES.remove(builder);
   }
 
   /** How many values {@link #mayTakeUnseenValue} reads before it answers that one may be unseen. */
@@ -5205,7 +5357,7 @@ public abstract class TensorGenerator implements Cloneable {
    * @param visited The values already read; grown.
    * @return Whether such a value may reach the value.
    */
-  private static boolean mayTakeUnseenValue(
+  protected static boolean mayTakeUnseenValue(
       PropagationCallGraphBuilder builder,
       CGNode node,
       int vn,
@@ -5430,6 +5582,9 @@ public abstract class TensorGenerator implements Cloneable {
         return true;
       }
       try {
+        // While the call graph is built, the guards are not read: a branch fold can read shapes,
+        // which are not settled then, so every exit counts (wala/ML#1256).
+        if (GUARD_CHECK_DURING_BUILD.get()) return true;
         for (ISSABasicBlock exiting : exits) {
           // A block a constant guard never takes returns nothing; nor does a jump to the exit a
           // constant guard never takes, as the one out of `while True:`, whose target is -1.
@@ -5524,6 +5679,290 @@ public abstract class TensorGenerator implements Cloneable {
     return excludeClientOnlyKeys(
             pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, vn)))
         .isEmpty();
+  }
+
+  /**
+   * A dtype as the branch fold compares it: the dtype of an array or tensor ({@link
+   * #resolveDTypePredicate}) or the one a token names ({@link #dtypeOfToken}). It equals no other
+   * kind of constant, and {@link #compareDTypes} decides a comparison over it.
+   *
+   * @param dtype The dtype.
+   */
+  private record DTypeConstant(DType dtype) {}
+
+  /**
+   * Resolves a dtype predicate operand, {@code x.dtype}, to the base's one dtype (wala/ML#1053),
+   * read through the engine as {@link #resolveRankPredicate} reads a rank.
+   *
+   * <p>Declines (returns {@code null}) when the base may have more than one creator ({@link
+   * TensorGeneratorFactory#mayHaveSeveralCreators}), since the generator reads only the first one;
+   * when the read is empty, which is the engine's interim ⊥ or no tensor; and unless the read holds
+   * one known dtype.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for dtype resolution.
+   * @param node The {@link CGNode} whose IR defines the operand.
+   * @param read The {@code dtype} property read.
+   * @return The base's dtype, or {@code null} when the operand is not a dtype predicate or the
+   *     base's dtype is not one known dtype.
+   */
+  private static DType resolveDTypePredicate(
+      PropagationCallGraphBuilder builder, CGNode node, PythonPropertyRead read) {
+    if (!"dtype".equals(resolvePropertyName(builder, node, read))) return null;
+    return dtypeOfValue(builder, node, read.getObjectRef());
+  }
+
+  /**
+   * The one known dtype of a value, for {@link #resolveDTypePredicate}. A φ's is the dtype its
+   * feasible arms agree on, so a value an earlier guard decides is not converted, as {@code x}
+   * after {@code if isinstance(x, list): x = np.array(x)} for an array, keeps its argument's dtype.
+   * Any other value's is its creator's.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for dtype resolution.
+   * @param node The {@link CGNode} whose IR defines the value.
+   * @param vn The value number.
+   * @return The dtype, or {@code null} when the value has no one known dtype.
+   */
+  private static DType dtypeOfValue(PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    if (node.getDU().getDef(vn) instanceof SSAPhiInstruction phi) {
+      Pair<CGNode, Integer> frame = Pair.make(node, vn);
+      Set<Pair<CGNode, Integer>> onStack = PHI_FOLD_ON_STACK.get();
+      if (!onStack.add(frame)) {
+        FOLD_REENTRIES.get()[0]++;
+        noteGuardDecision();
+        return null;
+      }
+      try {
+        DType agreed = null;
+        for (int i = 0; i < phi.getNumberOfUses(); i++) {
+          if (Boolean.FALSE.equals(computePhiArmFeasibility(builder, node, phi, i))) continue;
+          DType arm = dtypeOfValue(builder, node, phi.getUse(i));
+          if (arm == null || (agreed != null && agreed != arm)) return null;
+          agreed = arm;
+        }
+        return agreed;
+      } finally {
+        onStack.remove(frame);
+      }
+    }
+    // Under the engine only, as the len fold: the creator's generator walks to the callers, whose
+    // reachable blocks evaluate their guards, and those may ask this fold again.
+    if (WorklistTypeResolver.active(builder) == null) return null;
+    PointerKey basePK = builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, vn);
+    if (builder.getPropagationSystem().isImplicit(basePK)) return null;
+    PointsToSetVariable baseVar = builder.getPropagationSystem().findOrCreatePointsToSet(basePK);
+    if (TensorGeneratorFactory.mayHaveSeveralCreators(baseVar, builder)) return null;
+    // A re-entry has no answer yet, and declines as the len fold's does (RANK_FOLDS_REENTERED).
+    Pair<CGNode, Integer> frame = Pair.make(node, vn);
+    Set<Pair<CGNode, Integer>> inProgress = RANK_FOLDS_IN_PROGRESS.get();
+    if (inProgress.contains(frame)) {
+      RANK_FOLDS_REENTERED.get().add(frame);
+      FOLD_REENTRIES.get()[0]++;
+      noteGuardDecision();
+      if (!isObservationFinal(builder)) INTERIM_GUARD_DECLINES.get()[0]++;
+      return null;
+    }
+    inProgress.add(frame);
+    Set<DType> dtypes;
+    try {
+      TensorGenerator generator = TensorGeneratorFactory.getGenerator(baseVar, builder);
+      if (generator == null) return null;
+      dtypes = memoizedDTypes(builder, generator);
+    } catch (RuntimeException e) {
+      LOGGER.fine(
+          () ->
+              "Dtype fold of vn "
+                  + vn
+                  + " in "
+                  + describe(node)
+                  + " declined on "
+                  + e.getClass().getSimpleName()
+                  + ".");
+      return null;
+    } finally {
+      inProgress.remove(frame);
+      RANK_FOLDS_REENTERED.get().remove(frame);
+    }
+    if (dtypes == null) return null;
+    if (dtypes.isEmpty()) {
+      // An interim ⊥ defers the evaluating query to the settlement pass, as a rank read's does.
+      if (!isObservationFinal(builder)) INTERIM_GUARD_DECLINES.get()[0]++;
+      return null;
+    }
+    if (dtypes.size() != 1) return null;
+    DType only = dtypes.iterator().next();
+    return only == UNKNOWN ? null : only;
+  }
+
+  /**
+   * The dtype a dtype token names: the object a TensorFlow or NumPy dtype field holds ({@link
+   * #dtypeOfModuleField}), or a NumPy scalar type ({@link NumpyTypes#SCALAR_TYPE_TO_DTYPE}).
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose pointer analysis holds the fields.
+   * @param token The value.
+   * @return The dtype, or {@code null} when the value is no such token.
+   */
+  private static DType dtypeOfToken(PropagationCallGraphBuilder builder, InstanceKey token) {
+    DType field = dtypeOfModuleField(builder, token);
+    if (field != null) return field;
+    return NumpyTypes.SCALAR_TYPE_TO_DTYPE.get(token.concreteType().getReference());
+  }
+
+  /** The type the {@code isinstance} builtin's summary is declared on. */
+  private static final String ISINSTANCE_BUILTIN_TYPE_NAME = "Lwala/builtin/isinstance";
+
+  /**
+   * The classes an {@code isinstance} test is decided against, by the type of the class object: the
+   * {@code list}, {@code tuple} and {@code dict} builtins and NumPy's {@code ndarray}, each to the
+   * type of its instances.
+   */
+  private static final Map<String, TypeReference> INSTANCE_TYPE_OF_CLASS =
+      Map.of(
+          "Lwala/builtin/list", PythonTypes.list,
+          "Lwala/builtin/tuple", PythonTypes.tuple,
+          "Lwala/builtin/dict", PythonTypes.dict,
+          "Lnumpy/ndarray_constructor", NumpyTypes.NDARRAY_TYPE);
+
+  /**
+   * Resolves an {@code isinstance(x, C)} call to {@code 1} or {@code 0} when the objects {@code x}
+   * may be decide it (wala/ML#1053), so a conversion guarded by {@code if isinstance(x, list):} is
+   * dead for an argument that is an array.
+   *
+   * <p>{@code C} must be one class of {@link #INSTANCE_TYPE_OF_CLASS}, and each object {@code x}
+   * may be must be of a type no program class can extend: a list, tuple, dict, NumPy array,
+   * constant or Python scalar of unknown value. A φ's objects are its feasible arms'. The test
+   * holds when every object is of {@code C}'s instance type, and fails when none is. A value or φ
+   * arm whose points-to set is empty, as the value of a call nothing models, declines, since a
+   * verdict read from the other arms' objects would cut the arm that value takes. An object a
+   * nonempty points-to set does not hold is not seen, so where one may reach {@code x} beside the
+   * objects it holds, the outcome is read from those objects alone.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose call graph resolves the call.
+   * @param node The {@link CGNode} whose IR holds the call.
+   * @param invoke The call.
+   * @return {@code 1} or {@code 0}, or {@code null} when the call is not such a test or the objects
+   *     do not decide it.
+   */
+  private static Integer resolveIsInstance(
+      PropagationCallGraphBuilder builder, CGNode node, PythonInvokeInstruction invoke) {
+    // Exactly `isinstance(x, C)`: the callable plus two positional arguments.
+    if (invoke.getNumberOfUses() != 3) return null;
+    Set<CGNode> targets = builder.getCallGraph().getPossibleTargets(node, invoke.getCallSite());
+    if (targets.isEmpty()) return null;
+    for (CGNode target : targets)
+      if (!ISINSTANCE_BUILTIN_TYPE_NAME.equals(
+          target.getMethod().getDeclaringClass().getReference().getName().toString())) return null;
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    InstanceKey classObject =
+        onlyKeyWithoutClientOnlyKeys(
+            pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, invoke.getUse(2))));
+    if (classObject == null) return null;
+    TypeReference instanceType =
+        INSTANCE_TYPE_OF_CLASS.get(classObject.concreteType().getReference().getName().toString());
+    if (instanceType == null) return null;
+    Set<InstanceKey> objects = HashSetFactory.make();
+    if (!feasibleObjects(builder, node, invoke.getUse(1), objects) || objects.isEmpty())
+      return null;
+    boolean all = true;
+    boolean none = true;
+    for (InstanceKey object : objects) {
+      // A constant and a scalar's type-level key are of no class an instance of which is tested.
+      TypeReference type =
+          object instanceof ConstantKey || isPythonScalarKey(object)
+              ? null
+              : object.concreteType().getReference();
+      if (type != null && !INSTANCE_TYPE_OF_CLASS.containsValue(type)) return null;
+      if (instanceType.equals(type)) none = false;
+      else all = false;
+    }
+    Integer outcome = all ? Integer.valueOf(1) : none ? Integer.valueOf(0) : null;
+    LOGGER.fine(
+        () ->
+            "The isinstance fold in "
+                + describe(node)
+                + " reads "
+                + objects.size()
+                + " objects against "
+                + instanceType
+                + ": "
+                + outcome
+                + ".");
+    return outcome;
+  }
+
+  /**
+   * Gathers the objects a value may be, for {@link #resolveIsInstance}: a φ's are its feasible
+   * arms', and any other value's its points-to set's.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose pointer analysis holds the sets.
+   * @param node The {@link CGNode} whose IR defines the value.
+   * @param vn The value number.
+   * @param objects The objects gathered; grown.
+   * @return {@code false} when the objects are not known: a φ's arms re-enter the guard being
+   *     decided, or a value's points-to set is empty.
+   */
+  private static boolean feasibleObjects(
+      PropagationCallGraphBuilder builder, CGNode node, int vn, Set<InstanceKey> objects) {
+    if (node.getDU().getDef(vn) instanceof SSAPhiInstruction phi) {
+      Pair<CGNode, Integer> frame = Pair.make(node, vn);
+      Set<Pair<CGNode, Integer>> onStack = PHI_FOLD_ON_STACK.get();
+      if (!onStack.add(frame)) {
+        FOLD_REENTRIES.get()[0]++;
+        noteGuardDecision();
+        return false;
+      }
+      try {
+        for (int i = 0; i < phi.getNumberOfUses(); i++) {
+          if (Boolean.FALSE.equals(computePhiArmFeasibility(builder, node, phi, i))) continue;
+          if (!feasibleObjects(builder, node, phi.getUse(i), objects)) return false;
+        }
+        return true;
+      } finally {
+        onStack.remove(frame);
+      }
+    }
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    // An empty set holds no object the value may be, as for the value of a call nothing models. A
+    // scalar constant and a scalar's type-level key are objects the value may be, a number, bool or
+    // string, which no other client-only key is: a value reader leaves them out, but a verdict read
+    // without them would cut the arm the scalar takes.
+    boolean any = false;
+    for (InstanceKey object :
+        pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, vn))) {
+      if (!(object instanceof ConstantKey) && !isPythonScalarKey(object) && isClientOnlyKey(object))
+        continue;
+      objects.add(object);
+      any = true;
+    }
+    return any;
+  }
+
+  /**
+   * Decides a comparison one of whose operands is a {@link DTypeConstant}, or declines with {@code
+   * null}. An array's or tensor's dtype compares equal to a token of the same dtype, NumPy's or
+   * TensorFlow's, and unequal to one of another. The front end lowers {@code is} as {@code ==} and
+   * {@code is not} as {@code !=}, and {@code x.dtype is np.float64} is never true, so only an
+   * outcome both operators share is decided: two different dtypes are neither equal nor the same
+   * object. Two equal dtypes, a dtype beside another kind of constant (such as a string naming it),
+   * and any other operator decline.
+   *
+   * @param left The left operand.
+   * @param right The right operand.
+   * @param operator The comparison.
+   * @return {@code 1} or {@code 0} for a decided comparison, or {@code null}.
+   */
+  private static Integer compareDTypes(Object left, Object right, CAstBinaryOp operator) {
+    if (!(left instanceof DTypeConstant l) || !(right instanceof DTypeConstant r)) return null;
+    if (l.dtype() == r.dtype()) return null;
+    switch (operator) {
+      case EQ:
+      case STRICT_EQ:
+        return 0;
+      case NE:
+      case STRICT_NE:
+        return 1;
+      default:
+        return null;
+    }
   }
 
   /**
@@ -5807,61 +6246,8 @@ public abstract class TensorGenerator implements Cloneable {
                   + " has no shape-vector operand.");
       return null;
     }
-    // The fold is computed per evaluation, never joined: a guard whose vector is read through a
-    // descent into the guard's own function (a layer loop whose layers share one instance key)
-    // re-enters the fold, and the re-entry has no answer yet. During the fixpoint it is an interim
-    // decline whether or not the engine saw a cycle (RANK_FOLDS_REENTERED): the descent that asked
-    // defers and is registered for the settled recomputation, the dead arm contributes nothing to
-    // the vector's own read, and the fold decides from the live members, the least fixpoint the
-    // resolver computes from ⊥ everywhere else. At the settlement pass it stays interim, the
-    // recomputation's ⊥ never replacing a non-⊥ settled value; on the null-engine path it is a
-    // plain decline, both arms standing. A joined query was measured to freeze one evaluation's
-    // unknown for good; a re-entry read as final during the fixpoint was measured to leave three
-    // contexts of a transformer stack undecided, and one read as final at settlement to widen the
-    // exact values the fixpoint had reached.
-    Pair<CGNode, Integer> frame = Pair.make(node, argVn);
-    Set<Pair<CGNode, Integer>> inProgress = RANK_FOLDS_IN_PROGRESS.get();
-    if (inProgress.contains(frame)) {
-      RANK_FOLDS_REENTERED.get().add(frame);
-      FOLD_REENTRIES.get()[0]++;
-      noteGuardDecision();
-      if (!isObservationFinal(builder)) INTERIM_GUARD_DECLINES.get()[0]++;
-      LOGGER.fine(
-          () -> "The len fold of vn " + argVn + " in " + describe(node) + " re-entered itself.");
-      return null;
-    }
-    inProgress.add(frame);
-    ShapeResult shapes;
-    try {
-      shapes = new ShapeVectorReader(node).getShapeResultOfShapeVector(builder, node, argVn);
-    } catch (RuntimeException e) {
-      return null;
-    } finally {
-      inProgress.remove(frame);
-      RANK_FOLDS_REENTERED.get().remove(frame);
-    }
-    if (recordInterimGuardDecline(builder, shapes)) {
-      LOGGER.fine(
-          () ->
-              "The len fold of vn "
-                  + argVn
-                  + " in "
-                  + describe(node)
-                  + " read a converging vector.");
-      return null;
-    }
-    if (shapes.hasUnknown() || shapes.members().isEmpty()) {
-      LOGGER.fine(
-          () ->
-              "The len fold of vn "
-                  + argVn
-                  + " in "
-                  + describe(node)
-                  + " declines on "
-                  + shapes
-                  + ".");
-      return null;
-    }
+    ShapeResult shapes = readShapeVectorForFold(builder, node, argVn, "len");
+    if (shapes == null) return null;
     Integer rank = null;
     for (List<Dimension<?>> member : shapes.members()) {
       if (member == null) return null;
@@ -5890,6 +6276,510 @@ public abstract class TensorGenerator implements Cloneable {
                 + folded
                 + " (wala/ML#1020).");
     return rank;
+  }
+
+  /**
+   * Resolves a test of a value against {@code None}, {@code x is None}, {@code x is not None} or
+   * their {@code ==} forms, where the value is a size read off a static shape whose every axis is
+   * known ({@link #isKnownStaticSize}): such a size is a Python integer, so the test is {@code
+   * False}, or {@code True} when negated (<a
+   * href="https://github.com/wala/ML/issues/1399">wala/ML#1399</a>). A {@code get_shape_list}
+   * utility collects the axes this test finds {@code None} and stores {@code tf.shape} elements at
+   * them, so a fold here keeps the store from running where no axis is {@code None}.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and shape lookup.
+   * @param node The {@link CGNode} whose IR contains the comparison.
+   * @param binop The comparison.
+   * @return {@code 1} or {@code 0} for the test's outcome, or {@code null} when the comparison is
+   *     not a test of such a size against {@code None}.
+   */
+  private static Integer resolveNoneTestOfKnownSize(
+      PropagationCallGraphBuilder builder, CGNode node, SSABinaryOpInstruction binop) {
+    boolean equal;
+    switch ((CAstBinaryOp) binop.getOperator()) {
+      case EQ:
+      case STRICT_EQ:
+        equal = true;
+        break;
+      case NE:
+      case STRICT_NE:
+        equal = false;
+        break;
+      default:
+        return null;
+    }
+    SymbolTable st = node.getIR().getSymbolTable();
+    int size;
+    if (st.isNullConstant(binop.getUse(1))) size = binop.getUse(0);
+    else if (st.isNullConstant(binop.getUse(0))) size = binop.getUse(1);
+    else return null;
+    if (binop.iIndex() < 0) return null;
+    ISSABasicBlock test = node.getIR().getControlFlowGraph().getBlockForInstruction(binop.iIndex());
+    if (!isKnownStaticSize(builder, node, size, test)) return null;
+    LOGGER.fine(
+        () ->
+            "Folded a None test of the known size vn "
+                + size
+                + " in "
+                + describe(node)
+                + " (wala/ML#1399).");
+    return equal ? 0 : 1;
+  }
+
+  /**
+   * Whether a value is an element of a static shape's list whose every axis is known, so that it is
+   * a Python integer (wala/ML#1399). The value is the element a loop takes, {@code for dim in
+   * shape} or {@code for i, dim in enumerate(shape)}, of a list {@code shape} this node reads off a
+   * tensor, {@code t.shape} or {@code t.shape.as_list()}. Every member of the list's shape-vector
+   * read must have every axis a {@link NumericDim}: an axis that is {@link TensorType.DynamicDim}
+   * is {@code None} at run time, and one that is otherwise unknown carries no evidence either way.
+   *
+   * <p>The list is the program's own, so it may hold what the program stores in it. A store into it
+   * in this node, a call of one of its methods, or a call it is passed to must come only after the
+   * test, or store a value that holds no {@code None} ({@link #mayStoreNone}). The list read off a
+   * tensor is new on each read, so only this node holds it until it is passed on.
+   *
+   * <p>Not in a node that may run traced ({@link PythonTensorAnalysisEngine#mayRunTraced}): a
+   * traced function may see {@code None} on an axis a call gives a size, as one with an {@code
+   * input_signature} does (<a href="https://github.com/wala/ML/issues/915">wala/ML#915</a>), and
+   * the shape read there gives the call's size. Under the engine only, as the {@code len} fold
+   * reads its vector ({@link #resolveLenOfShapeVector}).
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and shape lookup.
+   * @param node The {@link CGNode} whose IR defines the value.
+   * @param vn The value.
+   * @param test The block of the test of the value.
+   * @return {@code true} iff the value is such an element.
+   */
+  private static boolean isKnownStaticSize(
+      PropagationCallGraphBuilder builder, CGNode node, int vn, ISSABasicBlock test) {
+    if (WorklistTypeResolver.active(builder) == null
+        || MAY_RUN_TRACED
+            .computeIfAbsent(builder, PythonTensorAnalysisEngine::mayRunTraced)
+            .contains(node)) return false;
+    DefUse du = node.getDU();
+    SymbolTable st = node.getIR().getSymbolTable();
+    SSAInstruction def = du.getDef(vn);
+    int list;
+    if (def instanceof PythonPropertyRead read) {
+      // `for i, dim in enumerate(shape)`: the element is field 1 of the pair the loop takes.
+      if (!st.isConstant(read.getMemberRef())
+          || !(st.getConstantValue(read.getMemberRef()) instanceof Number member)
+          || member.doubleValue() != 1) return false;
+      int enumerated = iteratedValue(builder, node, du.getDef(read.getObjectRef()));
+      if (enumerated <= 0
+          || !(du.getDef(enumerated) instanceof PythonInvokeInstruction enumerate)
+          || enumerate.getNumberOfUses() != 2
+          || !callsOnlyBuiltin(builder, node, enumerate, PythonTypes.ENUMERATE_BUILTIN))
+        return false;
+      list = enumerate.getUse(1);
+    } else list = iteratedValue(builder, node, def); // `for dim in shape`.
+    if (list <= 0
+        || !isStaticShapeListRead(builder, node, list)
+        || mayStoreNone(builder, node, list, test)) return false;
+    ShapeResult shapes = readShapeVectorForFold(builder, node, list, "None-test");
+    if (shapes == null) return false;
+    for (List<Dimension<?>> member : shapes.members()) {
+      if (member == null) return false;
+      for (Dimension<?> dim : member) if (!(dim instanceof NumericDim)) return false;
+    }
+    LOGGER.fine(
+        () ->
+            "The list vn "
+                + list
+                + " in "
+                + describe(node)
+                + " reads as "
+                + shapes
+                + ", every axis known (wala/ML#1399).");
+    return true;
+  }
+
+  /**
+   * Per builder, the nodes that may run traced ({@link PythonTensorAnalysisEngine#mayRunTraced}).
+   * The values hold the builder's nodes, which keep the weak key reachable, so {@link #clearCaches}
+   * removes the entry.
+   */
+  private static final Map<PropagationCallGraphBuilder, Set<CGNode>> MAY_RUN_TRACED =
+      Collections.synchronizedMap(new WeakHashMap<>());
+
+  /**
+   * The list a loop iterates, when a value is the element a loop takes: {@code next} of the
+   * iterator {@code iter} makes of the list.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose call graph resolves the calls.
+   * @param node The {@link CGNode} whose IR holds the instruction.
+   * @param def The instruction defining the element, or {@code null}.
+   * @return The list's value number, or {@code -1} when {@code def} is not such a {@code next}.
+   */
+  private static int iteratedValue(
+      PropagationCallGraphBuilder builder, CGNode node, SSAInstruction def) {
+    if (!(def instanceof PythonInvokeInstruction next)
+        || next.getNumberOfUses() != 2
+        || !callsOnlyBuiltin(builder, node, next, PythonTypes.NEXT_BUILTIN)
+        || !(node.getDU().getDef(next.getUse(1)) instanceof PythonInvokeInstruction iter)
+        || iter.getNumberOfUses() != 2
+        || !callsOnlyBuiltin(builder, node, iter, PythonTypes.ITER_BUILTIN)) return -1;
+    return iter.getUse(1);
+  }
+
+  /**
+   * Whether every target of a call is the given builtin.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose call graph resolves the call.
+   * @param node The caller.
+   * @param call The call.
+   * @param builtin The builtin's type.
+   * @return Whether the call has targets and each is the builtin.
+   */
+  private static boolean callsOnlyBuiltin(
+      PropagationCallGraphBuilder builder,
+      CGNode node,
+      SSAAbstractInvokeInstruction call,
+      TypeReference builtin) {
+    Set<CGNode> targets = builder.getCallGraph().getPossibleTargets(node, call.getCallSite());
+    return !targets.isEmpty()
+        && targets.stream()
+            .allMatch(t -> t.getMethod().getDeclaringClass().getReference().equals(builtin));
+  }
+
+  /**
+   * Whether a value is a static shape this node reads off a tensor: its {@code shape} attribute, a
+   * call of its {@code get_shape()}, or an {@code as_list()} call on either.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose call graph resolves the calls.
+   * @param node The {@link CGNode} whose IR defines the value.
+   * @param vn The value.
+   * @return {@code true} iff the value is such a read.
+   */
+  private static boolean isStaticShapeListRead(
+      PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    SSAInstruction def = node.getDU().getDef(vn);
+    if (staticShapeReadReceiver(builder, node, def) > 0) return true;
+    if (!(def instanceof PythonInvokeInstruction call)
+        || call.getNumberOfUses() != 1
+        || !(node.getDU().getDef(call.getUse(0)) instanceof PythonPropertyRead method))
+      return false;
+    SymbolTable st = node.getIR().getSymbolTable();
+    return st.isStringConstant(method.getMemberRef())
+        && "as_list".equals(st.getStringValue(method.getMemberRef()))
+        && staticShapeReadReceiver(builder, node, node.getDU().getDef(method.getObjectRef())) > 0;
+  }
+
+  /**
+   * Whether this node may store {@code None} into a list before a test reads it: a use of the list
+   * from which the test may be reached, other than a read, a truth test, {@code enumerate}, {@code
+   * iter}, {@code len} or a return, and other than a store, or a call of one of the methods {@link
+   * #LIST_METHOD_STORES} names, whose stored values may not be {@code None}. A value may be {@code
+   * None} unless its points-to set is non-empty and holds no {@code None} constant. A method that
+   * stores an iterable's elements, as {@code extend} does, is not read: its argument's points-to
+   * set says nothing of the elements.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose pointer analysis reads the values.
+   * @param node The {@link CGNode} whose IR holds the list.
+   * @param list The list's value number.
+   * @param test The block of the test.
+   * @return {@code true} unless every use of the list is one of those.
+   */
+  private static boolean mayStoreNone(
+      PropagationCallGraphBuilder builder, CGNode node, int list, ISSABasicBlock test) {
+    DefUse du = node.getDU();
+    SymbolTable st = node.getIR().getSymbolTable();
+    SSACFG cfg = node.getIR().getControlFlowGraph();
+    for (Iterator<SSAInstruction> uses = du.getUses(list); uses.hasNext(); ) {
+      SSAInstruction use = uses.next();
+      if (use.iIndex() >= 0 && !reaches(cfg, cfg.getBlockForInstruction(use.iIndex()), test))
+        continue; // It runs only after the test.
+      if (use instanceof PythonPropertyWrite write) {
+        if (write.getObjectRef() == list && write.getValue() != list) {
+          if (mayBeNone(builder, node, write.getValue())) return true;
+          continue;
+        }
+        return true;
+      }
+      if (use instanceof PythonPropertyRead read && read.getObjectRef() == list) {
+        if (!st.isStringConstant(read.getMemberRef())) continue; // A subscript.
+        // A method of the list: each call of it stores nothing that may be `None`.
+        Set<Integer> stored = LIST_METHOD_STORES.get(st.getStringValue(read.getMemberRef()));
+        if (stored == null) return true;
+        for (Iterator<SSAInstruction> calls = du.getUses(read.getDef()); calls.hasNext(); ) {
+          if (!(calls.next() instanceof PythonInvokeInstruction call)
+              || call.getUse(0) != read.getDef()
+              || !call.getKeywords().isEmpty()
+              || call.firstStarredPosition() > 0) return true;
+          for (int position : stored)
+            if (position >= call.getNumberOfUses()
+                || mayBeNone(builder, node, call.getUse(position))) return true;
+        }
+        continue;
+      }
+      if (use instanceof EachElementGetInstruction
+          || use instanceof SSAReturnInstruction
+          || use instanceof SSAUnaryOpInstruction
+          || use instanceof SSAConditionalBranchInstruction) continue;
+      if (use instanceof PythonInvokeInstruction call
+          && call.getUse(0) != list
+          && (callsOnlyBuiltin(builder, node, call, PythonTypes.ENUMERATE_BUILTIN)
+              || callsOnlyBuiltin(builder, node, call, PythonTypes.ITER_BUILTIN)
+              || LEN_BUILTIN_TYPE_NAME.equals(builtinName(builder, node, call)))) continue;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * The methods of a list {@link #mayStoreNone} reads, each with the positions of the call's uses
+   * whose values it stores: {@code append(v)} and {@code insert(i, v)} store {@code v}, and the
+   * others store nothing.
+   */
+  private static final Map<String, Set<Integer>> LIST_METHOD_STORES =
+      Map.ofEntries(
+          Map.entry("append", Set.of(1)),
+          Map.entry("insert", Set.of(2)),
+          Map.entry("pop", Set.of()),
+          Map.entry("remove", Set.of()),
+          Map.entry("sort", Set.of()),
+          Map.entry("reverse", Set.of()),
+          Map.entry("index", Set.of()),
+          Map.entry("count", Set.of()),
+          Map.entry("copy", Set.of()),
+          Map.entry("clear", Set.of()));
+
+  /**
+   * Whether a block may run before another: a path of the control-flow graph's edges leads from the
+   * one to the other, or they are the same block.
+   *
+   * @param cfg The control-flow graph.
+   * @param from The first block.
+   * @param to The second block.
+   * @return {@code true} iff {@code to} is reachable from {@code from}.
+   */
+  private static boolean reaches(SSACFG cfg, ISSABasicBlock from, ISSABasicBlock to) {
+    Set<ISSABasicBlock> seen = HashSetFactory.make();
+    Deque<ISSABasicBlock> work = new ArrayDeque<>();
+    work.push(from);
+    while (!work.isEmpty()) {
+      ISSABasicBlock block = work.pop();
+      if (block.equals(to)) return true;
+      if (!seen.add(block)) continue;
+      for (ISSABasicBlock successor : Iterator2Iterable.make(cfg.getSuccNodes(block)))
+        work.push(successor);
+    }
+    return false;
+  }
+
+  /**
+   * The type name of a call's one target, or {@code null} when it has none or several.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose call graph resolves the call.
+   * @param node The caller.
+   * @param call The call.
+   * @return The name, or {@code null}.
+   */
+  private static String builtinName(
+      PropagationCallGraphBuilder builder, CGNode node, SSAAbstractInvokeInstruction call) {
+    Set<CGNode> targets = builder.getCallGraph().getPossibleTargets(node, call.getCallSite());
+    return targets.size() == 1
+        ? targets
+            .iterator()
+            .next()
+            .getMethod()
+            .getDeclaringClass()
+            .getReference()
+            .getName()
+            .toString()
+        : null;
+  }
+
+  /**
+   * Whether a value may be {@code None}: its points-to set is empty, or holds the {@code None}
+   * constant.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose pointer analysis reads the value.
+   * @param node The {@link CGNode} whose IR defines the value.
+   * @param vn The value.
+   * @return {@code true} unless the value's points-to set is non-empty and holds no {@code None}.
+   */
+  private static boolean mayBeNone(PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    if (vn <= 0 || node.getIR().getSymbolTable().isNullConstant(vn)) return true;
+    if (node.getIR().getSymbolTable().isConstant(vn)) return false;
+    OrdinalSet<InstanceKey> pts =
+        builder
+            .getPointerAnalysis()
+            .getPointsToSet(
+                builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, vn));
+    if (pts.isEmpty()) return true;
+    for (InstanceKey key : pts)
+      if (PythonSSAPropagationCallGraphBuilder.isNoneConstant(key)) return true;
+    return false;
+  }
+
+  /**
+   * The lists whose emptiness {@link #isEmptyListWhenRead} is deciding on this thread: a list whose
+   * every append is guarded by a test of the list itself is not decided.
+   */
+  private static final ThreadLocal<Set<Pair<CGNode, Integer>>> EMPTY_LIST_FOLDS_IN_PROGRESS =
+      ThreadLocal.withInitial(HashSetFactory::make);
+
+  /**
+   * Whether a value is a list that is empty wherever this node reads it (wala/ML#1399): a list
+   * literal {@code []} this node makes, every use of which that may add to it is in a block that
+   * never runs ({@link #isDeadByGuard}). A use that may add to it is a store into it, a call of one
+   * of its methods, or a use other than a read, a truth test, {@code iter}, {@code len} or a
+   * return.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and guard lookup.
+   * @param node The {@link CGNode} whose IR defines the value.
+   * @param vn The value.
+   * @return {@code true} iff the value is such a list.
+   */
+  private static boolean isEmptyListWhenRead(
+      PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    DefUse du = node.getDU();
+    if (!(du.getDef(vn) instanceof SSANewInstruction literal)
+        || !literal.getConcreteType().equals(PythonTypes.list)) return false;
+    Pair<CGNode, Integer> frame = Pair.make(node, vn);
+    if (!EMPTY_LIST_FOLDS_IN_PROGRESS.get().add(frame)) return false;
+    try {
+      SSACFG cfg = node.getIR().getControlFlowGraph();
+      SymbolTable st = node.getIR().getSymbolTable();
+      for (Iterator<SSAInstruction> uses = du.getUses(vn); uses.hasNext(); ) {
+        SSAInstruction use = uses.next();
+        if (use instanceof EachElementGetInstruction
+            || use instanceof SSAReturnInstruction
+            || use instanceof SSAUnaryOpInstruction
+            || use instanceof SSAConditionalBranchInstruction
+            || (use instanceof PythonPropertyRead read
+                && read.getObjectRef() == vn
+                && !st.isStringConstant(read.getMemberRef()))
+            || (use instanceof PythonInvokeInstruction call
+                && call.getUse(0) != vn
+                && (callsOnlyBuiltin(builder, node, call, PythonTypes.ITER_BUILTIN)
+                    || LEN_BUILTIN_TYPE_NAME.equals(builtinName(builder, node, call))))) continue;
+        if (use.iIndex() < 0
+            || !isDeadByGuard(builder, node, cfg, cfg.getBlockForInstruction(use.iIndex())))
+          return false;
+      }
+      LOGGER.fine(
+          () ->
+              "The list vn "
+                  + vn
+                  + " in "
+                  + describe(node)
+                  + " is empty when read (wala/ML#1399).");
+      return true;
+    } finally {
+      EMPTY_LIST_FOLDS_IN_PROGRESS.get().remove(frame);
+    }
+  }
+
+  /**
+   * Whether a block never runs because a guard above it is never taken toward it: going up from the
+   * block while each block has one normal predecessor, some edge folds to not taken ({@link
+   * #decideEdgeFromBranchBlock}). This decides a block of a dead arm without walking the whole
+   * node, which a fold made during that walk cannot do.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for guard lookup.
+   * @param node The {@link CGNode} whose IR holds the block.
+   * @param cfg The node's control-flow graph.
+   * @param block The block.
+   * @return {@code true} iff such an edge is found.
+   */
+  private static boolean isDeadByGuard(
+      PropagationCallGraphBuilder builder, CGNode node, SSACFG cfg, ISSABasicBlock block) {
+    Set<ISSABasicBlock> seen = HashSetFactory.make();
+    while (block != null && seen.add(block)) {
+      Collection<ISSABasicBlock> preds = cfg.getNormalPredecessors(block);
+      if (preds.size() != 1) return false;
+      ISSABasicBlock pred = preds.iterator().next();
+      if (Boolean.FALSE.equals(decideEdgeFromBranchBlock(builder, node, cfg, pred, block)))
+        return true;
+      block = pred;
+    }
+    return false;
+  }
+
+  /**
+   * Reads a shape vector for a guard fold, under the guards the folds over a vector share
+   * (wala/ML#1020): the read is computed per evaluation, a fold that re-enters itself declines, and
+   * a read that is the engine's interim value of a cycle declines and is recorded as such.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and shape lookup.
+   * @param node The {@link CGNode} whose IR defines the vector.
+   * @param vn The vector's value number.
+   * @param fold The fold's name, for the log.
+   * @return The vector's read, or {@code null} when the fold declines: the read re-entered the
+   *     fold, failed, is interim, has an unknown remainder or has no member.
+   */
+  private static ShapeResult readShapeVectorForFold(
+      PropagationCallGraphBuilder builder, CGNode node, int vn, String fold) {
+    // The fold is computed per evaluation, never joined: a guard whose vector is read through a
+    // descent into the guard's own function (a layer loop whose layers share one instance key)
+    // re-enters the fold, and the re-entry has no answer yet. During the fixpoint it is an interim
+    // decline whether or not the engine saw a cycle (RANK_FOLDS_REENTERED): the descent that asked
+    // defers and is registered for the settled recomputation, the dead arm contributes nothing to
+    // the vector's own read, and the fold decides from the live members, the least fixpoint the
+    // resolver computes from ⊥ everywhere else. At the settlement pass it stays interim, the
+    // recomputation's ⊥ never replacing a non-⊥ settled value; on the null-engine path it is a
+    // plain decline, both arms standing. A joined query was measured to freeze one evaluation's
+    // unknown for good; a re-entry read as final during the fixpoint was measured to leave three
+    // contexts of a transformer stack undecided, and one read as final at settlement to widen the
+    // exact values the fixpoint had reached.
+    Pair<CGNode, Integer> frame = Pair.make(node, vn);
+    Set<Pair<CGNode, Integer>> inProgress = RANK_FOLDS_IN_PROGRESS.get();
+    if (inProgress.contains(frame)) {
+      RANK_FOLDS_REENTERED.get().add(frame);
+      FOLD_REENTRIES.get()[0]++;
+      noteGuardDecision();
+      if (!isObservationFinal(builder)) INTERIM_GUARD_DECLINES.get()[0]++;
+      LOGGER.fine(
+          () ->
+              "The "
+                  + fold
+                  + " fold of vn "
+                  + vn
+                  + " in "
+                  + describe(node)
+                  + " re-entered itself.");
+      return null;
+    }
+    inProgress.add(frame);
+    ShapeResult shapes;
+    try {
+      shapes = new ShapeVectorReader(node).getShapeResultOfShapeVector(builder, node, vn);
+    } catch (RuntimeException e) {
+      return null;
+    } finally {
+      inProgress.remove(frame);
+      RANK_FOLDS_REENTERED.get().remove(frame);
+    }
+    if (recordInterimGuardDecline(builder, shapes)) {
+      LOGGER.fine(
+          () ->
+              "The "
+                  + fold
+                  + " fold of vn "
+                  + vn
+                  + " in "
+                  + describe(node)
+                  + " read a converging vector.");
+      return null;
+    }
+    if (shapes.hasUnknown() || shapes.members().isEmpty()) {
+      LOGGER.fine(
+          () ->
+              "The "
+                  + fold
+                  + " fold of vn "
+                  + vn
+                  + " in "
+                  + describe(node)
+                  + " declines on "
+                  + shapes
+                  + ".");
+      return null;
+    }
+    return shapes;
   }
 
   /**
@@ -6123,10 +7013,10 @@ public abstract class TensorGenerator implements Cloneable {
       PropagationCallGraphBuilder builder, CGNode caller, int vn) {
     if (vn <= 0 || caller.getIR() == null) return null;
     SymbolTable st = caller.getIR().getSymbolTable();
-    if (st.isConstant(vn)) return st.getConstantValue(vn);
+    if (st.isConstant(vn)) return constantValueOf(st.getConstantValue(vn));
     PointerKey pk = builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(caller, vn);
-    InstanceKey only =
-        onlyKeyWithoutClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
+    OrdinalSet<InstanceKey> pts = builder.getPointerAnalysis().getPointsToSet(pk);
+    InstanceKey only = onlyKeyWithoutClientOnlyKeys(pts);
     if (only == null) return null;
     // A `@click.option` default decides no guard (wala/ML#971): it is the value of the one
     // invocation that passes no option, not the only binding the command line admits.
@@ -6134,7 +7024,7 @@ public abstract class TensorGenerator implements Cloneable {
     if (!(only instanceof ConstantKey)) return null;
     // As in the guard fold: the one constant does not stand for a value no points-to set holds.
     if (mayTakeUnseenValue(builder, caller, vn, HashSetFactory.make())) return null;
-    return ((ConstantKey<?>) only).getValue();
+    return pointsToConstantValue(pts, (ConstantKey<?>) only);
   }
 
   /**
@@ -6155,16 +7045,16 @@ public abstract class TensorGenerator implements Cloneable {
         FieldReference.findOrCreate(Root, Atom.findOrCreateUnicodeAtom("global " + name), Root);
     IField f = builder.getClassHierarchy().resolveField(global);
     if (f == null) return null;
-    InstanceKey only =
-        onlyKeyWithoutClientOnlyKeys(
-            builder.getPointerAnalysis().getPointsToSet(new StaticFieldKey(f)));
+    OrdinalSet<InstanceKey> pts =
+        builder.getPointerAnalysis().getPointsToSet(new StaticFieldKey(f));
+    InstanceKey only = onlyKeyWithoutClientOnlyKeys(pts);
     if (only == null) return null;
     // A `@click.option` default is written under a global of its own, but it reaches this one
     // when a nested function's Python default IS the click parameter (`def pick(flag=wide)`):
     // the parameter's marker key flows into the nested function's defaults global through an
     // ordinary assignment, so the refusal is needed here as well (wala/ML#971).
     if (PythonSSAPropagationCallGraphBuilder.isClickDefault(only)) return null;
-    return only instanceof ConstantKey ? ((ConstantKey<?>) only).getValue() : null;
+    return only instanceof ConstantKey ? pointsToConstantValue(pts, (ConstantKey<?>) only) : null;
   }
 
   /**
@@ -6309,6 +7199,68 @@ public abstract class TensorGenerator implements Cloneable {
     for (SSAInstruction instruction : ir.getInstructions())
       if (instruction instanceof SSAReturnInstruction) ret++;
     return ret;
+  }
+
+  /**
+   * The value the guard folds read for Python's {@code None}: the folds answer {@code null} for a
+   * value that does not fold, and {@code None}'s constant value is {@code null}, so without a
+   * stand-in a comparison with {@code None} never folds, whatever the other side holds
+   * (wala/ML#1416). The comparison a {@code for} loop's lowering makes is excluded where it is read
+   * ({@link #isLoweredLoopTest}).
+   */
+  static final Object NONE =
+      new Object() {
+        @Override
+        public String toString() {
+          return "None";
+        }
+      };
+
+  /**
+   * A constant's value as the guard folds read it: {@link #NONE} for {@code None}, the value itself
+   * otherwise.
+   *
+   * @param value A symbol-table constant or a {@link ConstantKey}'s value.
+   * @return The value to compare.
+   */
+  private static Object constantValueOf(Object value) {
+    return value == null ? NONE : value;
+  }
+
+  /**
+   * The value of the one constant a points-to set holds beside its keys for clients only, as the
+   * guard folds read it. A {@code None} reads as {@link #NONE} only when it is the set's one key: a
+   * scalar's type-level key beside it, which {@link
+   * com.ibm.wala.cast.python.util.Util#onlyKeyWithoutClientOnlyKeys} leaves out, says the value may
+   * also be a number, bool or string of unknown value, so the set does not decide a test of {@code
+   * None} (wala/ML#1416).
+   *
+   * @param pts The points-to set.
+   * @param only Its one constant beside its keys for clients only.
+   * @return The value, or {@code null} for a {@code None} that is not the set's one key.
+   */
+  private static Object pointsToConstantValue(OrdinalSet<InstanceKey> pts, ConstantKey<?> only) {
+    if (only.getValue() != null) return only.getValue();
+    return pts.size() == 1 ? NONE : null;
+  }
+
+  /**
+   * Whether a comparison is the test a {@code for} loop's lowering makes: the key the loop reads
+   * off its collection ({@code a property name of}) compared with {@code None}, which ends the loop
+   * when the collection has no more keys. The key's points-to set holds the collection's keys, not
+   * that {@code None}, so the comparison does not fold (wala/ML#1416).
+   *
+   * @param node The {@link CGNode} whose IR holds the comparison.
+   * @param binop The comparison.
+   * @return Whether it compares a loop's key with {@code None}.
+   */
+  private static boolean isLoweredLoopTest(CGNode node, SSABinaryOpInstruction binop) {
+    SymbolTable st = node.getIR().getSymbolTable();
+    for (int i = 0; i < 2; i++)
+      if (st.isNullConstant(binop.getUse(i))
+          && node.getDU().getDef(binop.getUse(1 - i)) instanceof EachElementGetInstruction)
+        return true;
+    return false;
   }
 
   /**
@@ -6894,7 +7846,7 @@ public abstract class TensorGenerator implements Cloneable {
       PropagationCallGraphBuilder builder, AllocationSiteInNode container) {
     PointerAnalysis<InstanceKey> pointerAnalysis = builder.getPointerAnalysis();
     OrdinalSet<InstanceKey> catalog =
-        excludeClientOnlyKeys(
+        excludeClientOnlyCatalogKeys(
             pointerAnalysis.getPointsToSet(
                 ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                     .getPointerKeyForObjectCatalog(container)));
@@ -7246,6 +8198,19 @@ public abstract class TensorGenerator implements Cloneable {
           "Lwala/builtin/float", FLOAT32, "Lwala/builtin/int", INT32, "Lwala/builtin/bool", BOOL);
 
   /**
+   * The dtypes TensorFlow converts a Python scalar to, keyed by the scalar's type: the dtypes
+   * {@link #PYTHON_SCALAR_BUILTIN_DTYPES} gives the builtin that builds one.
+   */
+  private static final Map<TypeReference, DType> PYTHON_SCALAR_TYPE_DTYPES =
+      Map.of(
+          PythonTypes.PYTHON_FLOAT,
+          FLOAT32,
+          PythonTypes.PYTHON_INT,
+          INT32,
+          PythonTypes.PYTHON_BOOL,
+          BOOL);
+
+  /**
    * The dtype NumPy converts a Python scalar to, given the dtype TensorFlow converts it to: NumPy
    * promotes a Python {@code float} to float64 and an {@code int} to int64 on 64-bit platforms, and
    * a {@code bool} is the boolean dtype in both.
@@ -7302,50 +8267,117 @@ public abstract class TensorGenerator implements Cloneable {
   }
 
   /**
-   * The dtype TensorFlow converts a value to when the value is the result of a call to the {@code
-   * float}, {@code int} or {@code bool} builtin. The builtins' summaries allocate a primitive type,
-   * for which the heap model makes no instance key, so the result's points-to set is empty and the
-   * call is read structurally instead.
+   * The dtype TensorFlow converts a value to when the value is a Python number or bool of unknown
+   * value, which a value reader reads as having no points-to set. It is one in either of two cases:
+   *
+   * <ul>
+   *   <li>The value is the result of a call to the {@code float}, {@code int} or {@code bool}
+   *       builtin. The builtins' summaries allocate a primitive type, for which the heap model
+   *       makes no instance key, so the result's points-to set is empty and the call is read
+   *       structurally instead.
+   *   <li>The value's points-to set holds the type-level key of one of those types (<a
+   *       href="https://github.com/wala/ML/issues/1148">wala/ML#1148</a>), and otherwise only
+   *       constants of that type (see {@link #pythonNumberOfUnknownValueDType}).
+   * </ul>
    *
    * @param builder The {@link PropagationCallGraphBuilder} whose call graph holds the call's
    *     targets.
    * @param node The node whose IR defines the value.
    * @param vn The value number.
-   * @return The dtype, or {@code null} when the value is not defined by such a call, or when the
-   *     call's targets are not all one such builtin.
+   * @return The dtype, or {@code null} when the value is neither, or when the call's targets are
+   *     not all one such builtin.
    */
-  protected static DType pythonScalarBuiltinDType(
+  protected static DType pythonScalarDType(
       PropagationCallGraphBuilder builder, CGNode node, int vn) {
-    if (vn <= 0 || node.getDU() == null) return null;
-    if (!(node.getDU().getDef(vn) instanceof SSAAbstractInvokeInstruction call)) return null;
-    Set<CGNode> targets = builder.getCallGraph().getPossibleTargets(node, call.getCallSite());
-    DType ret = null;
-    for (CGNode target : targets) {
-      DType dtype =
-          PYTHON_SCALAR_BUILTIN_DTYPES.get(
-              target.getMethod().getDeclaringClass().getName().toString());
-      if (dtype == null || (ret != null && ret != dtype)) return null;
-      ret = dtype;
+    if (vn <= 0) return null;
+    if (node.getDU() != null
+        && node.getDU().getDef(vn) instanceof SSAAbstractInvokeInstruction call) {
+      Set<CGNode> targets = builder.getCallGraph().getPossibleTargets(node, call.getCallSite());
+      DType ret = null;
+      for (CGNode target : targets) {
+        DType dtype =
+            PYTHON_SCALAR_BUILTIN_DTYPES.get(
+                target.getMethod().getDeclaringClass().getName().toString());
+        if (dtype == null || (ret != null && ret != dtype)) {
+          ret = null;
+          break;
+        }
+        ret = dtype;
+      }
+      if (ret != null) return ret;
     }
-    return ret;
+    return pythonNumberOfUnknownValueDType(builder, node, vn);
   }
 
   /**
-   * The dtype TensorFlow converts an argument to when the argument is the result of a call to the
-   * {@code float}, {@code int} or {@code bool} builtin, whose points-to set is empty (see {@link
-   * #pythonScalarBuiltinDType}). The argument is read off this generator's own invocation when it
-   * has one, and otherwise off each invocation of its node, all of which must agree.
+   * The dtype TensorFlow converts a value to when the value's points-to set holds the type-level
+   * key of a Python {@code int}, {@code float} or {@code bool} (<a
+   * href="https://github.com/wala/ML/issues/1148">wala/ML#1148</a>), and otherwise only constants
+   * of that type. Such a value is a number or bool whose value is unknown, an {@code enumerate}
+   * index over a list that may grow among them (<a
+   * href="https://github.com/wala/ML/issues/780">wala/ML#780</a>). Its value is unknown, but its
+   * type is not, and TensorFlow converts it as a literal of that type. A value reader leaves the
+   * key out, with the constants beside it, so without this the value reads as having no points-to
+   * set.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose pointer analysis holds the value.
+   * @param node The node whose IR defines the value.
+   * @param vn The value number.
+   * @return The dtype, or {@code null} when the points-to set holds no such key, holds keys of more
+   *     than one type, or holds anything but such keys and constants of their type.
+   */
+  private static DType pythonNumberOfUnknownValueDType(
+      PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    PointerAnalysis<InstanceKey> pointerAnalysis = builder.getPointerAnalysis();
+    OrdinalSet<InstanceKey> pointsToSet =
+        pointerAnalysis.getPointsToSet(
+            pointerAnalysis.getHeapModel().getPointerKeyForLocal(node, vn));
+    if (pointsToSet == null) return null;
+    DType ret = null;
+    boolean key = false;
+    for (InstanceKey ik : pointsToSet) {
+      DType dtype;
+      if (isPythonScalarKey(ik)) {
+        dtype = PYTHON_SCALAR_TYPE_DTYPES.get(ik.concreteType().getReference());
+        key = true;
+      } else if (ik instanceof ConstantKey<?> constant) dtype = constantDType(constant.getValue());
+      else return null;
+      if (dtype == null || (ret != null && ret != dtype)) return null;
+      ret = dtype;
+    }
+    return key ? ret : null;
+  }
+
+  /**
+   * The dtype TensorFlow converts a Python number or bool constant to, as {@link
+   * #getDTypesOfValue(PropagationCallGraphBuilder, OrdinalSet)} reads a literal.
+   *
+   * @param value The constant's value.
+   * @return The dtype, or {@code null} when the value is not a number or bool.
+   */
+  private static DType constantDType(Object value) {
+    if (value instanceof Boolean) return BOOL;
+    if (value instanceof Integer || value instanceof Long) return INT32;
+    if (value instanceof Float || value instanceof Double) return FLOAT32;
+    return null;
+  }
+
+  /**
+   * The dtype TensorFlow converts an argument to when the argument is a Python number or bool of
+   * unknown value, which a value reader reads as having no points-to set (see {@link
+   * #pythonScalarDType}). The argument is read off this generator's own invocation when it has one,
+   * and otherwise off each invocation of its node, all of which must agree.
    *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
    * @param position The argument's position.
    * @param name The argument's keyword name, or {@code null}.
-   * @return The dtype, or {@code null} when the argument is not such a call.
+   * @return The dtype, or {@code null} when the argument is not such a value.
    */
-  protected DType getArgumentScalarBuiltinDType(
+  protected DType getArgumentScalarDType(
       PropagationCallGraphBuilder builder, int position, String name) {
     if (this.getInvokeInstruction() != null) {
       int vn = this.getArgumentValueNumber(builder, position, name, true);
-      return vn > 0 ? pythonScalarBuiltinDType(builder, this.getNode(), vn) : null;
+      return vn > 0 ? pythonScalarDType(builder, this.getNode(), vn) : null;
     }
     DType ret = null;
     for (Pair<CGNode, SSAAbstractInvokeInstruction> callerInvoke :
@@ -7354,7 +8386,7 @@ public abstract class TensorGenerator implements Cloneable {
       int vn = name != null ? call.getUse(name) : -1;
       if (vn == -1 && position >= 0 && position < call.getNumberOfPositionalParameters() - 1)
         vn = call.getUse(position + 1);
-      DType dtype = vn > 0 ? pythonScalarBuiltinDType(builder, callerInvoke.fst, vn) : null;
+      DType dtype = vn > 0 ? pythonScalarDType(builder, callerInvoke.fst, vn) : null;
       if (dtype == null || (ret != null && ret != dtype)) return null;
       ret = dtype;
     }
@@ -7363,8 +8395,8 @@ public abstract class TensorGenerator implements Cloneable {
 
   /**
    * The dtype TensorFlow converts a list or tuple literal's element at an index to, when every
-   * write of that element in the literal's own method stores the result of one of the {@code
-   * float}, {@code int} or {@code bool} builtins, as {@link #pythonScalarBuiltinDType} reads it.
+   * write of that element in the literal's own method stores a Python number or bool of unknown
+   * value of one type, as {@link #pythonScalarDType} reads it.
    *
    * @param builder The {@link PropagationCallGraphBuilder} whose call graph holds the calls'
    *     targets.
@@ -7373,7 +8405,7 @@ public abstract class TensorGenerator implements Cloneable {
    * @return The dtype, or {@code null} when there is no such write, some write stores anything
    *     else, or the writes disagree.
    */
-  protected static DType pythonScalarBuiltinElementDType(
+  protected static DType pythonScalarElementDType(
       PropagationCallGraphBuilder builder, AllocationSiteInNode literal, int index) {
     CGNode node = literal.getNode();
     IR ir = node.getIR();
@@ -7391,7 +8423,7 @@ public abstract class TensorGenerator implements Cloneable {
       if (!symtab.isConstant(member)
           || !(symtab.getConstantValue(member) instanceof Number number)
           || number.intValue() != index) continue;
-      DType dtype = pythonScalarBuiltinDType(builder, node, write.getValue());
+      DType dtype = pythonScalarDType(builder, node, write.getValue());
       if (dtype == null || (ret != null && ret != dtype)) return null;
       ret = dtype;
     }
@@ -7524,7 +8556,7 @@ public abstract class TensorGenerator implements Cloneable {
 
         if (reference.equals(list) || reference.equals(tuple)) {
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   pointerAnalysis.getPointsToSet(
                       ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                           .getPointerKeyForObjectCatalog(asin)));
@@ -7564,7 +8596,7 @@ public abstract class TensorGenerator implements Cloneable {
             Set<List<Dimension<?>>> shapesOfField =
                 (instanceFieldPointsToSet == null || instanceFieldPointsToSet.isEmpty())
                         && (isStaticShapeElementWrite(builder, asin, fieldIndex)
-                            || pythonScalarBuiltinElementDType(builder, asin, fieldIndex) != null)
+                            || pythonScalarElementDType(builder, asin, fieldIndex) != null)
                     ? Set.of(emptyList())
                     : this.readElementShapes(
                             builder, pointerKeyForInstanceField, instanceFieldPointsToSet, exact)
@@ -7581,9 +8613,10 @@ public abstract class TensorGenerator implements Cloneable {
             for (List<Dimension<?>> shapeList : shapesOfField) {
               List<Dimension<?>> shape = new ArrayList<>();
 
-              // Leading dim is the element count, i.e. the integer-indexed catalog entries only;
-              // the raw catalog size is inflated by non-integer attribute keys. See wala/ML#603.
-              shape.add(new NumericDim(integerCatalogSize(objectCatalogPointsToSet)));
+              // Leading dim is the element count, when it is known (wala/ML#1404).
+              OptionalInt length = getSequenceLength(builder, asin);
+              shape.add(
+                  length.isPresent() ? new NumericDim(length.getAsInt()) : UnresolvedDim.INSTANCE);
               shape.addAll(shapeList);
 
               ret.add(shape);
@@ -8203,6 +9236,76 @@ public abstract class TensorGenerator implements Cloneable {
   }
 
   /**
+   * The dtype a module's dtype field names, when a value is the object such a field holds, as
+   * {@code tf.float32} or {@code np.float32} is. The owner allocation may be a {@code
+   * TENSORFLOW_TYPE} (when the dtype came from {@code tf.float32}) or a {@code NUMPY_TYPE} (when it
+   * came from {@code np.float32}); both are allocated in the same synthetic import-method node that
+   * allocates the dtype itself.
+   *
+   * <p>Only a {@code tf.DType} or a NumPy scalar type is such an object, so any other value
+   * declines before the fields are matched, and each answer is kept per builder. The branch fold
+   * asks this of every guard operand that is one object and no constant, such as {@code self.x} in
+   * {@code if self.x is not None:}, and matching each against every dtype field, with a points-to
+   * lookup per field, made a whole-project analysis markedly slower (wala/ML#1053).
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose pointer analysis holds the fields.
+   * @param instanceKey The value.
+   * @return The dtype, or {@code null} when no module's dtype field holds the value.
+   */
+  static DType dtypeOfModuleField(PropagationCallGraphBuilder builder, InstanceKey instanceKey) {
+    if (!(instanceKey instanceof AllocationSiteInNode)) return null;
+    TypeReference type = instanceKey.concreteType().getReference();
+    if (!type.equals(TensorFlowTypes.D_TYPE) && !NumpyTypes.SCALAR_TYPE_TO_DTYPE.containsKey(type))
+      return null;
+    return MODULE_FIELD_DTYPES
+        .computeIfAbsent(builder, b -> new ConcurrentHashMap<>())
+        .computeIfAbsent(
+            instanceKey, k -> Optional.ofNullable(matchModuleField(builder, instanceKey)))
+        .orElse(null);
+  }
+
+  /**
+   * The answers of {@link #dtypeOfModuleField} per builder, an absent dtype among them
+   * (wala/ML#1053).
+   */
+  private static final Map<PropagationCallGraphBuilder, Map<InstanceKey, Optional<DType>>>
+      MODULE_FIELD_DTYPES = Collections.synchronizedMap(new WeakHashMap<>());
+
+  /**
+   * Matches a value against every module's dtype field, as {@link #dtypeOfModuleField} describes.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose pointer analysis holds the fields.
+   * @param instanceKey The value, an allocation.
+   * @return The dtype, or {@code null} when no module's dtype field holds the value.
+   */
+  private static DType matchModuleField(
+      PropagationCallGraphBuilder builder, InstanceKey instanceKey) {
+    CGNode importNode = ((AllocationSiteInNode) instanceKey).getNode();
+    if (importNode == null) return null;
+    LOGGER.fine(() -> "Found import node of interest: " + describe(importNode) + ".");
+    PointerAnalysis<InstanceKey> pointerAnalysis = builder.getPointerAnalysis();
+    for (TypeReference ownerType :
+        new TypeReference[] {TENSORFLOW_TYPE, TensorFlowTypes.NUMPY_TYPE}) {
+      InstanceKey ownerIK =
+          pointerAnalysis
+              .getHeapModel()
+              .getInstanceKeyForAllocation(importNode, NewSiteReference.make(0, ownerType));
+
+      // Check dtype literals.
+      for (Entry<FieldReference, DType> entry : FIELD_REFERENCE_TO_DTYPE.entrySet()) {
+        IField field = builder.getClassHierarchy().resolveField(entry.getKey());
+        if (field == null) continue;
+        PointerKey pk =
+            pointerAnalysis.getHeapModel().getPointerKeyForInstanceField(ownerIK, field);
+        OrdinalSet<InstanceKey> pts = excludeClientOnlyKeys(pointerAnalysis.getPointsToSet(pk));
+        if (pts != null)
+          for (InstanceKey ik : pts) if (ik.equals(instanceKey)) return entry.getValue();
+      }
+    }
+    return null;
+  }
+
+  /**
    * Returns the possible dtypes of the tensor returned by this generator.
    *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
@@ -8259,53 +9362,18 @@ public abstract class TensorGenerator implements Cloneable {
       // allocation may be a TENSORFLOW_TYPE (when the dtype came from `tf.float32`) or a
       // NUMPY_TYPE (when it came from `np.float32`); both are allocated in the same synthetic
       // import-method node that allocates the dtype itself.
-      boolean found = false;
-      if (instanceKey instanceof AllocationSiteInNode) {
-        CGNode importNode = ((AllocationSiteInNode) instanceKey).getNode();
-
-        if (importNode != null) {
-          LOGGER.fine("Found import node of interest: " + describe(importNode) + ".");
-          for (TypeReference ownerType :
-              new TypeReference[] {TENSORFLOW_TYPE, TensorFlowTypes.NUMPY_TYPE}) {
-            InstanceKey ownerIK =
-                pointerAnalysis
-                    .getHeapModel()
-                    .getInstanceKeyForAllocation(importNode, NewSiteReference.make(0, ownerType));
-
-            // Check dtype literals.
-            for (Entry<FieldReference, DType> entry : FIELD_REFERENCE_TO_DTYPE.entrySet()) {
-              FieldReference fieldRef = entry.getKey();
-              DType dtype = entry.getValue();
-              IField field = builder.getClassHierarchy().resolveField(fieldRef);
-
-              if (field != null) {
-                PointerKey pk =
-                    pointerAnalysis.getHeapModel().getPointerKeyForInstanceField(ownerIK, field);
-
-                OrdinalSet<InstanceKey> pts =
-                    excludeClientOnlyKeys(pointerAnalysis.getPointsToSet(pk));
-                if (pts != null) {
-                  for (InstanceKey ik : pts)
-                    if (ik.equals(instanceKey)) {
-                      ret.add(dtype);
-                      LOGGER.fine(
-                          "Found dtype: "
-                              + dtype
-                              + " for source: "
-                              + describe(this.getSource())
-                              + " from dType: "
-                              + describe(instanceKey)
-                              + ".");
-                      found = true;
-                      break;
-                    }
-                }
-              }
-              if (found) break;
-            }
-            if (found) break;
-          }
-        }
+      DType fieldDType = dtypeOfModuleField(builder, instanceKey);
+      boolean found = fieldDType != null;
+      if (found) {
+        ret.add(fieldDType);
+        LOGGER.fine(
+            "Found dtype: "
+                + fieldDType
+                + " for source: "
+                + describe(this.getSource())
+                + " from dType: "
+                + describe(instanceKey)
+                + ".");
       }
 
       if (found) continue;
@@ -8437,7 +9505,7 @@ public abstract class TensorGenerator implements Cloneable {
         }
       } else if (typeReference.equals(tuple) || typeReference.equals(list)) {
         OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-            excludeClientOnlyKeys(
+            excludeClientOnlyCatalogKeys(
                 pointerAnalysis.getPointsToSet(
                     ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                         .getPointerKeyForObjectCatalog(asin)));
@@ -8467,7 +9535,7 @@ public abstract class TensorGenerator implements Cloneable {
         // union the results, mirroring the tuple/list handling above. See
         // https://github.com/wala/ML/issues/615.
         OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-            excludeClientOnlyKeys(
+            excludeClientOnlyCatalogKeys(
                 pointerAnalysis.getPointsToSet(
                     ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                         .getPointerKeyForObjectCatalog(asin)));
@@ -8709,9 +9777,9 @@ public abstract class TensorGenerator implements Cloneable {
       }
     }
 
-    // A Python number or bool built by a builtin converts as a literal of its type does (the shape
-    // read's twin).
-    DType scalarBuiltin = pythonScalarBuiltinDType(builder, node, valueNumber);
+    // A Python number or bool of unknown value, such as one built by a builtin, converts as a
+    // literal of its type does (the shape read's twin).
+    DType scalarBuiltin = pythonScalarDType(builder, node, valueNumber);
     if (scalarBuiltin != null) return EnumSet.of(scalarBuiltin);
     // So does a `str` of unknown value, as a string literal does (wala/ML#1242).
     if (isPythonStringOfUnknownValue(builder, node, valueNumber)) return EnumSet.of(STRING);
@@ -8977,7 +10045,7 @@ public abstract class TensorGenerator implements Cloneable {
 
         if (reference.equals(list) || reference.equals(tuple)) {
           OrdinalSet<InstanceKey> objectCatalogPointsToSet =
-              excludeClientOnlyKeys(
+              excludeClientOnlyCatalogKeys(
                   pointerAnalysis.getPointsToSet(
                       ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                           .getPointerKeyForObjectCatalog(asin)));
@@ -9011,11 +10079,11 @@ public abstract class TensorGenerator implements Cloneable {
                 "Points-to set for instance field: " + describe(instanceFieldPointsToSet) + ".");
 
             // A static shape element, `t.shape[k]`, is a Python int, which converts to int32; a
-            // Python number or bool built by a builtin converts as a literal of its type does.
+            // Python number or bool of unknown value converts as a literal of its type does.
             boolean emptyField =
                 instanceFieldPointsToSet == null || instanceFieldPointsToSet.isEmpty();
             DType scalarElement =
-                emptyField ? pythonScalarBuiltinElementDType(builder, asin, fieldIndex) : null;
+                emptyField ? pythonScalarElementDType(builder, asin, fieldIndex) : null;
             Set<DType> fieldDTypes =
                 emptyField && isStaticShapeElementWrite(builder, asin, fieldIndex)
                     ? EnumSet.of(DType.INT32)
@@ -9775,7 +10843,7 @@ public abstract class TensorGenerator implements Cloneable {
       if (contentsField != null)
         operands.add(builder.getPointerKeyForInstanceField(asin, contentsField));
       OrdinalSet<InstanceKey> catalogPTS =
-          excludeClientOnlyKeys(
+          excludeClientOnlyCatalogKeys(
               pa.getPointsToSet(
                   ((AstPointerKeyFactory) builder.getPointerKeyFactory())
                       .getPointerKeyForObjectCatalog(asin)));
