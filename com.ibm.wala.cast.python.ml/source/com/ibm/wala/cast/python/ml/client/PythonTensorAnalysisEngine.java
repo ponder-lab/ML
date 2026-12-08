@@ -1199,8 +1199,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
           }
 
           @Override
-          public PythonSSAPropagationCallGraphBuilder.Truth isTensor(
-              InstanceKey object, PythonSSAPropagationCallGraphBuilder.SetReader reader) {
+          public PythonSSAPropagationCallGraphBuilder.Truth isTensor(InstanceKey object) {
             return IsTensorOracle.isTensor(object);
           }
         });

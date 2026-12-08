@@ -5,6 +5,7 @@ import static com.ibm.wala.cast.python.util.Util.isPythonScalarKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.Truth;
 import com.ibm.wala.cast.python.ml.types.NumpyTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes;
+import com.ibm.wala.cast.python.ml.types.TfSparseTypes;
 import com.ibm.wala.cast.python.types.PythonTypes;
 import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
 import com.ibm.wala.ipa.callgraph.propagation.ConcreteTypeKey;
@@ -48,6 +49,18 @@ final class IsTensorOracle {
           .flatMap(s -> s)
           .collect(Collectors.toUnmodifiableSet());
 
+  /**
+   * The types an allocation of an op on {@link #TENSOR_OPS} has when it is the op's result: a
+   * summary may allocate other objects beside its result, such as the function object {@code
+   * tf.Variable}'s body makes for {@code convert_to_tensor}.
+   */
+  private static final Set<TypeReference> TENSOR_TYPES =
+      Set.of(
+          TensorFlowTypes.TENSOR_TYPE,
+          TensorFlowTypes.SPARSE_TENSOR_TYPE,
+          TfSparseTypes.SPARSE_MATRIX_TYPE,
+          TensorFlowTypes.VARIABLES_VARIABLE);
+
   /** The types no object of which is a tensor. */
   private static final Set<TypeReference> NON_TENSOR_TYPES =
       Set.of(
@@ -74,16 +87,17 @@ final class IsTensorOracle {
    * Whether an object is a tensor.
    *
    * @param object The object.
-   * @return {@link Truth#TRUE} for an allocation of an op on {@link #TENSOR_OPS}, {@link
-   *     Truth#FALSE} for a constant, a Python scalar, or an object of a type on {@link
-   *     #NON_TENSOR_TYPES}, and {@link Truth#BOTH} otherwise.
+   * @return {@link Truth#TRUE} for an allocation of a type on {@link #TENSOR_TYPES} by an op on
+   *     {@link #TENSOR_OPS}, {@link Truth#FALSE} for a constant, a Python scalar, or an object of a
+   *     type on {@link #NON_TENSOR_TYPES}, and {@link Truth#BOTH} otherwise.
    */
   static Truth isTensor(InstanceKey object) {
     if (object instanceof ConstantKey || isPythonScalarKey(object)) return Truth.FALSE;
     TypeReference type = allocatedType(object);
     if (type == null) return Truth.BOTH;
     if (NON_TENSOR_TYPES.contains(type)) return Truth.FALSE;
-    if (object instanceof AllocationSiteInNode site
+    if (TENSOR_TYPES.contains(type)
+        && object instanceof AllocationSiteInNode site
         && TENSOR_OPS.contains(site.getNode().getMethod().getDeclaringClass().getName().toString()))
       return Truth.TRUE;
     return Truth.BOTH;

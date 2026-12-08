@@ -11827,16 +11827,14 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
 
     /**
      * Whether an object is a tensor, as a tensor test answers it (<a
-     * href="https://github.com/wala/ML/issues/1415">wala/ML#1415</a>), read off the current
-     * points-to sets. Without an answer, the test decides nothing.
+     * href="https://github.com/wala/ML/issues/1415">wala/ML#1415</a>). Without an answer, the test
+     * decides nothing.
      *
      * @param object The object.
-     * @param reader Reads another value's set, which the guard then watches and checks.
-     * @return {@link Truth#TRUE} or {@link Truth#FALSE} when the sets decide it, {@link
-     *     Truth#NEITHER} when a set the answer reads holds nothing yet, and {@link Truth#BOTH}
-     *     otherwise.
+     * @return {@link Truth#TRUE} or {@link Truth#FALSE} when the object decides it, and {@link
+     *     Truth#BOTH} otherwise.
      */
-    default Truth isTensor(InstanceKey object, SetReader reader) {
+    default Truth isTensor(InstanceKey object) {
       return Truth.BOTH;
     }
   }
@@ -12391,8 +12389,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * The truth of a tensor test, such as {@code tf.is_tensor(x)}, off the current points-to sets (<a
    * href="https://github.com/wala/ML/issues/1415">wala/ML#1415</a>), as the guard validator answers
    * whether each object {@code x} may be is a tensor. The test holds when every object is, fails
-   * when none is, and is {@link Truth#NEITHER} while {@code x}, or a set an answer reads, holds
-   * nothing yet.
+   * when none is, and is {@link Truth#NEITHER} while {@code x} holds nothing yet.
    *
    * @return The truth, or {@code null} when the call is not such a test.
    */
@@ -12413,19 +12410,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     if (objects == null) return Truth.BOTH;
     operands.add(new GuardRead(node, call.getUse(1)));
     if (objects.isEmpty()) return Truth.NEITHER;
-    SetReader reader =
-        (n, v) -> {
-          PointerKey key = getPointerKeyForLocal(n, v);
-          if (system.isImplicit(key)) return null;
-          operands.add(new GuardRead(n, v));
-          List<InstanceKey> keys = new ArrayList<>();
-          IntSet set = system.findOrCreatePointsToSet(key).getValue();
-          if (set != null) set.foreach(i -> keys.add(system.getInstanceKey(i)));
-          return keys;
-        };
     Truth truth = Truth.NEITHER;
     for (InstanceKey object : objects) {
-      truth = truth.or(guardValidator.isTensor(object, reader));
+      truth = truth.or(guardValidator.isTensor(object));
       if (truth == Truth.BOTH) break;
     }
     return truth;
