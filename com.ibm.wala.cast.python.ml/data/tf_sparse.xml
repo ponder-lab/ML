@@ -1,6 +1,6 @@
 <?xml version="1.0" ?>
 <!DOCTYPE summary-spec>
-<!-- The `tf_sparse` library (https://github.com/CrawlScript/tf_sparse): a `SparseMatrix` class and the functions that make one. Only what an `isinstance` test needs is modeled (wala/ML#1053): the class object, and an allocation of its instance type at each call that returns one, so a test of whether a value is a `SparseMatrix` reads the objects the value may be. A `SparseMatrix`'s shape, dtype and methods are not modeled. -->
+<!-- The `tf_sparse` library (https://github.com/CrawlScript/tf_sparse): a `SparseMatrix` class and the functions that make one. Only what an `isinstance` test needs is modeled (wala/ML#1053): the class object, and an allocation of its instance type at each call that returns one, so a test of whether a value is a `SparseMatrix` reads the objects the value may be. Its `matmul` with a dense tensor and its `dropout` are modeled (wala/ML#1418); its shape, dtype and operators are not. -->
 <summary-spec>
   <classloader name="PythonLoader">
     <class name="tf_sparse" allocatable="true">
@@ -22,6 +22,10 @@
       <class name="SparseMatrix" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="6" paramNames="self index value shape merge is_diag">
           <new def="res" class="Ltf_sparse/sparse_matrix/SparseMatrix"/>
+          <new def="matmul_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/matmul"/>
+          <putfield class="LRoot" field="matmul" fieldType="LRoot" ref="res" value="matmul_fn"/>
+          <new def="dropout_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/dropout"/>
+          <putfield class="LRoot" field="dropout" fieldType="LRoot" ref="res" value="dropout_fn"/>
           <return value="res"/>
         </method>
       </class>
@@ -29,6 +33,10 @@
       <class name="eye" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="2" paramNames="self num_nodes">
           <new def="res" class="Ltf_sparse/sparse_matrix/SparseMatrix"/>
+          <new def="matmul_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/matmul"/>
+          <putfield class="LRoot" field="matmul" fieldType="LRoot" ref="res" value="matmul_fn"/>
+          <new def="dropout_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/dropout"/>
+          <putfield class="LRoot" field="dropout" fieldType="LRoot" ref="res" value="dropout_fn"/>
           <return value="res"/>
         </method>
       </class>
@@ -36,6 +44,10 @@
       <class name="diags" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="2" paramNames="self diagonals">
           <new def="res" class="Ltf_sparse/sparse_matrix/SparseMatrix"/>
+          <new def="matmul_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/matmul"/>
+          <putfield class="LRoot" field="matmul" fieldType="LRoot" ref="res" value="matmul_fn"/>
+          <new def="dropout_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/dropout"/>
+          <putfield class="LRoot" field="dropout" fieldType="LRoot" ref="res" value="dropout_fn"/>
           <return value="res"/>
         </method>
       </class>
@@ -43,6 +55,10 @@
       <class name="concat" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="3" paramNames="self items axis">
           <new def="res" class="Ltf_sparse/sparse_matrix/SparseMatrix"/>
+          <new def="matmul_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/matmul"/>
+          <putfield class="LRoot" field="matmul" fieldType="LRoot" ref="res" value="matmul_fn"/>
+          <new def="dropout_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/dropout"/>
+          <putfield class="LRoot" field="dropout" fieldType="LRoot" ref="res" value="dropout_fn"/>
           <return value="res"/>
         </method>
       </class>
@@ -50,6 +66,26 @@
     <package name="tf_sparse/sparse_matrix">
       <!-- The instance type of `SparseMatrix`, at the module path it has at run time. -->
       <class name="SparseMatrix" allocatable="true"></class>
+    </package>
+    <package name="tf_sparse/sparse_matrix/SparseMatrix">
+      <!-- `SparseMatrix.matmul(other, num_or_size_splits=None)`: the dense product of the matrix and a dense tensor, which `SparseMatrixMatmul` types (wala/ML#1418). -->
+      <class name="matmul" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="3" paramNames="self other num_or_size_splits">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <!-- `SparseMatrix.dropout(drop_rate, training=False)`: a `SparseMatrix` of the same shape, its values dropped at random while training (wala/ML#1418). -->
+      <class name="dropout" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="3" paramNames="self drop_rate training">
+          <new def="res" class="Ltf_sparse/sparse_matrix/SparseMatrix"/>
+          <new def="matmul_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/matmul"/>
+          <putfield class="LRoot" field="matmul" fieldType="LRoot" ref="res" value="matmul_fn"/>
+          <new def="dropout_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/dropout"/>
+          <putfield class="LRoot" field="dropout" fieldType="LRoot" ref="res" value="dropout_fn"/>
+          <return value="res"/>
+        </method>
+      </class>
     </package>
   </classloader>
 </summary-spec>
