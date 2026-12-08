@@ -1215,7 +1215,8 @@ public class TensorGeneratorFactory {
         }
       }
 
-      for (Iterator<PointsToSetVariable> it = assignmentGraph.getPredNodes(current);
+      for (Iterator<PointsToSetVariable> it =
+              assignmentPredecessors(builder, assignmentGraph, current);
           it.hasNext(); ) {
         PointsToSetVariable pred = it.next();
         if (pred != null && visited.add(pred)) {
@@ -1259,7 +1260,8 @@ public class TensorGeneratorFactory {
         continue;
       }
       Set<Integer> infeasibleArms = infeasiblePhiArms(current, builder);
-      for (Iterator<PointsToSetVariable> it = assignmentGraph.getPredNodes(current);
+      for (Iterator<PointsToSetVariable> it =
+              assignmentPredecessors(builder, assignmentGraph, current);
           it.hasNext(); ) {
         PointsToSetVariable pred = it.next();
         if (pred == null || isArmOf(pred, current, infeasibleArms)) continue;
@@ -1300,7 +1302,8 @@ public class TensorGeneratorFactory {
         found = true;
         continue;
       }
-      for (Iterator<PointsToSetVariable> it = assignmentGraph.getPredNodes(current);
+      for (Iterator<PointsToSetVariable> it =
+              assignmentPredecessors(builder, assignmentGraph, current);
           it.hasNext(); ) {
         PointsToSetVariable pred = it.next();
         if (pred != null && visited.add(pred)) queue.add(pred);
@@ -2813,6 +2816,33 @@ public class TensorGeneratorFactory {
       return value == null ? null : tryGetGenerator(value, builder, visited);
     }
     return null;
+  }
+
+  /**
+   * The predecessors of a variable in the assignment graph, and, for a layer's {@code inputs}
+   * formal that takes its argument converted (wala/ML#1428), that argument: the conversion binds it
+   * by a statement that is no assignment, so the graph has no edge for it, and a walk back from the
+   * formal would stop there.
+   *
+   * @param builder The propagation call graph builder.
+   * @param assignmentGraph The propagation system's assignment graph.
+   * @param variable The variable.
+   * @return Its predecessors.
+   */
+  private static Iterator<PointsToSetVariable> assignmentPredecessors(
+      PropagationCallGraphBuilder builder,
+      Graph<PointsToSetVariable> assignmentGraph,
+      PointsToSetVariable variable) {
+    if (!(builder instanceof PythonSSAPropagationCallGraphBuilder python))
+      return assignmentGraph.getPredNodes(variable);
+    Set<PointerKey> arguments = python.getCallInputArguments(variable.getPointerKey());
+    if (arguments.isEmpty()) return assignmentGraph.getPredNodes(variable);
+    List<PointsToSetVariable> predecessors = new ArrayList<>();
+    assignmentGraph.getPredNodes(variable).forEachRemaining(predecessors::add);
+    for (PointerKey argument : arguments)
+      if (!builder.getPropagationSystem().isImplicit(argument))
+        predecessors.add(builder.getPropagationSystem().findOrCreatePointsToSet(argument));
+    return predecessors.iterator();
   }
 
   /**
@@ -5169,7 +5199,8 @@ public class TensorGeneratorFactory {
         // comprehension element `dynamic[i] if s is None else s` that was the Python integer arm,
         // which has no generator, so the value read nothing.
         List<TensorGenerator> returned = new ArrayList<>();
-        for (Iterator<PointsToSetVariable> it = assignmentGraph.getPredNodes(source);
+        for (Iterator<PointsToSetVariable> it =
+                assignmentPredecessors(builder, assignmentGraph, source);
             it.hasNext(); ) {
           PointsToSetVariable pred = it.next();
           if (feasibleReturns != null

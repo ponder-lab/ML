@@ -692,6 +692,24 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   /** The copies of structures in inputs whose fields are already bound. */
   private final Set<InstanceKey> callInputCopies = HashSetFactory.make();
 
+  /** The arguments each converted {@code inputs} formal is bound to (wala/ML#1428). */
+  private final Map<PointerKey, Set<PointerKey>> callInputArguments = HashMapFactory.make();
+
+  /**
+   * The arguments a layer's {@code inputs} formal takes converted (wala/ML#1428). The binding is no
+   * assignment, so the propagation system's assignment graph has no edge for it, and a walk back
+   * from the formal to what created its value steps to these instead.
+   *
+   * @param formal A formal's pointer key.
+   * @return The arguments bound to it through a conversion, empty for any other key.
+   */
+  public Set<PointerKey> getCallInputArguments(PointerKey formal) {
+    synchronized (callInputArguments) {
+      Set<PointerKey> arguments = callInputArguments.get(formal);
+      return arguments == null ? Collections.emptySet() : Set.copyOf(arguments);
+    }
+  }
+
   /**
    * Names the conversion an application of a layer makes of its input before it runs {@code call}
    * (wala/ML#1428): an object of a type {@code types} names is converted to one of the type it maps
@@ -5135,6 +5153,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     private InstanceKey leaf(InstanceKey source, TypeReference type) {
       IClass c = getClassHierarchy().lookupClass(type);
       if (c == null) return source;
+      logger.fine(() -> "wala/ML#1428 converts " + source + " at " + path + " in " + node);
       return new CallInputKey(node, NewSiteReference.make(pc, type), c, source, path, true);
     }
 
@@ -5152,6 +5171,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       synchronized (callInputCopies) {
         if (!callInputCopies.add(copy)) return copy;
       }
+      logger.fine(() -> "wala/ML#1428 copies " + source + " at " + path + " in " + node);
       IClassHierarchy cha = getClassHierarchy();
       AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
       Set<InstanceKey> above = HashSetFactory.make(ancestors);
@@ -10935,6 +10955,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    */
   private void bindConvertedInput(
       CGNode caller, PythonInvokeInstruction call, PointerKey formal, PointerKey argument) {
+    synchronized (callInputArguments) {
+      callInputArguments.computeIfAbsent(formal, k -> HashSetFactory.make()).add(argument);
+    }
     getSystem()
         .newConstraint(
             formal,
