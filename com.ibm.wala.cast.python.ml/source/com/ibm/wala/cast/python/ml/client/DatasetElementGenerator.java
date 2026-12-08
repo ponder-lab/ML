@@ -40,6 +40,17 @@ public class DatasetElementGenerator extends TensorGenerator implements Delegati
     return underlying;
   }
 
+  /**
+   * A shallow copy, as {@link TensorGenerator#copy()} replays a memoized dispatch.
+   *
+   * <p>A shallow copy suffices: the generators it holds are set at construction and never bound or
+   * changed through it.
+   */
+  @Override
+  protected DatasetElementGenerator clone() throws CloneNotSupportedException {
+    return (DatasetElementGenerator) super.clone();
+  }
+
   @Override
   public String toString() {
     return "DatasetElementGenerator(" + underlying + ")";

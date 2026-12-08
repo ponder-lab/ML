@@ -44,6 +44,17 @@ public class FancyIndexGenerator extends TensorGenerator implements DelegatingTe
     this.indexGenerator = indexGenerator;
   }
 
+  /**
+   * A shallow copy, as {@link TensorGenerator#copy()} replays a memoized dispatch.
+   *
+   * <p>A shallow copy suffices: the generators it holds are set at construction and never bound or
+   * changed through it.
+   */
+  @Override
+  protected FancyIndexGenerator clone() throws CloneNotSupportedException {
+    return (FancyIndexGenerator) super.clone();
+  }
+
   @Override
   public TensorGenerator getUnderlying() {
     return containerGenerator;

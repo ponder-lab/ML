@@ -38,6 +38,17 @@ public class EnumerateGenerator extends TensorGenerator implements DelegatingTen
     return underlying;
   }
 
+  /**
+   * A shallow copy, as {@link TensorGenerator#copy()} replays a memoized dispatch.
+   *
+   * <p>A shallow copy suffices: the generators it holds are set at construction and never bound or
+   * changed through it.
+   */
+  @Override
+  protected EnumerateGenerator clone() throws CloneNotSupportedException {
+    return (EnumerateGenerator) super.clone();
+  }
+
   @Override
   protected Set<TensorType> getTensorTypes(PropagationCallGraphBuilder builder) {
     // The underlying generator may be null if the factory's recursive walk could not resolve the

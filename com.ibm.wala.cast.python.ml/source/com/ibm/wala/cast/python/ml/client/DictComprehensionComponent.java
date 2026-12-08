@@ -422,6 +422,16 @@ public class DictComprehensionComponent extends TensorGenerator {
     return false;
   }
 
+  /**
+   * A shallow copy, as {@link TensorGenerator#copy()} replays a memoized dispatch.
+   *
+   * <p>A shallow copy suffices: its fields are set at construction and never changed.
+   */
+  @Override
+  protected DictComprehensionComponent clone() throws CloneNotSupportedException {
+    return (DictComprehensionComponent) super.clone();
+  }
+
   @Override
   protected Object operationDiscriminator() {
     return this.key;

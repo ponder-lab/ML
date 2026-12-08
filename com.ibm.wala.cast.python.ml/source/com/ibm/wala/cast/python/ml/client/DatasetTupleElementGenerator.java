@@ -209,6 +209,17 @@ public class DatasetTupleElementGenerator extends TensorGenerator
   }
 
   /**
+   * A shallow copy, as {@link TensorGenerator#copy()} replays a memoized dispatch.
+   *
+   * <p>A shallow copy suffices: the key {@link #sharingReads} sets is immutable and names the same
+   * element for the copy.
+   */
+  @Override
+  protected DatasetTupleElementGenerator clone() throws CloneNotSupportedException {
+    return (DatasetTupleElementGenerator) super.clone();
+  }
+
+  /**
    * Retrieves the underlying generator.
    *
    * @return the generator representing the underlying dataset

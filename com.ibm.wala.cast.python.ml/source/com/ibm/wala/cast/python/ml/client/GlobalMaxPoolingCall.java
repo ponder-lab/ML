@@ -69,6 +69,16 @@ public class GlobalMaxPoolingCall extends TensorGenerator {
   }
 
   /**
+   * A shallow copy, as {@link TensorGenerator#copy()} replays a memoized dispatch.
+   *
+   * <p>A shallow copy suffices: it adds no field.
+   */
+  @Override
+  protected GlobalMaxPoolingCall clone() throws CloneNotSupportedException {
+    return (GlobalMaxPoolingCall) super.clone();
+  }
+
+  /**
    * Resolves the output shapes by keeping the first (batch) and last (feature) axes of each input
    * whose rank matches the layer class's.
    *

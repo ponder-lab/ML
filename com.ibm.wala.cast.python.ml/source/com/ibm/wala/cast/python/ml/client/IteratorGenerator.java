@@ -36,6 +36,17 @@ public class IteratorGenerator extends TensorGenerator implements DelegatingTens
     return underlying;
   }
 
+  /**
+   * A shallow copy, as {@link TensorGenerator#copy()} replays a memoized dispatch.
+   *
+   * <p>A shallow copy suffices: the generators it holds are set at construction and never bound or
+   * changed through it.
+   */
+  @Override
+  protected IteratorGenerator clone() throws CloneNotSupportedException {
+    return (IteratorGenerator) super.clone();
+  }
+
   @Override
   protected Set<TensorType> getTensorTypes(PropagationCallGraphBuilder builder) {
     // An iterator is not a tensor (⊥).
