@@ -117,4 +117,23 @@ public class TestDimIsNone extends AbstractTensorTest {
   public void testLogged() throws ClassHierarchyException, CancelException, IOException {
     test(FORMS_FILE, "consume_logged", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
   }
+
+  /**
+   * A size of a shape whose every axis is known, into whose list the program stores a constant
+   * before the test, is a Python integer: the constant is not {@code None}.
+   */
+  @Test
+  public void testConstant() throws ClassHierarchyException, CancelException, IOException {
+    test(FORMS_FILE, "consume_constant", 0, 0);
+  }
+
+  /**
+   * Control: a list of a shape whose every axis is known, into which the program stores a value the
+   * analysis cannot read before the test, may take {@code None} there, so the element stored there
+   * may be a scalar {@code int32} tensor.
+   */
+  @Test
+  public void testUnread() throws ClassHierarchyException, CancelException, IOException {
+    test(FORMS_FILE, "consume_unread", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
+  }
 }
