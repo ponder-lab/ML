@@ -712,8 +712,76 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
 
     Set<DType> xDTypes = this.getOperandDTypes(builder, xVn);
     if (yVn > 0) xDTypes = this.broadcastingMemberDTypes(builder, xVn, yVn, xDTypes);
+    if (yVn > 0 && this.tensorOperands(builder, xVn, yVn)) {
+      Set<DType> yDTypes = this.getOperandDTypes(builder, yVn);
+      yDTypes = this.broadcastingMemberDTypes(builder, yVn, xVn, yDTypes);
+      if (xDTypes != null && yDTypes != null && !xDTypes.isEmpty() && !yDTypes.isEmpty()) {
+        Set<DType> narrowed = narrowUnknown(xDTypes, yDTypes);
+        LOGGER.fine(
+            () ->
+                "ElementWiseOperation getDefaultDTypes: tensor operands "
+                    + xVn
+                    + " and "
+                    + yVn
+                    + " narrowed to "
+                    + narrowed);
+        return narrowed;
+      }
+    }
     LOGGER.fine("ElementWiseOperation getDefaultDTypes dtypes: " + xDTypes);
     return resultDTypes(builder, xDTypes);
+  }
+
+  /**
+   * Whether both operands may only be TensorFlow tensors, each allocation of either a {@code
+   * Tensor} (<a href="https://github.com/wala/ML/issues/1424">wala/ML#1424</a>). TensorFlow raises
+   * on operands of different dtypes, so only such a pair narrows its result's dtype by both
+   * operands. A NumPy array, a list or tuple, a constant, a Python scalar or a {@code tf.Variable}
+   * makes the operation one whose promotion the other operand does not decide, and an operand with
+   * no allocation decides nothing. A manually anchored instance reads its operands caller-side and
+   * is not narrowed.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param xVn The value number of the left operand.
+   * @param yVn The value number of the right operand.
+   * @return {@code true} iff every allocation of both operands is a {@code Tensor}.
+   */
+  private boolean tensorOperands(PropagationCallGraphBuilder builder, int xVn, int yVn) {
+    if (this.source == null) return false;
+    for (int vn : new int[] {xVn, yVn}) {
+      if (vn <= 0 || this.getNode().getIR().getSymbolTable().isConstant(vn)) return false;
+      PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+      OrdinalSet<InstanceKey> pts =
+          excludeClientOnlyKeys(
+              pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(this.getNode(), vn)));
+      if (pts == null || pts.isEmpty()) return false;
+      for (InstanceKey key : pts)
+        if (key instanceof ConstantKey
+            || !(key instanceof AllocationSiteInNode)
+            || !key.concreteType().getReference().equals(TensorFlowTypes.TENSOR_TYPE)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * The dtypes a result of two tensor operands may have (<a
+   * href="https://github.com/wala/ML/issues/1424">wala/ML#1424</a>): the left operand's known
+   * dtypes, and, when the left operand may have an unknown dtype, the right operand's reading in
+   * its place. TensorFlow rejects tensor operands of different dtypes, so a dtype under the left
+   * operand's unknown is one the right operand has, and the right operand's reading holds it or an
+   * unknown dtype; the result holds the true dtype whenever each operand's reading holds its own or
+   * an unknown dtype. The result grows with either operand, and it never holds more than the left
+   * operand's reading alone, which an unknown dtype covers.
+   *
+   * @param x The left operand's dtypes.
+   * @param y The right operand's dtypes.
+   * @return The result's dtypes.
+   */
+  static Set<DType> narrowUnknown(Set<DType> x, Set<DType> y) {
+    Set<DType> ret = EnumSet.noneOf(DType.class);
+    for (DType d : x) if (d != DType.UNKNOWN) ret.add(d);
+    if (x.contains(DType.UNKNOWN)) ret.addAll(y);
+    return ret;
   }
 
   /**
