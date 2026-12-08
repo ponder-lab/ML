@@ -97,7 +97,12 @@ public class TestKerasCallInput extends AbstractTensorTest {
    */
   @Test(timeout = 60_000)
   public void testRelayed() throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "consume_relayed", 1, 1, Map.of(2, Set.of(TENSOR_2_FLOAT32)));
+    test(
+        "tf2_test_keras_call_input_relayed.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_FLOAT32)));
   }
 
   /**
@@ -106,6 +111,11 @@ public class TestKerasCallInput extends AbstractTensorTest {
    */
   @Test(timeout = 60_000)
   public void testRefreshed() throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "consume_refreshed", 1, 1, Map.of(2, Set.of(TENSOR_2_FLOAT32)));
+    test(
+        "tf2_test_keras_call_input_refreshed.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_FLOAT32)));
   }
 }

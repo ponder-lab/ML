@@ -49,6 +49,16 @@ public class KerasCallInput extends TensorGenerator {
         Set.of(key.getSource()), builder.getPointerAnalysis().getInstanceKeyMapping());
   }
 
+  /**
+   * A shallow copy, as {@link TensorGenerator#copy()} replays a memoized dispatch.
+   *
+   * <p>A shallow copy suffices: {@link #key} is immutable.
+   */
+  @Override
+  protected KerasCallInput clone() throws CloneNotSupportedException {
+    return (KerasCallInput) super.clone();
+  }
+
   @Override
   protected Set<List<Dimension<?>>> getDefaultShapes(PropagationCallGraphBuilder builder) {
     Set<List<Dimension<?>>> shapes = this.getShapesOfValue(builder, this.sources(builder));
