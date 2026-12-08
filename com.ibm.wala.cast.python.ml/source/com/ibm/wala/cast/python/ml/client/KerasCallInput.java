@@ -3,7 +3,6 @@ package com.ibm.wala.cast.python.ml.client;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType.FLOAT32;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType.UNKNOWN;
 
-import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.CallInputKey;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
@@ -34,7 +33,7 @@ public class KerasCallInput extends TensorGenerator {
    *
    * @param key The conversion.
    */
-  public KerasCallInput(CallInputKey key) {
+  KerasCallInput(CallInputKey key) {
     super(key.getNode());
     this.key = key;
   }
@@ -43,14 +42,11 @@ public class KerasCallInput extends TensorGenerator {
    * What the conversion converts.
    *
    * @param builder The builder that made the conversion.
-   * @return The objects, as a points-to set.
+   * @return The object, as a points-to set.
    */
   private OrdinalSet<InstanceKey> sources(PropagationCallGraphBuilder builder) {
-    Set<InstanceKey> sources =
-        builder instanceof PythonSSAPropagationCallGraphBuilder python
-            ? python.getCallInputSources(key)
-            : Set.of();
-    return OrdinalSet.toOrdinalSet(sources, builder.getPointerAnalysis().getInstanceKeyMapping());
+    return OrdinalSet.toOrdinalSet(
+        Set.of(key.getSource()), builder.getPointerAnalysis().getInstanceKeyMapping());
   }
 
   @Override

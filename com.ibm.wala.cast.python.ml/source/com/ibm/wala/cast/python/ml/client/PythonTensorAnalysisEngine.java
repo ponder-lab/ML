@@ -30,6 +30,7 @@ import com.ibm.wala.cast.python.client.PythonAnalysisEngine;
 import com.ibm.wala.cast.python.ipa.callgraph.ForwardingCallStringSelector;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonConstructorTargetSelector;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
+import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.CallInputKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.DescriptorAttribute;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.DescriptorKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.DescriptorSource;
@@ -3512,6 +3513,10 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
    *     there stores a value that does not vary, with at least one such write.
    */
   private static boolean mayVaryAt(CallGraph cg, InstanceKey ik, int position) {
+    // A copy `Layer.__call__` makes of a structure in its input holds at each position the
+    // conversion of what its source holds there (wala/ML#1428), so it varies where its source does.
+    if (ik instanceof CallInputKey copy && !copy.isLeaf())
+      return mayVaryAt(cg, copy.getSource(), position);
     if (!(ik instanceof AllocationSiteInNode allocation)) return true;
     CGNode node = allocation.getNode();
     IR ir = node.getIR();

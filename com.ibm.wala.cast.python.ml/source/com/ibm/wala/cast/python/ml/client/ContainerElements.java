@@ -10,6 +10,7 @@ import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
 import com.ibm.wala.cast.ipa.callgraph.AstPointerKeyFactory;
 import com.ibm.wala.cast.loader.AstMethod;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
+import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.CallInputKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.ElementMirrorKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.ListWrapKey;
 import com.ibm.wala.cast.python.ipa.summaries.SummaryExactPositions;
@@ -287,7 +288,8 @@ final class ContainerElements {
    * positions (wala/ML#1265; see {@link SummaryExactPositions}), or the one-element list the
    * builder makes where a summary wraps a value in a list ({@link ListWrapKey}). A dataset
    * element's structure copies the positions of the structure it was built from (wala/ML#1190), so
-   * its catalog holds run-time positions exactly when its source's does.
+   * its catalog holds run-time positions exactly when its source's does, and so does the copy
+   * {@code Layer.__call__} makes of a structure in its input (wala/ML#1428).
    *
    * @param builder The builder, which holds the summaries' marks.
    * @param container The container.
@@ -297,6 +299,8 @@ final class ContainerElements {
       PropagationCallGraphBuilder builder, InstanceKey container) {
     if (container instanceof ElementMirrorKey mirror && !mirror.isLeaf())
       return hasRunTimePositions(builder, mirror.getSource());
+    if (container instanceof CallInputKey copy && !copy.isLeaf())
+      return hasRunTimePositions(builder, copy.getSource());
     if (isProgramDisplay(container) || container instanceof ListWrapKey) return true;
     return container instanceof AllocationSiteInNode asin
         && builder instanceof PythonSSAPropagationCallGraphBuilder python
