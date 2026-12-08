@@ -873,6 +873,39 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
   }
 
   /**
+   * An operand's dtypes, read without its list and tuple allocations when it has others. A Python
+   * float literal combined with a list or a tuple raises a {@code TypeError}, so such a member
+   * contributes nothing to the result, and reading it as a tensor would convert it as TensorFlow
+   * does, as {@code float32} for a float list that NumPy makes {@code float64} (<a
+   * href="https://github.com/wala/ML/issues/1423">wala/ML#1423</a>). An operand all of whose
+   * allocations are sequences, or that is itself a nested operation, is read whole.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param vn The value number of the operand.
+   * @return The operand's dtypes.
+   */
+  private Set<DType> withoutSequenceMembers(PropagationCallGraphBuilder builder, int vn) {
+    if (getNestedForBinop(builder, vn) != null) return this.getOperandDTypes(builder, vn);
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    OrdinalSet<InstanceKey> pts =
+        excludeClientOnlyKeys(
+            pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(this.getNode(), vn)));
+    if (pts == null || pts.isEmpty()) return this.getOperandDTypes(builder, vn);
+    List<InstanceKey> others = new java.util.ArrayList<>();
+    boolean sequence = false;
+    for (InstanceKey key : pts) {
+      TypeReference type = key.concreteType().getReference();
+      if (type.equals(PythonTypes.list) || type.equals(PythonTypes.tuple)) sequence = true;
+      else others.add(key);
+    }
+    if (!sequence || others.isEmpty()) return this.getOperandDTypes(builder, vn);
+    LOGGER.fine(
+        () -> "ElementWiseOperation operand vn=" + vn + ": reading it without its sequences.");
+    return this.getDTypesOfValue(
+        builder, OrdinalSet.toOrdinalSet(others, pa.getInstanceKeyMapping()));
+  }
+
+  /**
    * Computes the dtype of an element-wise result whose other operand is a Python float literal.
    *
    * <p>The previous rule promoted every such result to {@code float32}, citing {@code
@@ -894,7 +927,8 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
    * @return The dtypes of the result.
    */
   private Set<DType> promoteWithFloatLiteral(PropagationCallGraphBuilder builder, int operandVn) {
-    Set<DType> operandDTypes = operandVn > 0 ? this.getOperandDTypes(builder, operandVn) : null;
+    Set<DType> operandDTypes =
+        operandVn > 0 ? this.withoutSequenceMembers(builder, operandVn) : null;
     LOGGER.fine(
         () ->
             "ElementWiseOperation getDefaultDTypes: float literal beside operand vn="
