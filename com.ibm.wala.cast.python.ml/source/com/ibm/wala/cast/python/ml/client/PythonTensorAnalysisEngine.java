@@ -1192,6 +1192,16 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
               PythonSSAPropagationCallGraphBuilder.SetReader reader) {
             return IsInstanceOracle.isInstance(object, classObject, reader);
           }
+
+          @Override
+          public boolean isTensorPredicate(InstanceKey callee) {
+            return IsTensorOracle.isTensorPredicate(callee);
+          }
+
+          @Override
+          public PythonSSAPropagationCallGraphBuilder.Truth isTensor(InstanceKey object) {
+            return IsTensorOracle.isTensor(object);
+          }
         });
 
     // A zip's element is the structure of datasets it is given, each replaced by its element

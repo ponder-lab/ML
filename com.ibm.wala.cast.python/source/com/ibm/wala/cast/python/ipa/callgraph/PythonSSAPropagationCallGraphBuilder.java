@@ -11819,6 +11819,32 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     default Truth isInstance(InstanceKey object, InstanceKey classObject, SetReader reader) {
       return Truth.BOTH;
     }
+
+    /**
+     * Whether a function object is a predicate that answers whether its one argument is a tensor,
+     * such as {@code tf.is_tensor} (<a
+     * href="https://github.com/wala/ML/issues/1415">wala/ML#1415</a>). Without an answer, no call
+     * is read as such a test.
+     *
+     * @param callee The function object.
+     * @return {@code true} iff a call of it is a tensor test.
+     */
+    default boolean isTensorPredicate(InstanceKey callee) {
+      return false;
+    }
+
+    /**
+     * Whether an object is a tensor, as a tensor test answers it (<a
+     * href="https://github.com/wala/ML/issues/1415">wala/ML#1415</a>). Without an answer, the test
+     * decides nothing.
+     *
+     * @param object The object.
+     * @return {@link Truth#TRUE} or {@link Truth#FALSE} when the object decides it, and {@link
+     *     Truth#BOTH} otherwise.
+     */
+    default Truth isTensor(InstanceKey object) {
+      return Truth.BOTH;
+    }
   }
 
   /** Reads a value's points-to set for a guard (wala/ML#1053). */
@@ -12348,6 +12374,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     if (def instanceof PythonInvokeInstruction call) {
       Truth truth = isInstanceTruth(node, symbolTable, du, call, operands);
       if (truth != null) return truth;
+      truth = isTensorTruth(node, symbolTable, du, call, operands);
+      if (truth != null) return truth;
     }
     if (def instanceof EachElementGetInstruction || def instanceof ForElementGetInstruction)
       return Truth.BOTH;
@@ -12361,6 +12389,39 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       Boolean member = truthOf(constant.getValue());
       if (member == null) return Truth.BOTH;
       truth = truth.or(Truth.of(member));
+    }
+    return truth;
+  }
+
+  /**
+   * The truth of a tensor test, such as {@code tf.is_tensor(x)}, off the current points-to sets (<a
+   * href="https://github.com/wala/ML/issues/1415">wala/ML#1415</a>), as the guard validator answers
+   * whether each object {@code x} may be is a tensor. The test holds when every object is, fails
+   * when none is, and is {@link Truth#NEITHER} while {@code x} holds nothing yet.
+   *
+   * @return The truth, or {@code null} when the call is not such a test.
+   */
+  private Truth isTensorTruth(
+      CGNode node,
+      SymbolTable symbolTable,
+      DefUse du,
+      PythonInvokeInstruction call,
+      Set<GuardRead> operands) {
+    if (guardValidator == null
+        || call.getNumberOfUses() != 2
+        || call.getNumberOfKeywordParameters() != 0
+        || call.firstStarredPosition() != -1) return null;
+    Collection<InstanceKey> callees = guardContents(node, symbolTable, du, call.getUse(0));
+    if (callees == null || callees.isEmpty()) return null;
+    for (InstanceKey callee : callees) if (!guardValidator.isTensorPredicate(callee)) return null;
+    Collection<InstanceKey> objects = guardContents(node, symbolTable, du, call.getUse(1));
+    if (objects == null) return Truth.BOTH;
+    operands.add(new GuardRead(node, call.getUse(1)));
+    if (objects.isEmpty()) return Truth.NEITHER;
+    Truth truth = Truth.NEITHER;
+    for (InstanceKey object : objects) {
+      truth = truth.or(guardValidator.isTensor(object));
+      if (truth == Truth.BOTH) break;
     }
     return truth;
   }

@@ -938,6 +938,9 @@
         <new def="sort" class="Ltensorflow/functions/sort"/>
         <putfield class="LRoot" field="sort" fieldType="LRoot" ref="x" value="sort"/>
         <putfield class="LRoot" field="sort" fieldType="LRoot" ref="sort_ops" value="sort"/>
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/is_tensor -->
+        <new def="is_tensor" class="Ltensorflow/functions/is_tensor"/>
+        <putfield class="LRoot" field="is_tensor" fieldType="LRoot" ref="x" value="is_tensor"/>
         <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/argsort -->
         <new def="argsort" class="Ltensorflow/functions/argsort"/>
         <putfield class="LRoot" field="argsort" fieldType="LRoot" ref="x" value="argsort"/>
@@ -2554,6 +2557,13 @@
       <class name="constant" allocatable="true"></class>
     </package>
     <package name="tensorflow/functions">
+      <class name="is_tensor" allocatable="true">
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/is_tensor. Whether `x` is a tensor. The result is a Python `bool`, so the call allocates no tensor; the branch fold reads `if tf.is_tensor(x):` from the objects `x` may be (wala/ML#1415). -->
+        <method name="do" descriptor="()LRoot;" numArgs="2" paramNames="self x">
+          <new def="res" class="Lobject"/>
+          <return value="res"/>
+        </method>
+      </class>
       <class name="executing_eagerly" allocatable="true">
         <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/executing_eagerly. Whether the current thread runs eagerly: `True` in a module's own body under TensorFlow 2, `False` inside a `tf.function`. The result is a Python `bool`, so the call allocates no tensor; the branch fold reads a call to this summary in a module's own body as `True` (wala/ML#1110). -->
         <method name="do" descriptor="()LRoot;" numArgs="1" paramNames="self">
