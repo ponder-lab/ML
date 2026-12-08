@@ -132,4 +132,19 @@ public class TestKerasCallInput extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TensorType.of(INT_32, 2))));
   }
+
+  /**
+   * The tensor a layer converts its input to is dense, so an {@code isinstance} test against {@code
+   * tf.sparse.SparseTensor} rules out the sparse arm, whose result would otherwise reach the
+   * consumer.
+   */
+  @Test
+  public void testSparseArm() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_keras_call_input_sparse_arm.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_32, 4))));
+  }
 }
