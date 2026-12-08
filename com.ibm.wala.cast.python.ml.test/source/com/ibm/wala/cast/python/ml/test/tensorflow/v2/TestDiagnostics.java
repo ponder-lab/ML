@@ -1,7 +1,6 @@
 package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
 
-import static com.ibm.wala.cast.python.ml.test.TestPythonMLCallGraphShape.ReportedError.reshape;
-
+import com.ibm.wala.cast.python.ml.analysis.TensorTypeAnalysis.ReshapeError;
 import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
 import com.ibm.wala.util.CancelException;
@@ -23,7 +22,9 @@ public class TestDiagnostics extends AbstractTensorTest {
     testErrors(
         "tf2_test_reshape_error.py",
         "reshape_mismatch",
-        Set.of(reshape(8, TensorType.of(FLOAT_32, 2, 3), TensorType.of(FLOAT_32, 4, 2))));
+        Set.of(
+            new ReshapeError(
+                TensorType.of(FLOAT_32, 2, 3), TensorType.of(FLOAT_32, 4, 2), at(8), null)));
   }
 
   /** Reshaping 6 values to a shape of 6 reports nothing. */
@@ -49,7 +50,7 @@ public class TestDiagnostics extends AbstractTensorTest {
     testErrors(
         "tf2_test_reshape_scalar_error.py",
         "reshape_scalar",
-        Set.of(reshape(7, TensorType.of(INT_32), TensorType.of(INT_32, 1))));
+        Set.of(new ReshapeError(TensorType.of(INT_32), TensorType.of(INT_32, 1), at(7), null)));
   }
 
   /**

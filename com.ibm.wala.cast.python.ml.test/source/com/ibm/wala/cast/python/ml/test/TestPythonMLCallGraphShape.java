@@ -13,10 +13,11 @@ import com.ibm.wala.cast.python.ml.analysis.TensorTypeAnalysis.ConvError;
 import com.ibm.wala.cast.python.ml.analysis.TensorTypeAnalysis.ReshapeError;
 import com.ibm.wala.cast.python.ml.analysis.TensorVariable;
 import com.ibm.wala.cast.python.ml.client.PythonTensorAnalysisEngine;
-import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.cast.python.test.TestJythonCallGraphShape;
 import com.ibm.wala.cast.python.types.PythonTypes;
 import com.ibm.wala.cast.python.util.Util;
+import com.ibm.wala.cast.tree.CAstSourcePositionMap.Position;
+import com.ibm.wala.cast.tree.impl.LineNumberPosition;
 import com.ibm.wala.cast.types.AstMethodReference;
 import com.ibm.wala.classLoader.CallSiteReference;
 import com.ibm.wala.classLoader.Module;
@@ -40,6 +41,7 @@ import java.io.File;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -198,52 +200,32 @@ public abstract class TestPythonMLCallGraphShape extends TestJythonCallGraphShap
   }
 
   /**
-   * An error the analysis reports, as its line, its kind and the types it names, so a test compares
-   * what the error says rather than how its message is written.
+   * A position on a line of a fixture, where a test expects an error to be reported.
    *
-   * @param line The line it is reported on.
-   * @param kind Its class.
-   * @param details The types and values it names: a reshape's input and target types, a
-   *     convolution's input type and spatial dimensions, else its message.
+   * @param line The line.
+   * @return The position.
    */
-  public record ReportedError(int line, Class<? extends AnalysisError> kind, List<Object> details) {
+  protected static Position at(int line) {
+    return new LineNumberPosition(null, null, line);
+  }
 
-    /**
-     * A reshape of an input whose number of elements is not its target's.
-     *
-     * @param line The line it is reported on.
-     * @param from The input's type.
-     * @param to The target type.
-     * @return The error.
-     */
-    public static ReportedError reshape(int line, TensorType from, TensorType to) {
-      return new ReportedError(line, ReshapeError.class, List.of(from, to));
-    }
-
-    /**
-     * A convolution of an input whose rank is not the convolution's.
-     *
-     * @param line The line it is reported on.
-     * @param from The input's type.
-     * @param dimensions The convolution's spatial dimensions.
-     * @return The error.
-     */
-    public static ReportedError conv(int line, TensorType from, int dimensions) {
-      return new ReportedError(line, ConvError.class, List.of(from, dimensions));
-    }
-
-    /**
-     * Describes an error the analysis reported.
-     *
-     * @param error The error.
-     * @return The error as its line, its kind and the types it names.
-     */
-    static ReportedError of(AnalysisError error) {
-      int line = error.position().getFirstLine();
-      if (error instanceof ReshapeError r) return reshape(line, r.from(), r.to());
-      if (error instanceof ConvError c) return conv(line, c.from(), c.dimensions());
-      return new ReportedError(line, error.getClass(), List.of(error.toString()));
-    }
+  /**
+   * What a test compares of an error: its class, its line and the types it names, so a test
+   * compares what the error says rather than how its message is written or where on the line it is.
+   * An error of another kind than a reshape or a convolution is compared by its message.
+   *
+   * @param error The error.
+   * @return The error's class, line and types.
+   */
+  private static List<Object> describe(AnalysisError error) {
+    List<Object> description =
+        new ArrayList<>(List.of(error.getClass().getSimpleName(), error.position().getFirstLine()));
+    if (error instanceof ReshapeError reshape)
+      description.addAll(List.of(reshape.from(), reshape.to()));
+    else if (error instanceof ConvError conv)
+      description.addAll(List.of(conv.from(), conv.dimensions()));
+    else description.add(error.toString());
+    return description;
   }
 
   /**
@@ -255,12 +237,13 @@ public abstract class TestPythonMLCallGraphShape extends TestJythonCallGraphShap
    * @param filename The fixture.
    * @param functionName The function of the fixture whose errors are tested.
    * @param expectedErrors The errors expected in the function, none for a function that must report
-   *     nothing.
+   *     nothing, each placed {@link #at} its line.
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws CancelException On analysis cancellation.
    * @throws IOException On I/O error reading the fixture.
    */
-  protected void testErrors(String filename, String functionName, Set<ReportedError> expectedErrors)
+  protected void testErrors(
+      String filename, String functionName, Set<? extends AnalysisError> expectedErrors)
       throws ClassHierarchyException, CancelException, IOException {
     ErrorReport report = this.getErrors(filename);
     String declaringClass = "Lscript " + filename + "/" + functionName;
@@ -269,17 +252,19 @@ public abstract class TestPythonMLCallGraphShape extends TestJythonCallGraphShap
         StreamSupport.stream(report.callGraph().spliterator(), false)
             .anyMatch(node -> isDeclaredBy(node, declaringClass)));
 
-    Set<ReportedError> reported = new HashSet<>();
+    Set<List<Object>> reported = new HashSet<>();
     report
         .errors()
         .forEach(
             (key, error) -> {
               if (key instanceof LocalPointerKey
                   && isDeclaredBy(((LocalPointerKey) key).getNode(), declaringClass))
-                reported.add(ReportedError.of(error));
+                reported.add(describe(error));
             });
 
-    assertEquals("The errors reported in " + functionName, expectedErrors, reported);
+    Set<List<Object>> expected = new HashSet<>();
+    for (AnalysisError error : expectedErrors) expected.add(describe(error));
+    assertEquals("The errors reported in " + functionName, expected, reported);
   }
 
   /**
