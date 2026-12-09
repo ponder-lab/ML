@@ -94,7 +94,8 @@ final class IsTensorOracle {
    */
   static Truth isTensor(InstanceKey object) {
     if (object instanceof ConstantKey || isPythonScalarKey(object)) return Truth.FALSE;
-    // What `Layer.__call__` converts its input to is a tensor (wala/ML#1428).
+    // What `Layer.__call__` converts its input to is a tensor (wala/ML#1428): a conversion is only
+    // ever made of an array or a Python scalar.
     if (object instanceof CallInputKey input && input.isLeaf()) return Truth.TRUE;
     TypeReference type = allocatedType(object);
     if (type == null) return Truth.BOTH;

@@ -189,7 +189,8 @@ final class IsInstanceOracle {
     TypeReference type = allocatedType(object);
     if (type == null) return Truth.BOTH;
     // What `Layer.__call__` converts its input to is a tensor of the conversion's type, which no
-    // operation allocates (wala/ML#1428).
+    // operation allocates (wala/ML#1428). A conversion is only ever made of an array or a Python
+    // scalar, so it is a dense tensor; a sparse source passes as itself and is no conversion.
     if (object instanceof CallInputKey input && input.isLeaf())
       return type.equals(instanceType) ? Truth.TRUE : Truth.FALSE;
     String opName =
