@@ -22,10 +22,15 @@
       <class name="SparseMatrix" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="6" paramNames="self index value shape merge is_diag">
           <new def="res" class="Ltf_sparse/sparse_matrix/SparseMatrix"/>
+          <putfield class="LRoot" field="value" fieldType="LRoot" ref="res" value="value"/>
           <new def="matmul_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/matmul"/>
           <putfield class="LRoot" field="matmul" fieldType="LRoot" ref="res" value="matmul_fn"/>
           <new def="dropout_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/dropout"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="dropout_fn" value="res"/>
           <putfield class="LRoot" field="dropout" fieldType="LRoot" ref="res" value="dropout_fn"/>
+          <new def="to_sparse_tensor_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/to_sparse_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_sparse_tensor_fn" value="res"/>
+          <putfield class="LRoot" field="to_sparse_tensor" fieldType="LRoot" ref="res" value="to_sparse_tensor_fn"/>
           <return value="res"/>
         </method>
       </class>
@@ -36,7 +41,11 @@
           <new def="matmul_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/matmul"/>
           <putfield class="LRoot" field="matmul" fieldType="LRoot" ref="res" value="matmul_fn"/>
           <new def="dropout_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/dropout"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="dropout_fn" value="res"/>
           <putfield class="LRoot" field="dropout" fieldType="LRoot" ref="res" value="dropout_fn"/>
+          <new def="to_sparse_tensor_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/to_sparse_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_sparse_tensor_fn" value="res"/>
+          <putfield class="LRoot" field="to_sparse_tensor" fieldType="LRoot" ref="res" value="to_sparse_tensor_fn"/>
           <return value="res"/>
         </method>
       </class>
@@ -47,7 +56,11 @@
           <new def="matmul_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/matmul"/>
           <putfield class="LRoot" field="matmul" fieldType="LRoot" ref="res" value="matmul_fn"/>
           <new def="dropout_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/dropout"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="dropout_fn" value="res"/>
           <putfield class="LRoot" field="dropout" fieldType="LRoot" ref="res" value="dropout_fn"/>
+          <new def="to_sparse_tensor_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/to_sparse_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_sparse_tensor_fn" value="res"/>
+          <putfield class="LRoot" field="to_sparse_tensor" fieldType="LRoot" ref="res" value="to_sparse_tensor_fn"/>
           <return value="res"/>
         </method>
       </class>
@@ -58,7 +71,11 @@
           <new def="matmul_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/matmul"/>
           <putfield class="LRoot" field="matmul" fieldType="LRoot" ref="res" value="matmul_fn"/>
           <new def="dropout_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/dropout"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="dropout_fn" value="res"/>
           <putfield class="LRoot" field="dropout" fieldType="LRoot" ref="res" value="dropout_fn"/>
+          <new def="to_sparse_tensor_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/to_sparse_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_sparse_tensor_fn" value="res"/>
+          <putfield class="LRoot" field="to_sparse_tensor" fieldType="LRoot" ref="res" value="to_sparse_tensor_fn"/>
           <return value="res"/>
         </method>
       </class>
@@ -79,10 +96,27 @@
       <class name="dropout" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="3" paramNames="self drop_rate training">
           <new def="res" class="Ltf_sparse/sparse_matrix/SparseMatrix"/>
+          <getfield class="LRoot" field="receiver" fieldType="LRoot" ref="self" def="matrix"/>
+          <getfield class="LRoot" field="value" fieldType="LRoot" ref="matrix" def="value"/>
+          <putfield class="LRoot" field="value" fieldType="LRoot" ref="res" value="value"/>
           <new def="matmul_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/matmul"/>
           <putfield class="LRoot" field="matmul" fieldType="LRoot" ref="res" value="matmul_fn"/>
           <new def="dropout_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/dropout"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="dropout_fn" value="res"/>
           <putfield class="LRoot" field="dropout" fieldType="LRoot" ref="res" value="dropout_fn"/>
+          <new def="to_sparse_tensor_fn" class="Ltf_sparse/sparse_matrix/SparseMatrix/to_sparse_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="to_sparse_tensor_fn" value="res"/>
+          <putfield class="LRoot" field="to_sparse_tensor" fieldType="LRoot" ref="res" value="to_sparse_tensor_fn"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <!-- `SparseMatrix.to_sparse_tensor()`: a `tf.SparseTensor` of the matrix's index, values and shape, whose `values` are the matrix's own (gap D of tf_geometric's `mean_pool`). The receiver is the method object's `receiver`, as `StaticHashTable.lookup`'s is. -->
+      <class name="to_sparse_tensor" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="1" paramNames="self">
+          <getfield class="LRoot" field="receiver" fieldType="LRoot" ref="self" def="matrix"/>
+          <getfield class="LRoot" field="value" fieldType="LRoot" ref="matrix" def="value"/>
+          <new def="res" class="Ltensorflow/python/framework/sparse_tensor/SparseTensor"/>
+          <putfield class="LRoot" field="values" fieldType="LRoot" ref="res" value="value"/>
           <return value="res"/>
         </method>
       </class>
