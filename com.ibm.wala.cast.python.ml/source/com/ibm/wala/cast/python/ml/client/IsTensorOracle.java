@@ -2,6 +2,7 @@ package com.ibm.wala.cast.python.ml.client;
 
 import static com.ibm.wala.cast.python.util.Util.isPythonScalarKey;
 
+import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.CallInputKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.Truth;
 import com.ibm.wala.cast.python.ml.types.NumpyTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes;
@@ -93,6 +94,8 @@ final class IsTensorOracle {
    */
   static Truth isTensor(InstanceKey object) {
     if (object instanceof ConstantKey || isPythonScalarKey(object)) return Truth.FALSE;
+    // What `Layer.__call__` converts its input to is a tensor (wala/ML#1428).
+    if (object instanceof CallInputKey input && input.isLeaf()) return Truth.TRUE;
     TypeReference type = allocatedType(object);
     if (type == null) return Truth.BOTH;
     if (NON_TENSOR_TYPES.contains(type)) return Truth.FALSE;

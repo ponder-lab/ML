@@ -162,4 +162,20 @@ public class TestKerasCallInput extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TensorType.of(INT_32, 4), TensorType.of(INT_32, 2))));
   }
+
+  /**
+   * The copy a layer makes of its input list holds what the list holds, so a value the analysis
+   * does not hold, written into the list before the layer is applied, leaves an {@code isinstance}
+   * guard on the copy's element undecided, and the sparse arm the program takes reaches the
+   * consumer.
+   */
+  @Test
+  public void testUnseenElement() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_keras_call_input_unseen.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3).asSparse())));
+  }
 }
