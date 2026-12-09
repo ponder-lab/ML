@@ -14846,11 +14846,14 @@ public abstract class TensorGenerator implements Cloneable {
    * The tensor an index field of a function's returned list holds (wala/ML#1436): the list {@code
    * tf.py_function} or {@code tf.numpy_function} returns for a list or tuple {@code Tout}, whose
    * positions the builder fills with tensors of their own. As for a summary's piece ({@link
-   * #isListPieceField}), the field is the first variable of the dataflow that holds the tensor.
+   * #isListPieceField}), the field is the first variable of the dataflow that holds the tensor. A
+   * value the program stores into the list is held there too, and reaches the field's readers by
+   * its own store, so it does not stop the field holding the function's tensor (wala/ML#1451).
    *
    * @param builder The propagation call graph builder.
    * @param key The pointer key.
-   * @return The tensor's key, or {@code null} when the key is no such field or holds anything else.
+   * @return The tensor's key, or {@code null} when the key is no such field or holds no single such
+   *     tensor.
    */
   static FunctionResultKey functionResultSlot(PropagationCallGraphBuilder builder, PointerKey key) {
     if (!(key instanceof InstanceFieldKey field)
@@ -14858,9 +14861,8 @@ public abstract class TensorGenerator implements Cloneable {
         || !list.isList()) return null;
     FunctionResultKey ret = null;
     for (InstanceKey ik : builder.getPointerAnalysis().getPointsToSet(field))
-      if (!(ik instanceof FunctionResultKey slot)
-          || slot.isList()
-          || (ret != null && !ret.equals(slot))) return null;
+      if (!(ik instanceof FunctionResultKey slot) || slot.isList()) continue;
+      else if (ret != null && !ret.equals(slot)) return null;
       else ret = slot;
     return ret;
   }
