@@ -160,6 +160,22 @@ public class TestFunctionResults extends AbstractTensorTest {
   }
 
   /**
+   * A read before one position of the returned list is stored into another reads that position's
+   * own tensor beside the stored one (<a
+   * href="https://github.com/wala/ML/issues/1451">wala/ML#1451</a>).
+   */
+  @Test
+  public void testStoredWithinResult()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_py_function_stored_within.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32, TENSOR_UNKNOWN_SHAPE_INT64)));
+  }
+
+  /**
    * A {@code Tout} the analysis does not resolve, here {@code tf.as_dtype}'s result, still leaves
    * the call a tensor, of unknown dtype and shape: the call's result holds the summary's tensor
    * whatever {@code Tout} is.

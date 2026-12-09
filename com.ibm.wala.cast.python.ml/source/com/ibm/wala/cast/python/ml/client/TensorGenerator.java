@@ -14847,25 +14847,31 @@ public abstract class TensorGenerator implements Cloneable {
    * tf.py_function} or {@code tf.numpy_function} returns for a list or tuple {@code Tout}, whose
    * positions the builder fills with tensors of their own. As for a summary's piece ({@link
    * #isListPieceField}), the field is the first variable of the dataflow that holds the tensor. A
-   * value the program stores into the list is held there too, another function's tensor included,
-   * and reaches the field's readers by its own store, so it does not stop the field holding the
-   * list's own tensor, the one its call made for its result types (wala/ML#1451).
+   * value the program stores into the list is held there too, another function's tensor or one from
+   * another position of this list included, and reaches the field's readers by its own store, so it
+   * does not stop the field holding the list's own tensor for that position: the one its call made
+   * for its result types, at the field's index, or at {@code -2} for a field of contents
+   * (wala/ML#1451).
    *
    * @param builder The propagation call graph builder.
    * @param key The pointer key.
    * @return The tensor's key, or {@code null} when the key is no such field or holds no single
-   *     tensor of the list's own.
+   *     tensor of the list's own for that position.
    */
   static FunctionResultKey functionResultSlot(PropagationCallGraphBuilder builder, PointerKey key) {
     if (!(key instanceof InstanceFieldKey field)
         || !(field.getInstanceKey() instanceof FunctionResultKey list)
         || !list.isList()) return null;
+    String name = field.getField().getName().toString();
+    int position =
+        !name.isEmpty() && name.chars().allMatch(Character::isDigit) ? Integer.parseInt(name) : -2;
     FunctionResultKey ret = null;
     for (InstanceKey ik : builder.getPointerAnalysis().getPointsToSet(field))
       if (!(ik instanceof FunctionResultKey slot)
           || slot.isList()
           || !slot.getNode().equals(list.getNode())
-          || !slot.getResultTypes().equals(list.getResultTypes())) continue;
+          || !slot.getResultTypes().equals(list.getResultTypes())
+          || slot.getPosition() != position) continue;
       else if (ret != null && !ret.equals(slot)) return null;
       else ret = slot;
     return ret;
