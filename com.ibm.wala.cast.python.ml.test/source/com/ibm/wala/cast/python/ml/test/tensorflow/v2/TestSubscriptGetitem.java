@@ -315,4 +315,20 @@ public class TestSubscriptGetitem extends AbstractTensorTest {
   public void testSlice() throws ClassHierarchyException, CancelException, IOException {
     test(FILE, "by_slice", 1, 1, Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE)));
   }
+
+  /**
+   * A subscript whose receiver may be a builtin function, which has no allocation behind it, calls
+   * no method for that receiver: the analysis completes, and the array's element reaches the
+   * consumer (wala/ML#1448).
+   */
+  @Test
+  public void testBuiltinFunctionReceiver()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_subscript_builtin.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT64)));
+  }
 }
