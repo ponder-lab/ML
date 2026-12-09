@@ -305,6 +305,7 @@ import com.ibm.wala.cast.ir.ssa.EachElementGetInstruction;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.DescriptorKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.ElementMirrorKey;
+import com.ibm.wala.cast.python.ml.types.LibrosaTypes;
 import com.ibm.wala.cast.python.ml.types.NumpyTypes;
 import com.ibm.wala.cast.python.ml.types.ScipyTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes;
@@ -654,6 +655,11 @@ public class TensorGeneratorFactory {
     // (wala/ML#1418), registered here so one entry serves both dispatch routes.
     if (isType(type, TfSparseTypes.SPARSE_MATRIX_MATMUL.getDeclaringClass()))
       return anchor.makeGenerator(SparseMatrixMatmul::new, SparseMatrixMatmul::new);
+
+    // The waveform `librosa.load` reads (wala/ML#1434), registered here so one entry serves both
+    // dispatch routes.
+    if (isType(type, LibrosaTypes.WAVEFORM.getDeclaringClass()))
+      return anchor.makeGenerator(LibrosaWaveform::new, LibrosaWaveform::new);
 
     // The step an optimizer passes to its learning-rate schedule (wala/ML#1050). Registered here so
     // one entry serves both dispatch routes.

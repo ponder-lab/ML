@@ -1,0 +1,45 @@
+<?xml version="1.0" ?>
+<!DOCTYPE summary-spec>
+<!-- The `librosa` audio library (https://librosa.org): `librosa.load`, which reads an audio file into a waveform (wala/ML#1434). Only the waveform's type is modeled. -->
+<summary-spec>
+  <classloader name="PythonLoader">
+    <!-- `import librosa` resolves to this module object, whose `load` field is the loader. -->
+    <class name="librosa" allocatable="true">
+      <method name="import" static="true" descriptor="()Llibrosa;">
+        <new def="x" class="Llibrosa"/>
+        <new def="load_fn" class="Llibrosa/load"/>
+        <putfield class="LRoot" field="load" fieldType="LRoot" ref="x" value="load_fn"/>
+        <return value="x"/>
+      </method>
+    </class>
+    <package name="librosa">
+      <!-- https://librosa.org/doc/0.10.1/generated/librosa.load.html: `load(path, *, sr=22050, mono=True, offset=0.0, duration=None, dtype=np.float32, res_type="soxr_hq")` returns `(y, sr)`, the waveform and its sample rate, a Python number. The waveform is produced by its own class, as `np.unique`'s slots are, so a read of the tuple's field 0 dispatches its generator, `LibrosaWaveform`, and the tuple itself is no tensor. -->
+      <class name="load" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="8" paramNames="self path sr mono offset duration dtype res_type">
+          <new def="waveform_fn" class="Llibrosa/waveform"/>
+          <call class="Llibrosa/waveform" name="do" type="virtual" def="y" descriptor="()LRoot;" arg0="waveform_fn" arg1="mono" arg2="dtype" numArgs="3"/>
+          <new def="rate" class="Lint"/>
+          <new def="ret" class="Ltuple"/>
+          <putfield class="LRoot" field="0" fieldType="LRoot" ref="ret" value="y"/>
+          <putfield class="LRoot" field="1" fieldType="LRoot" ref="ret" value="rate"/>
+          <return value="ret"/>
+        </method>
+      </class>
+      <!-- Slot 0 of `librosa.load`: the waveform, a fresh ndarray of rank 1, or rank 2 (channels, samples) when `mono` is false, of `dtype`, `float32` by default; see `LibrosaWaveform`. -->
+      <class name="waveform" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="3" paramNames="self mono dtype">
+          <new def="ret" class="Lnumpy/ndarray"/>
+          <new def="astype_fn" class="Lnumpy/ndarray/astype"/>
+          <putfield class="LRoot" field="astype" fieldType="LRoot" ref="ret" value="astype_fn"/>
+          <new def="tolist_fn" class="Lnumpy/ndarray/tolist"/>
+          <putfield class="LRoot" field="tolist" fieldType="LRoot" ref="ret" value="tolist_fn"/>
+          <new def="reshape_fn" class="Lnumpy/ndarray/reshape"/>
+          <putfield class="LRoot" field="reshape" fieldType="LRoot" ref="ret" value="reshape_fn"/>
+          <new def="transpose_fn" class="Lnumpy/ndarray/transpose"/>
+          <putfield class="LRoot" field="transpose" fieldType="LRoot" ref="ret" value="transpose_fn"/>
+          <return value="ret"/>
+        </method>
+      </class>
+    </package>
+  </classloader>
+</summary-spec>
