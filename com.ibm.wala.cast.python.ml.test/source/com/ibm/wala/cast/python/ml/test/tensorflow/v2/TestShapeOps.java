@@ -3713,8 +3713,8 @@ public class TestShapeOps extends AbstractTensorTest {
   public void testNpHstackMatrices()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
     test(
-        "tf2_test_np_hstack.py",
-        "consume_matrices",
+        "tf2_test_np_hstack_matrices.py",
+        "consume",
         1,
         1,
         Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 7))));
@@ -3733,8 +3733,8 @@ public class TestShapeOps extends AbstractTensorTest {
   public void testNpHstackVectors()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
     test(
-        "tf2_test_np_hstack.py",
-        "consume_vectors",
+        "tf2_test_np_hstack_vectors.py",
+        "consume",
         1,
         1,
         Map.of(2, Set.of(TensorType.of(FLOAT_64, 5))));
@@ -3753,11 +3753,31 @@ public class TestShapeOps extends AbstractTensorTest {
   public void testNpHstackPromoted()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
     test(
-        "tf2_test_np_hstack.py",
-        "consume_promoted",
+        "tf2_test_np_hstack_promoted.py",
+        "consume",
         1,
         1,
         Map.of(2, Set.of(TensorType.of(FLOAT_64, 2, 4))));
+  }
+
+  /**
+   * {@code np.hstack} over a scalar and a 1-D array raises the scalar to shape {@code (1,)} first:
+   * {@code (3,)} of {@code float64} (wala/ML#1008).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpHstackScalar()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_hstack_scalar.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 3))));
   }
 
   /**

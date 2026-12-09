@@ -27,6 +27,16 @@ public class NpHstack extends NpConcatenate {
     super(node);
   }
 
+  /**
+   * A shallow copy, as {@link TensorGenerator#copy()} replays a memoized dispatch.
+   *
+   * <p>A shallow copy suffices: it adds no field.
+   */
+  @Override
+  protected NpHstack clone() throws CloneNotSupportedException {
+    return (NpHstack) super.clone();
+  }
+
   @Override
   protected String getValuesParameterName() {
     return "tup";
