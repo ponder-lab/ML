@@ -303,6 +303,7 @@ import com.ibm.wala.cast.ir.ssa.AstPropertyWrite;
 import com.ibm.wala.cast.ir.ssa.CAstBinaryOp;
 import com.ibm.wala.cast.ir.ssa.EachElementGetInstruction;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
+import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.CallInputKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.DescriptorKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.ElementMirrorKey;
 import com.ibm.wala.cast.python.ml.types.NumpyTypes;
@@ -1219,7 +1220,8 @@ public class TensorGeneratorFactory {
         }
       }
 
-      for (Iterator<PointsToSetVariable> it = assignmentGraph.getPredNodes(current);
+      for (Iterator<PointsToSetVariable> it =
+              assignmentPredecessors(builder, assignmentGraph, current);
           it.hasNext(); ) {
         PointsToSetVariable pred = it.next();
         if (pred != null && visited.add(pred)) {
@@ -1263,7 +1265,8 @@ public class TensorGeneratorFactory {
         continue;
       }
       Set<Integer> infeasibleArms = infeasiblePhiArms(current, builder);
-      for (Iterator<PointsToSetVariable> it = assignmentGraph.getPredNodes(current);
+      for (Iterator<PointsToSetVariable> it =
+              assignmentPredecessors(builder, assignmentGraph, current);
           it.hasNext(); ) {
         PointsToSetVariable pred = it.next();
         if (pred == null || isArmOf(pred, current, infeasibleArms)) continue;
@@ -1304,7 +1307,8 @@ public class TensorGeneratorFactory {
         found = true;
         continue;
       }
-      for (Iterator<PointsToSetVariable> it = assignmentGraph.getPredNodes(current);
+      for (Iterator<PointsToSetVariable> it =
+              assignmentPredecessors(builder, assignmentGraph, current);
           it.hasNext(); ) {
         PointsToSetVariable pred = it.next();
         if (pred != null && visited.add(pred)) queue.add(pred);
@@ -2820,6 +2824,61 @@ public class TensorGeneratorFactory {
   }
 
   /**
+   * The predecessors of a variable in the assignment graph, and, for a layer's {@code inputs}
+   * formal that takes its argument converted (wala/ML#1428), that argument: the conversion binds it
+   * by a statement that is no assignment, so the graph has no edge for it, and a walk back from the
+   * formal would stop there.
+   *
+   * @param builder The propagation call graph builder.
+   * @param assignmentGraph The propagation system's assignment graph.
+   * @param variable The variable.
+   * @return Its predecessors.
+   */
+  private static Iterator<PointsToSetVariable> assignmentPredecessors(
+      PropagationCallGraphBuilder builder,
+      Graph<PointsToSetVariable> assignmentGraph,
+      PointsToSetVariable variable) {
+    if (!(builder instanceof PythonSSAPropagationCallGraphBuilder python))
+      return assignmentGraph.getPredNodes(variable);
+    Set<PointerKey> arguments = python.getCallInputArguments(variable.getPointerKey());
+    if (arguments.isEmpty()) return assignmentGraph.getPredNodes(variable);
+    List<PointsToSetVariable> predecessors = new ArrayList<>();
+    assignmentGraph.getPredNodes(variable).forEachRemaining(predecessors::add);
+    for (PointerKey argument : arguments)
+      if (!builder.getPropagationSystem().isImplicit(argument))
+        predecessors.add(builder.getPropagationSystem().findOrCreatePointsToSet(argument));
+    return predecessors.iterator();
+  }
+
+  /**
+   * Whether a copy of a structure in an application's input holds, at a position, an object its
+   * conversion converted (wala/ML#1428).
+   *
+   * @param builder The propagation call graph builder.
+   * @param copy The copy.
+   * @param index The position.
+   * @return {@code true} iff the copy's element at the position may be a conversion.
+   */
+  private static boolean holdsConversion(
+      PropagationCallGraphBuilder builder, CallInputKey copy, int index) {
+    IField field =
+        builder
+            .getClassHierarchy()
+            .resolveField(
+                FieldReference.findOrCreate(
+                    PythonTypes.Root,
+                    Atom.findOrCreateUnicodeAtom(String.valueOf(index)),
+                    PythonTypes.Root));
+    if (field == null) return true;
+    for (InstanceKey element :
+        builder
+            .getPointerAnalysis()
+            .getPointsToSet(builder.getPointerKeyForInstanceField(copy, field)))
+      if (element instanceof CallInputKey) return true;
+    return false;
+  }
+
+  /**
    * The generator of the value a tuple literal holds at a constant index, where the literal reaches
    * the reading node as a parameter or as a call's result: the join, over every tuple literal in
    * the value's points-to set, of {@link #literalElementGenerator} read in the literal's allocating
@@ -2849,6 +2908,13 @@ public class TensorGeneratorFactory {
     for (InstanceKey ik :
         excludeClientOnlyKeys(
             pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, objRef)))) {
+      // A copy `Layer.__call__` makes of a tuple in its input has its source's positions
+      // (wala/ML#1428), so its element is its source's where nothing there was converted; a
+      // converted element is typed only through the heap.
+      if (ik instanceof CallInputKey copy && !copy.isLeaf()) {
+        if (holdsConversion(builder, copy, index)) return null;
+        ik = copy.getSource();
+      }
       AllocationSiteInNode asin;
       try {
         asin = getAllocationSiteInNode(ik);
@@ -5140,7 +5206,8 @@ public class TensorGeneratorFactory {
         // comprehension element `dynamic[i] if s is None else s` that was the Python integer arm,
         // which has no generator, so the value read nothing.
         List<TensorGenerator> returned = new ArrayList<>();
-        for (Iterator<PointsToSetVariable> it = assignmentGraph.getPredNodes(source);
+        for (Iterator<PointsToSetVariable> it =
+                assignmentPredecessors(builder, assignmentGraph, source);
             it.hasNext(); ) {
           PointsToSetVariable pred = it.next();
           if (feasibleReturns != null

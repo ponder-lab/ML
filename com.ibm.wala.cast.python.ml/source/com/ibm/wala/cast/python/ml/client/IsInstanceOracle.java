@@ -2,6 +2,7 @@ package com.ibm.wala.cast.python.ml.client;
 
 import static com.ibm.wala.cast.python.util.Util.isPythonScalarKey;
 
+import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.CallInputKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.SetReader;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.Truth;
 import com.ibm.wala.cast.python.ml.types.NumpyTypes;
@@ -187,6 +188,11 @@ final class IsInstanceOracle {
     if (object instanceof ConstantKey || isPythonScalarKey(object)) return Truth.FALSE;
     TypeReference type = allocatedType(object);
     if (type == null) return Truth.BOTH;
+    // What `Layer.__call__` converts its input to is a tensor of the conversion's type, which no
+    // operation allocates (wala/ML#1428). A conversion is only ever made of an array or a Python
+    // scalar, so it is a dense tensor; a sparse source passes as itself and is no conversion.
+    if (object instanceof CallInputKey input && input.isLeaf())
+      return type.equals(instanceType) ? Truth.TRUE : Truth.FALSE;
     String opName =
         object instanceof AllocationSiteInNode site
             ? site.getNode().getMethod().getDeclaringClass().getName().toString()

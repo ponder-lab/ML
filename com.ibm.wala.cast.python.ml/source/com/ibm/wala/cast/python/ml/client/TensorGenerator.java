@@ -51,6 +51,7 @@ import com.ibm.wala.cast.ir.ssa.CAstUnaryOp;
 import com.ibm.wala.cast.ir.ssa.EachElementGetInstruction;
 import com.ibm.wala.cast.loader.AstMethod;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
+import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.CallInputKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.DescriptorKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.ElementMirrorKey;
 import com.ibm.wala.cast.python.ml.types.NumpyTypes;
@@ -5414,8 +5415,16 @@ public abstract class TensorGenerator implements Cloneable {
     PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
     for (InstanceKey object :
         excludeClientOnlyKeys(
-            pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, read.getObjectRef()))))
+            pa.getPointsToSet(
+                pa.getHeapModel().getPointerKeyForLocal(node, read.getObjectRef())))) {
+      // The copy `Layer.__call__` makes of a structure is written by no instruction: its fields
+      // hold what its source's do (wala/ML#1428).
+      while (object instanceof CallInputKey copy && !copy.isLeaf()) {
+        if (hasUnseenWrite(builder, object, field)) return true;
+        object = copy.getSource();
+      }
       if (hasUnseenWrite(builder, object, field)) return true;
+    }
     return false;
   }
 
@@ -9028,6 +9037,11 @@ public abstract class TensorGenerator implements Cloneable {
       AllocationSiteInNode asin,
       boolean exact,
       boolean applyRecursionGuards) {
+    // A tensor `Layer.__call__` converts its input to (wala/ML#1428) is allocated by no operation:
+    // its shape is what it converts.
+    if (asin instanceof CallInputKey input && input.isLeaf())
+      return memoizedShapeResult(builder, this.inheritBinding(new KerasCallInput(input)));
+
     boolean hasUnknown = false;
     boolean sawUnknown = false;
     Set<List<Dimension<?>>> ret = HashSetFactory.make();
@@ -10280,6 +10294,11 @@ public abstract class TensorGenerator implements Cloneable {
       PropagationCallGraphBuilder builder,
       AllocationSiteInNode asin,
       boolean applyRecursionGuards) {
+    // A tensor `Layer.__call__` converts its input to (wala/ML#1428); the shape twin above
+    // explains.
+    if (asin instanceof CallInputKey input && input.isLeaf())
+      return memoizedDTypes(builder, this.inheritBinding(new KerasCallInput(input)));
+
     Set<DType> ret = EnumSet.noneOf(DType.class);
     CGNode readDataNode = asin.getNode();
 
@@ -14471,6 +14490,10 @@ public abstract class TensorGenerator implements Cloneable {
    */
   protected static TensorGenerator createManualGenerator(
       CGNode node, AllocationSiteInNode allocation, PropagationCallGraphBuilder builder) {
+    // A tensor `Layer.__call__` converts its input to (wala/ML#1428), allocated by no operation.
+    if (allocation instanceof CallInputKey input && input.isLeaf())
+      return new KerasCallInput(input);
+
     TypeReference allocationType = allocation.concreteType().getReference();
     LOGGER.fine("createManualGenerator checking allocation type: " + allocationType.getName());
 

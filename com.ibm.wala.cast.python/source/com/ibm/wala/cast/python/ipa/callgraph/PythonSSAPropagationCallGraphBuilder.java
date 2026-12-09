@@ -14,6 +14,7 @@ import static com.ibm.wala.cast.python.types.PythonTypes.CALLABLE_METHOD_NAME;
 import static com.ibm.wala.cast.python.types.PythonTypes.CALLABLE_METHOD_NAME_FOR_KERAS_MODELS;
 import static com.ibm.wala.cast.python.types.PythonTypes.DO_METHOD_NAME;
 import static com.ibm.wala.cast.python.types.PythonTypes.INIT_METHOD_NAME;
+import static com.ibm.wala.cast.python.types.PythonTypes.KERAS_CALL_INPUT_NAME;
 import static com.ibm.wala.cast.python.types.PythonTypes.PYTHON_BOOL;
 import static com.ibm.wala.cast.python.types.PythonTypes.PYTHON_FLOAT;
 import static com.ibm.wala.cast.python.types.PythonTypes.PYTHON_INT;
@@ -671,6 +672,62 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    */
   public void setFreshElementTypes(Map<TypeReference, TypeReference> types) {
     this.freshElementTypes = types == null ? Collections.emptyMap() : Map.copyOf(types);
+  }
+
+  /**
+   * The types of the objects an application of a layer converts in its input (wala/ML#1428), each
+   * mapped to the type of its conversion; see {@link CallInputOperator}. Empty by default, when the
+   * input passes to {@code call} as it is.
+   */
+  private Map<TypeReference, TypeReference> callInputConversions = Collections.emptyMap();
+
+  /**
+   * The type of the conversion of a number or a boolean in an input; see {@link CallInputOperator}.
+   */
+  private TypeReference callInputScalarType;
+
+  /** The classes whose instances in an input are copied with their contents converted. */
+  private Set<TypeReference> callInputStructureTypes = Collections.emptySet();
+
+  /** The copies of structures in inputs whose fields are already bound. */
+  private final Set<InstanceKey> callInputCopies = HashSetFactory.make();
+
+  /** The arguments each converted {@code inputs} formal is bound to (wala/ML#1428). */
+  private final Map<PointerKey, Set<PointerKey>> callInputArguments = HashMapFactory.make();
+
+  /**
+   * The arguments a layer's {@code inputs} formal takes converted (wala/ML#1428). The binding is no
+   * assignment, so the propagation system's assignment graph has no edge for it, and a walk back
+   * from the formal to what created its value steps to these instead.
+   *
+   * @param formal A formal's pointer key.
+   * @return The arguments bound to it through a conversion, empty for any other key.
+   */
+  public Set<PointerKey> getCallInputArguments(PointerKey formal) {
+    synchronized (callInputArguments) {
+      Set<PointerKey> arguments = callInputArguments.get(formal);
+      return arguments == null ? Collections.emptySet() : Set.copyOf(arguments);
+    }
+  }
+
+  /**
+   * Names the conversion an application of a layer makes of its input before it runs {@code call}
+   * (wala/ML#1428): an object of a type {@code types} names is converted to one of the type it maps
+   * to, a number or a boolean to one of {@code scalar}, and an instance of one of {@code
+   * structures} is copied with its contents converted, at any depth. Anything else passes as it is.
+   *
+   * @param types Each type converted, mapped to the type of its conversion.
+   * @param scalar The type of the conversion of a number or a boolean.
+   * @param structures The classes copied with their contents converted.
+   */
+  public void setCallInputConversions(
+      Map<TypeReference, TypeReference> types,
+      TypeReference scalar,
+      Set<TypeReference> structures) {
+    this.callInputConversions = types == null ? Collections.emptyMap() : Map.copyOf(types);
+    this.callInputScalarType = scalar;
+    this.callInputStructureTypes =
+        structures == null ? Collections.emptySet() : Set.copyOf(structures);
   }
 
   /**
@@ -4240,6 +4297,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
                       }
                     },
                     new PointerKey[] {rval});
+          } else if (convertsInput(layerCall, starred, i + 1) && !system.isImplicit(rval)) {
+            bindConvertedInput(caller, call, lval, rval);
           } else {
             // A receiver-keyed target (wala/ML#679) filters the dispatched parameter to the
             // context's receiver instance; every other target binds the full argument set.
@@ -4301,7 +4360,10 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
                   }
                 } else {
                   PointerKey rval = getPointerKeyForLocal(caller, src);
-                  getSystem().newConstraint(lval, assignOperator, rval);
+                  if (KERAS_CALL_INPUT_NAME.equals(argName)
+                      && convertsInput(layerCall, starred, i + 1)
+                      && !system.isImplicit(rval)) bindConvertedInput(caller, call, lval, rval);
+                  else getSystem().newConstraint(lval, assignOperator, rval);
                 }
                 paramNumber++;
                 continue keywords;
@@ -4951,6 +5013,257 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   public static final TypeReference NAMED_TUPLE_INSTANCE =
       TypeReference.findOrCreate(
           PythonTypes.pythonLoader, TypeName.findOrCreate("Lcollections/namedtuple/instance"));
+
+  /**
+   * The conversion of an object in an application's input (wala/ML#1428): at one conversion, the
+   * conversion of one object of a converted type, or the copy of one structure, reached along one
+   * path into the input. Keyed by the conversion, the object and the path, so each object the input
+   * may hold keeps its own reading, and re-propagation makes no new key.
+   */
+  public static final class CallInputKey extends AllocationSiteInNode {
+    private final InstanceKey source;
+    private final List<Object> path;
+    private final boolean leaf;
+
+    private CallInputKey(
+        CGNode node,
+        NewSiteReference site,
+        IClass type,
+        InstanceKey source,
+        List<Object> path,
+        boolean leaf) {
+      super(node, site, type);
+      this.source = source;
+      this.path = path;
+      this.leaf = leaf;
+    }
+
+    /**
+     * The object this key converts or copies.
+     *
+     * @return The object.
+     */
+    public InstanceKey getSource() {
+      return source;
+    }
+
+    /**
+     * Whether this key converts an object rather than copying a structure.
+     *
+     * @return {@code true} iff a converted object.
+     */
+    public boolean isLeaf() {
+      return leaf;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof CallInputKey other
+          && getNode().equals(other.getNode())
+          && getSite().equals(other.getSite())
+          && source.equals(other.source)
+          && path.equals(other.path)
+          && leaf == other.leaf;
+    }
+
+    @Override
+    public int hashCode() {
+      return (((getNode().hashCode() * 31 + getSite().hashCode()) * 31 + source.hashCode()) * 31
+                  + path.hashCode())
+              * 31
+          + Boolean.hashCode(leaf);
+    }
+
+    @Override
+    public String toString() {
+      return "CallInput[" + (leaf ? "conversion" : "copy") + " of " + source + " at " + path + "]";
+    }
+  }
+
+  /**
+   * Converts the objects an application's input may be (wala/ML#1428), as {@code Layer.__call__}
+   * does with {@code tf.nest}: an object of a type {@link #callInputConversions} names becomes one
+   * of the type it maps to, a number or a boolean one of {@link #callInputScalarType}, and a
+   * structure a copy whose contents are converted the same way, at any depth. A {@code None}, a
+   * string, a tensor or a variable passes as it is, a variable keeping its identity.
+   *
+   * <p>Past {@link #MAX_PATH}, or where a path returns to a structure it already copies, a
+   * structure passes as it is, so a cyclic or deep input converts finitely.
+   */
+  private final class CallInputOperator extends UnaryOperator<PointsToSetVariable> {
+    private static final int MAX_PATH = 8;
+
+    private final CGNode node;
+    private final int pc;
+    private final List<Object> path;
+
+    /** The structures copied along {@link #path}. */
+    private final Set<InstanceKey> ancestors;
+
+    private CallInputOperator(CGNode node, int pc, List<Object> path, Set<InstanceKey> ancestors) {
+      this.node = node;
+      this.pc = pc;
+      this.path = path;
+      this.ancestors = ancestors;
+    }
+
+    @Override
+    public byte evaluate(PointsToSetVariable lhs, PointsToSetVariable rhs) {
+      if (rhs.getValue() == null) return NOT_CHANGED;
+      boolean[] changed = {false};
+      rhs.getValue()
+          .foreach(
+              i -> {
+                for (InstanceKey converted : convert(getSystem().getInstanceKey(i)))
+                  changed[0] |= lhs.add(getSystem().findOrCreateIndexForInstanceKey(converted));
+              });
+      return changed[0] ? CHANGED : NOT_CHANGED;
+    }
+
+    /**
+     * What the input holds at this path for one object it may hold there.
+     *
+     * @param source The object.
+     * @return Its conversion, its copy, or the object itself.
+     */
+    private List<InstanceKey> convert(InstanceKey source) {
+      // A conversion or a copy that flows back out of `call` and into another application is
+      // already what `Layer.__call__` makes of it, so it passes as it is: copying a copy again
+      // would nest it one path deeper on every round of a loop.
+      if (source instanceof CallInputKey) return List.of(source);
+      if (source instanceof ConstantKey<?> constant) {
+        Object value = constant.getValue();
+        if ((value instanceof Number || value instanceof Boolean) && callInputScalarType != null)
+          return List.of(leaf(source, callInputScalarType));
+        return List.of(source);
+      }
+      IClass type = source.concreteType();
+      if (type == null) return List.of(source);
+      if (path.size() <= MAX_PATH && !ancestors.contains(source) && isStructure(type))
+        return List.of(structure(source, type));
+      TypeReference mapped = callInputConversions.get(type.getReference());
+      return List.of(mapped == null ? source : leaf(source, mapped));
+    }
+
+    private boolean isStructure(IClass type) {
+      IClassHierarchy cha = getClassHierarchy();
+      for (TypeReference structure : callInputStructureTypes) {
+        IClass c = cha.lookupClass(structure);
+        if (c != null && cha.isSubclassOf(type, c)) return true;
+      }
+      return false;
+    }
+
+    private InstanceKey leaf(InstanceKey source, TypeReference type) {
+      IClass c = getClassHierarchy().lookupClass(type);
+      if (c == null) return source;
+      logger.fine(() -> "wala/ML#1428 converts " + source + " at " + path + " in " + node);
+      return new CallInputKey(node, NewSiteReference.make(pc, type), c, source, path, true);
+    }
+
+    /**
+     * The copy of a structure at this path, whose fields hold the conversions of the structure's.
+     *
+     * @param source The structure.
+     * @param type Its class.
+     * @return The copy.
+     */
+    private InstanceKey structure(InstanceKey source, IClass type) {
+      CallInputKey copy =
+          new CallInputKey(
+              node, NewSiteReference.make(pc, type.getReference()), type, source, path, false);
+      synchronized (callInputCopies) {
+        if (!callInputCopies.add(copy)) return copy;
+      }
+      logger.fine(() -> "wala/ML#1428 copies " + source + " at " + path + " in " + node);
+      IClassHierarchy cha = getClassHierarchy();
+      AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
+      Set<InstanceKey> above = HashSetFactory.make(ancestors);
+      above.add(source);
+      // What a list's `append` calls added is held apart from its positions, and no catalog names
+      // it, so the copy takes the conversions of those elements too.
+      IField appended = resolveRootField(cha, LIST_APPEND_CONTENTS_FIELD);
+      if (appended != null) {
+        List<Object> next = new ArrayList<>(path);
+        next.add(LIST_APPEND_CONTENTS_FIELD);
+        getSystem()
+            .newConstraint(
+                factory.getPointerKeyForInstanceField(copy, appended),
+                new CallInputOperator(node, pc, List.copyOf(next), Set.copyOf(above)),
+                factory.getPointerKeyForInstanceField(source, appended));
+      }
+      getSystem()
+          .newSideEffect(
+              new UnaryOperator<PointsToSetVariable>() {
+                private final Set<Object> names = HashSetFactory.make();
+
+                @Override
+                public byte evaluate(PointsToSetVariable l, PointsToSetVariable catalog) {
+                  if (catalog.getValue() == null) return NOT_CHANGED;
+                  catalog
+                      .getValue()
+                      .foreach(
+                          c -> {
+                            if (!(getSystem().getInstanceKey(c) instanceof ConstantKey<?> name))
+                              return;
+                            Object value = name.getValue();
+                            // A list's or a tuple's fields are named by integers, a dict's by its
+                            // keys.
+                            if (!(value instanceof String) && !(value instanceof Number)) return;
+                            if (!names.add(value)) return;
+                            IField f = resolveRootField(cha, value.toString());
+                            if (f == null) return;
+                            getSystem()
+                                .newConstraint(factory.getPointerKeyForObjectCatalog(copy), name);
+                            List<Object> next = new ArrayList<>(path);
+                            next.add(value);
+                            getSystem()
+                                .newConstraint(
+                                    factory.getPointerKeyForInstanceField(copy, f),
+                                    new CallInputOperator(
+                                        node, pc, List.copyOf(next), Set.copyOf(above)),
+                                    factory.getPointerKeyForInstanceField(source, f));
+                          });
+                  return NOT_CHANGED;
+                }
+
+                @Override
+                public int hashCode() {
+                  return source.hashCode() * 31 + copy.hashCode();
+                }
+
+                @Override
+                public boolean equals(Object o) {
+                  return this == o;
+                }
+
+                @Override
+                public String toString() {
+                  return "call input fields of " + source;
+                }
+              },
+              factory.getPointerKeyForObjectCatalog(source));
+      return copy;
+    }
+
+    @Override
+    public int hashCode() {
+      return (node.hashCode() * 31 + pc) * 31 + path.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof CallInputOperator other
+          && node.equals(other.node)
+          && pc == other.pc
+          && path.equals(other.path);
+    }
+
+    @Override
+    public String toString() {
+      return "call input conversion at " + path;
+    }
+  }
 
   /**
    * A key a mirror allocated for a dataset's element (wala/ML#1190): the copy, at one mirror call,
@@ -10614,6 +10927,56 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   }
 
   /**
+   * Whether a formal of a layer call's target takes its argument converted, as {@code
+   * Layer.__call__} converts its first argument, {@code inputs}, before it runs a program layer's
+   * {@code call} (wala/ML#1428). A library layer's summary takes its input as it is.
+   *
+   * @param layerCall The layer call the edge makes, or {@code null}.
+   * @param starred Whether a starred argument may bind the formal.
+   * @param formal The formal's value number.
+   * @return {@code true} iff the formal is a program layer's {@code inputs} and a conversion is
+   *     named.
+   */
+  private boolean convertsInput(LayerCall layerCall, boolean starred, int formal) {
+    return layerCall != null
+        && !layerCall.summary()
+        && !starred
+        && formal == KERAS_CALL_INPUT_FORMAL
+        && !callInputConversions.isEmpty();
+  }
+
+  /**
+   * Binds a layer's {@code inputs} to the conversion of its argument (wala/ML#1428): a statement
+   * over the argument, not a side effect, so the flow graph keeps the argument's edge to the formal
+   * and its tensor state still reaches {@code call}, while {@link CallInputOperator} decides the
+   * members. The caller's IR is untouched, so every walk from the formal back to its argument
+   * crosses the call as before.
+   *
+   * @param caller The trampoline that applies the layer.
+   * @param call Its call of {@code call}.
+   * @param formal The formal {@code inputs}.
+   * @param argument The argument.
+   */
+  private void bindConvertedInput(
+      CGNode caller, PythonInvokeInstruction call, PointerKey formal, PointerKey argument) {
+    synchronized (callInputArguments) {
+      callInputArguments.computeIfAbsent(formal, k -> HashSetFactory.make()).add(argument);
+    }
+    getSystem()
+        .newConstraint(
+            formal,
+            new CallInputOperator(
+                caller, call.getCallSite().getProgramCounter(), List.of(), Set.of()),
+            argument);
+  }
+
+  /**
+   * The value number of a program layer's {@code inputs} in its {@code call}: after the function
+   * object and {@code self}.
+   */
+  private static final int KERAS_CALL_INPUT_FORMAL = 3;
+
+  /**
    * A call edge under Keras's layer call protocol (wala/ML#1249): a call of a program layer through
    * the object, {@code layer(x)}, which runs {@code Layer.__call__}, or a call of a library layer's
    * summary. A call of {@code layer.call(x)} or {@code super().call(x)} runs {@code call} alone and
@@ -11342,6 +11705,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * @return The length, or {@code -1} when the key is no such literal.
    */
   private int literalLength(InstanceKey key) {
+    // A copy `Layer.__call__` makes of a structure in its input has its source's positions
+    // (wala/ML#1428).
+    if (key instanceof CallInputKey copy && !copy.isLeaf()) return literalLength(copy.getSource());
     if (!(key instanceof AllocationSiteInNode asin)) return -1;
     IClassHierarchy cha = getClassHierarchy();
     IClass list = cha.lookupClass(PythonTypes.list);
