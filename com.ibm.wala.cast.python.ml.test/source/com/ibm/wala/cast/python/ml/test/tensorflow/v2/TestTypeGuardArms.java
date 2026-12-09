@@ -526,4 +526,89 @@ public class TestTypeGuardArms extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TensorType.of(INT_64, 2, 3), TENSOR_2_3_FLOAT32)));
   }
+
+  /**
+   * The guard {@code x.dtype != np.float64} is false for a float64 array, so only the conversion
+   * returns.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testUnequalSameDType()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_type_guard_unequal_same.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_INT32)));
+  }
+
+  /**
+   * An identity test of a float64 array's dtype with {@code np.float32} is false, since two
+   * different dtypes are never the same object, so the array returns unconverted.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testIdentityDifferentDType()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_type_guard_identity_different.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_FLOAT64)));
+  }
+
+  /**
+   * The test {@code x.dtype is not np.float32} is true for a float64 array, since two different
+   * dtypes are never the same object, so only the conversion returns.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testIdentityNotDifferentDType()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_type_guard_identity_not_different.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_INT32)));
+  }
+
+  /**
+   * The test {@code x.dtype is not np.float64} of a float64 array is true at run time, since the
+   * array's dtype object is not NumPy's scalar type, so only the conversion returns.
+   *
+   * <p>The test is left undecided, so the unconverted float64 array also reaches the result.
+   *
+   * <p>TODO: Read int32 alone once an identity test of an array's dtype with a NumPy scalar type is
+   * decided (https://github.com/wala/ML/issues/1444).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testIdentityNotSameDTypeUndecided()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_type_guard_identity_not_same.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_INT32, TENSOR_2_3_FLOAT64)));
+  }
 }
