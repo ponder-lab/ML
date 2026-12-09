@@ -1,0 +1,148 @@
+package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
+
+import com.ibm.wala.cast.python.ml.types.TensorType;
+import com.ibm.wala.ipa.cha.ClassHierarchyException;
+import com.ibm.wala.util.CancelException;
+import java.io.IOException;
+import java.util.Map;
+import java.util.Set;
+import org.junit.Test;
+
+/**
+ * The results of {@code tf.py_function} and {@code tf.numpy_function}, which return one tensor for
+ * a single {@code Tout} and a list of one tensor per entry for a list or tuple {@code Tout} (<a
+ * href="https://github.com/wala/ML/issues/1436">wala/ML#1436</a>). The call does not state the
+ * shapes the function returns, so each shape is unknown.
+ */
+public class TestFunctionResults extends AbstractTensorTest {
+
+  /** A list {@code Tout} gives each returned tensor the dtype at its position. */
+  @Test
+  public void testListTout() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_py_function_list_tout.py",
+        "consume_first",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_INT32_UNKNOWN_SHAPE)));
+    test(
+        "tf2_test_py_function_list_tout.py",
+        "consume_second",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /** Two calls with swapped {@code Tout} lists each return their own dtypes. */
+  @Test
+  public void testListToutContexts() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_py_function_list_tout_contexts.py",
+        "consume_ints_first",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_INT32_UNKNOWN_SHAPE)));
+    test(
+        "tf2_test_py_function_list_tout_contexts.py",
+        "consume_floats_first",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * A {@code Tout} list built by repetition has its entries in contents, not at positions, so each
+   * returned tensor has the entries' dtype.
+   */
+  @Test
+  public void testListToutRepeated() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_py_function_list_tout_repeated.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * A dataset mapped through a list-{@code Tout} function and batched unpacks one tensor per entry.
+   */
+  @Test
+  public void testListToutMap() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_py_function_list_tout_map.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_INT32_UNKNOWN_SHAPE)));
+  }
+
+  /** A {@code tf.numpy_function} with a tuple {@code Tout} gives each returned tensor its dtype. */
+  @Test
+  public void testNumpyFunctionTupleTout()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_numpy_function_tuple_tout.py",
+        "consume_first",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(INT_64, null))));
+    test(
+        "tf2_test_numpy_function_tuple_tout.py",
+        "consume_second",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(FLOAT_64, null))));
+  }
+
+  /** A single {@code Tout} still returns one tensor of that dtype. */
+  @Test
+  public void testSingleTout() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_py_function_single_tout.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_INT32_UNKNOWN_SHAPE)));
+  }
+
+  /**
+   * The result of a list-{@code Tout} call is a list, not a tensor, so a function given it whole is
+   * reached with no tensor parameter.
+   */
+  @Test
+  public void testListToutWhole() throws ClassHierarchyException, CancelException, IOException {
+    test("tf2_test_py_function_list_tout_whole.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * A {@code Tout} the analysis does not resolve, here {@code tf.as_dtype}'s result, still leaves
+   * the call a tensor, of unknown dtype and shape: the call's result holds the summary's tensor
+   * whatever {@code Tout} is.
+   */
+  @Test
+  public void testUnresolvedTout() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_py_function_unresolved_tout.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(UNKNOWN, null))));
+  }
+
+  /**
+   * A dataset mapped through a three-entry list-{@code Tout} function and padded per component
+   * unpacks one {@code int32} tensor per entry. The nested {@code padded_shapes} gives each
+   * component its shape, so it is not read as the shape of the element as a whole, which would make
+   * each component's shape a dimension.
+   */
+  @Test
+  public void testListToutPadded() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_py_function_list_tout_padded.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_INT32_UNKNOWN_SHAPE)));
+  }
+}

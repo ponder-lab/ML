@@ -306,6 +306,7 @@ import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuild
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.CallInputKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.DescriptorKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.ElementMirrorKey;
+import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.FunctionResultKey;
 import com.ibm.wala.cast.python.ml.types.LibrosaTypes;
 import com.ibm.wala.cast.python.ml.types.NumpyTypes;
 import com.ibm.wala.cast.python.ml.types.ScipyTypes;
@@ -4124,6 +4125,11 @@ public class TensorGeneratorFactory {
     // written under the key (wala/ML#1071), before the creator walk: the read's creators are the
     // values written under every key, so following them joins the keys the read selects among.
     // The property-read arm below recognizes it too, where the walk stays at the read.
+    // An index field of the list a function returns for a list or tuple of result types holds the
+    // tensor the builder put at that position (wala/ML#1436).
+    FunctionResultKey slot =
+        source == null ? null : TensorGenerator.functionResultSlot(builder, source.getPointerKey());
+    if (slot != null) return new FunctionResultSlot(slot);
     // An index field of the list a summary returns holding only the piece the summary writes there
     // is what the summary's manual generator describes (wala/ML#1437).
     if (source != null

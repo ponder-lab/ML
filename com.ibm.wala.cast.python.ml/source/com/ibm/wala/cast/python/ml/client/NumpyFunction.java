@@ -2,9 +2,15 @@ package com.ibm.wala.cast.python.ml.client;
 
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
+import com.ibm.wala.cast.python.types.PythonTypes;
 import com.ibm.wala.ipa.callgraph.CGNode;
+import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointsToSetVariable;
 import com.ibm.wala.ipa.callgraph.propagation.PropagationCallGraphBuilder;
+import com.ibm.wala.types.TypeReference;
+import com.ibm.wala.util.intset.OrdinalSet;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
@@ -85,6 +91,76 @@ public class NumpyFunction extends TensorTypeAllocator {
   @Override
   protected Set<DType> getDefaultDTypes(PropagationCallGraphBuilder builder) {
     return EnumSet.of(DType.UNKNOWN);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * @implNote Nothing for result types that are only lists or tuples, for which the call returns a
+   *     list of tensors, each typed at its position ({@link FunctionResultSlot}), and no tensor of
+   *     its own (wala/ML#1436).
+   */
+  @Override
+  protected Set<List<Dimension<?>>> getShapes(PropagationCallGraphBuilder builder) {
+    return this.returnsOnlyLists(builder) ? Collections.emptySet() : super.getShapes(builder);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * @implNote Nothing for result types that are only lists or tuples, as for the shapes; otherwise
+   *     the dtypes of the result types that are no list or tuple, since a list or tuple's dtypes
+   *     are its positions' (wala/ML#1436).
+   */
+  @Override
+  protected Set<DType> getDTypes(PropagationCallGraphBuilder builder) {
+    OrdinalSet<InstanceKey> types = this.resultTypes(builder);
+    if (types == null || types.isEmpty()) return super.getDTypes(builder);
+    List<InstanceKey> single = new ArrayList<>();
+    for (InstanceKey type : types) if (!isListOrTuple(type)) single.add(type);
+    if (single.isEmpty()) return Collections.emptySet();
+    if (single.size() == types.size()) return super.getDTypes(builder);
+    Set<DType> dtypes =
+        this.getDTypesFromDTypeArgument(
+            builder,
+            OrdinalSet.toOrdinalSet(single, builder.getPointerAnalysis().getInstanceKeyMapping()));
+    return dtypes.isEmpty() ? this.getDefaultDTypes(builder) : dtypes;
+  }
+
+  /**
+   * The values the result types may be.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for the analysis.
+   * @return The result types' points-to set, possibly {@code null} or empty.
+   */
+  private OrdinalSet<InstanceKey> resultTypes(PropagationCallGraphBuilder builder) {
+    return this.getArgumentPointsToSet(
+        builder, Parameters.TOUT.getIndex(), Parameters.TOUT.getName());
+  }
+
+  /**
+   * Whether the result types are only lists or tuples, so that the call returns no tensor.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for the analysis.
+   * @return {@code true} iff the result types are known and every one is a list or a tuple.
+   */
+  private boolean returnsOnlyLists(PropagationCallGraphBuilder builder) {
+    OrdinalSet<InstanceKey> types = this.resultTypes(builder);
+    if (types == null || types.isEmpty()) return false;
+    for (InstanceKey type : types) if (!isListOrTuple(type)) return false;
+    return true;
+  }
+
+  /**
+   * Whether a value is a list or a tuple.
+   *
+   * @param value The value.
+   * @return {@code true} iff it is.
+   */
+  private static boolean isListOrTuple(InstanceKey value) {
+    if (value.concreteType() == null) return false;
+    TypeReference type = value.concreteType().getReference();
+    return type.equals(PythonTypes.list) || type.equals(PythonTypes.tuple);
   }
 
   @Override

@@ -27,30 +27,20 @@ public class TestNumpyPyFunction extends AbstractTensorTest {
   }
 
   /**
-   * A list {@code Tout}, whose results are unpacked: each result is one of the list's dtypes, not
-   * the first's alone.
+   * A list {@code Tout}, whose results are unpacked: each result is the dtype at its position
+   * (wala/ML#1436), here {@code float32}.
    */
   @Test
   public void testNumpyFunctionListFirst()
       throws ClassHierarchyException, CancelException, IOException {
-    test(
-        FILE,
-        "first_sink",
-        1,
-        1,
-        Map.of(2, Set.of(FLOAT_32_UNKNOWN_SHAPE, new TensorType(INT_32, null))));
+    test(FILE, "first_sink", 1, 1, Map.of(2, Set.of(FLOAT_32_UNKNOWN_SHAPE)));
   }
 
-  /** The second result of the same call. */
+  /** The second result of the same call, of the dtype at its position, {@code int32}. */
   @Test
   public void testNumpyFunctionListSecond()
       throws ClassHierarchyException, CancelException, IOException {
-    test(
-        FILE,
-        "second_sink",
-        1,
-        1,
-        Map.of(2, Set.of(FLOAT_32_UNKNOWN_SHAPE, new TensorType(INT_32, null))));
+    test(FILE, "second_sink", 1, 1, Map.of(2, Set.of(new TensorType(INT_32, null))));
   }
 
   /** A {@code tf.py_function} with a single {@code Tout}. */
