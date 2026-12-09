@@ -92,6 +92,16 @@ public class FitDataGenerator extends TensorGenerator implements TupleElementPro
   }
 
   /**
+   * A shallow copy, as {@link TensorGenerator#copy()} replays a memoized dispatch.
+   *
+   * <p>A shallow copy suffices: its fields are set at construction and never changed.
+   */
+  @Override
+  protected FitDataGenerator clone() throws CloneNotSupportedException {
+    return (FitDataGenerator) super.clone();
+  }
+
+  /**
    * {@inheritDoc}
    *
    * @implNote The allocation: a {@code fit} summary allocates its pack and the batches of each

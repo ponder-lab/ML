@@ -52,6 +52,16 @@ public class DatasetGenerator extends TensorGenerator implements TupleElementPro
     super(node);
   }
 
+  /**
+   * A shallow copy, as {@link TensorGenerator#copy()} replays a memoized dispatch.
+   *
+   * <p>A shallow copy suffices: {@link #overReceiver} replaces only the copy's receiver.
+   */
+  @Override
+  protected DatasetGenerator clone() throws CloneNotSupportedException {
+    return (DatasetGenerator) super.clone();
+  }
+
   @Override
   protected int getShapeParameterPosition() {
     return UNDEFINED_PARAMETER_POSITION;

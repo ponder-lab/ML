@@ -63,6 +63,16 @@ public class NpScalarType extends TensorGenerator {
   }
 
   /**
+   * A shallow copy, as {@link TensorGenerator#copy()} replays a memoized dispatch.
+   *
+   * <p>A shallow copy suffices: its fields are set at construction and never changed.
+   */
+  @Override
+  protected NpScalarType clone() throws CloneNotSupportedException {
+    return (NpScalarType) super.clone();
+  }
+
+  /**
    * {@inheritDoc}
    *
    * <p>The shape is the coerced value's: rank 0 for a Python number (the corpus idiom), and the

@@ -62,6 +62,16 @@ public class Cifar10InputData extends TensorGenerator {
     this.shape = shape;
   }
 
+  /**
+   * A shallow copy, as {@link TensorGenerator#copy()} replays a memoized dispatch.
+   *
+   * <p>A shallow copy suffices: its fields are set at construction and never changed.
+   */
+  @Override
+  protected Cifar10InputData clone() throws CloneNotSupportedException {
+    return (Cifar10InputData) super.clone();
+  }
+
   @Override
   protected Set<List<Dimension<?>>> getDefaultShapes(PropagationCallGraphBuilder builder) {
     return Collections.singleton(shape);

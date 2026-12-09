@@ -42,9 +42,51 @@ final class IsInstanceOracle {
           "Ltf_sparse/SparseMatrix",
           TfSparseTypes.SPARSE_MATRIX_TYPE);
 
-  /** The classes of Python's built-in containers, by the names their class objects carry. */
-  private static final Set<String> BUILTIN_CONTAINER_CLASSES =
-      Set.of("Lwala/builtin/list", "Lwala/builtin/tuple", "Lwala/builtin/dict");
+  /**
+   * The class objects of Python's built-in containers, by the names they carry, mapped to the types
+   * of the containers a program makes.
+   */
+  private static final Map<String, TypeReference> BUILTIN_CONTAINER_CLASSES =
+      Map.of(
+          "Lwala/builtin/list", PythonTypes.list,
+          "Lwala/builtin/tuple", PythonTypes.tuple,
+          "Lwala/builtin/dict", PythonTypes.dict);
+
+  /**
+   * The summaries whose result is never a built-in container, each mapped to the type it allocates
+   * for its result. A summary may allocate a tensor for a value that is a list at run time ({@code
+   * tf.py_function}'s results), so only these decide a container test, and only for an allocation
+   * of that type:
+   *
+   * <ul>
+   *   <li><a href="https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/cast">{@code
+   *       tf.cast}</a> returns a {@code Tensor}, a {@code SparseTensor} or {@code IndexedSlices};
+   *   <li><a href="https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/boolean_mask">{@code
+   *       tf.boolean_mask}</a> returns a {@code Tensor};
+   *   <li><a href="https://numpy.org/doc/stable/reference/generated/numpy.zeros.html">{@code
+   *       np.zeros}</a>, <a
+   *       href="https://numpy.org/doc/stable/reference/generated/numpy.ones.html">{@code
+   *       np.ones}</a>, <a
+   *       href="https://numpy.org/doc/stable/reference/generated/numpy.concatenate.html">{@code
+   *       np.concatenate}</a>, <a
+   *       href="https://numpy.org/doc/stable/reference/generated/numpy.array.html">{@code
+   *       np.array}</a>, <a
+   *       href="https://numpy.org/doc/stable/reference/generated/numpy.arange.html">{@code
+   *       np.arange}</a> and <a
+   *       href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.astype.html">{@code
+   *       ndarray.astype}</a> return an {@code ndarray}, an object array for ragged input.
+   * </ul>
+   */
+  private static final Map<String, TypeReference> NEVER_CONTAINER_OPS =
+      Map.of(
+          "Ltensorflow/functions/cast", TensorFlowTypes.TENSOR_TYPE,
+          "Ltensorflow/functions/boolean_mask", TensorFlowTypes.TENSOR_TYPE,
+          "Lnumpy/zeros", NumpyTypes.NDARRAY_TYPE,
+          "Lnumpy/ones", NumpyTypes.NDARRAY_TYPE,
+          "Lnumpy/concatenate", NumpyTypes.NDARRAY_TYPE,
+          "Lnumpy/array", NumpyTypes.NDARRAY_TYPE,
+          "Lnumpy/arange", NumpyTypes.NDARRAY_TYPE,
+          "Lnumpy/ndarray/astype", NumpyTypes.NDARRAY_TYPE);
 
   /**
    * The summaries whose object of a decided instance type is an instance of it. Another summary may
@@ -114,11 +156,8 @@ final class IsInstanceOracle {
    */
   static Truth isInstance(InstanceKey object, InstanceKey classObject, SetReader reader) {
     String className = classObject.concreteType().getReference().getName().toString();
-    // What `Layer.__call__` converts its input to is a tensor, never a built-in container
-    // (wala/ML#1428).
-    if (object instanceof CallInputKey input
-        && input.isLeaf()
-        && BUILTIN_CONTAINER_CLASSES.contains(className)) return Truth.FALSE;
+    TypeReference container = BUILTIN_CONTAINER_CLASSES.get(className);
+    if (container != null) return isContainer(object, container);
     TypeReference instanceType = INSTANCE_TYPE_OF_CLASS.get(className);
     if (instanceType == null) return Truth.BOTH;
     boolean[] pending = {false};
@@ -182,6 +221,31 @@ final class IsInstanceOracle {
     }
     return truth;
   }
+
+  /**
+   * Whether an object is an instance of a built-in container class: no constant, Python scalar or
+   * tensor is, nor the result of an op on {@link #NEVER_CONTAINER_OPS}; a container the program
+   * makes is an instance of its own class alone. A container a summary makes is read as either, as
+   * a summary may stand for an API by a container of another type.
+   *
+   * @param object The object.
+   * @param container The type of the class's instances a program makes.
+   * @return The answer.
+   */
+  private static Truth isContainer(InstanceKey object, TypeReference container) {
+    if (object instanceof ConstantKey || isPythonScalarKey(object)) return Truth.FALSE;
+    if (IsTensorOracle.isTensor(object) == Truth.TRUE) return Truth.FALSE;
+    if (!(object instanceof AllocationSiteInNode site)) return Truth.BOTH;
+    TypeReference type = site.concreteType().getReference();
+    String op = site.getNode().getMethod().getDeclaringClass().getName().toString();
+    if (type.equals(NEVER_CONTAINER_OPS.get(op))) return Truth.FALSE;
+    if (op.startsWith(PROGRAM_CLASS_PREFIX) && BUILTIN_CONTAINER_CLASSES.containsValue(type))
+      return Truth.of(type.equals(container));
+    return Truth.BOTH;
+  }
+
+  /** The prefix of the name of a class the program's own code defines. */
+  private static final String PROGRAM_CLASS_PREFIX = "Lscript ";
 
   /**
    * The type an instance key allocates.

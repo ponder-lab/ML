@@ -5430,7 +5430,8 @@ public abstract class TensorGenerator implements Cloneable {
 
   /**
    * The field a property access's constant member names: a string's value, or an integer's, since a
-   * list's or a tuple's positions are fields named by their integers.
+   * list's or a tuple's positions are fields named by their integers. A subscript's integer is a
+   * {@link Long} where a literal's position is an {@link Integer}, so both name the same field.
    *
    * @param st The symbol table of the access's node.
    * @param vn The member's value number.
@@ -5438,7 +5439,10 @@ public abstract class TensorGenerator implements Cloneable {
    */
   private static String constantMemberName(SymbolTable st, int vn) {
     if (st.isStringConstant(vn)) return st.getStringValue(vn);
-    if (st.isIntegerConstant(vn)) return String.valueOf(st.getIntValue(vn));
+    if (!st.isConstant(vn)) return null;
+    Object value = st.getConstantValue(vn);
+    if (value instanceof Integer || value instanceof Long || value instanceof Short)
+      return String.valueOf(((Number) value).longValue());
     return null;
   }
 

@@ -53,6 +53,17 @@ public class TensorElementGenerator extends TensorGenerator implements Delegatin
         perContainer && containerGenerator != null ? evaluationKey(containerGenerator) : null;
   }
 
+  /**
+   * A shallow copy, as {@link TensorGenerator#copy()} replays a memoized dispatch.
+   *
+   * <p>A shallow copy suffices: the generators it holds are set at construction and never bound or
+   * changed through it.
+   */
+  @Override
+  protected TensorElementGenerator clone() throws CloneNotSupportedException {
+    return (TensorElementGenerator) super.clone();
+  }
+
   @Override
   protected Object operationDiscriminator() {
     return this.containerDiscriminator;

@@ -149,7 +149,7 @@ Chained layer calls (e.g., `x = self.layer1(x); x = self.layer2(x)`) are analyse
 
 ## Test suite
 
-The TF2 tests live in `com.ibm.wala.cast.python.ml.test.tensorflow.v2` as feature-area classes (`TestConstructors`, `TestShapeOps`, `TestDatasets`, `TestElementwiseOps`, `TestMathOps`, `TestRaggedTensors`, `TestModelCall`, `TestCorpusFixtures`, ...), all extending `AbstractTensorTest`, which holds the tensor-type constants and the shared `test(...)` harness (wala/ML#635 split the former `TestTensorflow2Model` monolith). Each test calls a `test(...)` helper with four-to-five parameters:
+The TF2 tests live in `com.ibm.wala.cast.python.ml.test.tensorflow.v2` as feature-area classes (`TestConstructors`, `TestShapeOps`, `TestDatasets`, `TestElementwiseOps`, `TestMathOps`, `TestRaggedTensors`, `TestModelCall`, `TestCorpusFixtures`, ...), all extending `AbstractTensorTest`, which holds the tensor-type constants and the shared `test(...)` harness (wala/ML#635 split the former `TestTensorflow2Model` monolith). Each test calls a `test(...)` helper with four-to-five parameters: The TF1 tests, those whose fixtures are TensorFlow 1 programs (`tf.estimator`, `tf.placeholder` and `tf.Session`), live in `com.ibm.wala.cast.python.ml.test.tensorflow.v1`; tests that exercise neither version, such as the engine's own, stay in `com.ibm.wala.cast.python.ml.test`.
 
 ```java
 test(

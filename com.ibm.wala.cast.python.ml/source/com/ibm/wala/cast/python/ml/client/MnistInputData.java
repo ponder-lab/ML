@@ -56,6 +56,16 @@ public class MnistInputData extends TensorGenerator {
     this.shape = shape;
   }
 
+  /**
+   * A shallow copy, as {@link TensorGenerator#copy()} replays a memoized dispatch.
+   *
+   * <p>A shallow copy suffices: its fields are set at construction and never changed.
+   */
+  @Override
+  protected MnistInputData clone() throws CloneNotSupportedException {
+    return (MnistInputData) super.clone();
+  }
+
   @Override
   protected Set<List<Dimension<?>>> getDefaultShapes(PropagationCallGraphBuilder builder) {
     return Collections.singleton(shape);

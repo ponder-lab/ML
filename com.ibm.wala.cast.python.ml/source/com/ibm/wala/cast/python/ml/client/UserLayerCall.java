@@ -168,6 +168,16 @@ public class UserLayerCall extends TensorGenerator {
     return null;
   }
 
+  /**
+   * A shallow copy, as {@link TensorGenerator#copy()} replays a memoized dispatch.
+   *
+   * <p>A shallow copy suffices: its fields are set at construction and never changed.
+   */
+  @Override
+  protected UserLayerCall clone() throws CloneNotSupportedException {
+    return (UserLayerCall) super.clone();
+  }
+
   @Override
   protected Set<List<Dimension<?>>> getDefaultShapes(PropagationCallGraphBuilder builder) {
     BodyState folded = this.fold(builder);
