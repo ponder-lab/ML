@@ -189,4 +189,168 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TensorType.of(FLOAT_32, 3))));
   }
+
+  /**
+   * A dtype test with the dtype on the left, {@code np.float64 == x.dtype}, refines as one with it
+   * on the right: a float64 and a float32 array the fold cannot tell apart both reach the consumer
+   * as float32.
+   */
+  @Test
+  public void testReversedOperands() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_reversed.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3))));
+  }
+
+  /**
+   * A dtype test against a variable holding {@code np.float64} names no dtype the refinement reads,
+   * so the float64 array keeps its dtype beside the conversion.
+   */
+  @Test
+  public void testDTypeVariable() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_dtype_variable.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3), TensorType.of(FLOAT_64, 3))));
+  }
+
+  /**
+   * A dtype test against an attribute of an object other than the NumPy or TensorFlow module names
+   * no dtype the refinement reads, so the float64 array keeps its dtype beside the conversion.
+   */
+  @Test
+  public void testDTypeHolder() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_dtype_holder.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3), TensorType.of(FLOAT_64, 3))));
+  }
+
+  /**
+   * A conjunct that calls a function with no argument tests nothing of the value, so the refinement
+   * declines and the float64 array keeps its dtype.
+   */
+  @Test
+  public void testCallConjunct() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_call_conjunct.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3), TensorType.of(FLOAT_64, 3))));
+  }
+
+  /**
+   * A conjunct inverted with {@code ~} is no negated test: {@code ~} of either bool is truthy, so
+   * the refinement declines and the float64 array keeps its dtype.
+   */
+  @Test
+  public void testInvertedConjunct() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_inverted_conjunct.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3), TensorType.of(FLOAT_64, 3))));
+  }
+
+  /**
+   * A tensor test given its argument by keyword, {@code tf.is_tensor(x=x)}, is not read, so the
+   * refinement declines and the float64 tensor keeps its dtype.
+   */
+  @Test
+  public void testTensorTestKeyword() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_tensor_keyword.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3), TensorType.of(FLOAT_64, 3))));
+  }
+
+  /**
+   * A builtin function the helper is also called with may carry any dtype by the refinement's
+   * reading, so it declines and the float64 array keeps its dtype.
+   */
+  @Test
+  public void testBuiltinFunction() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_builtin.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3), TensorType.of(FLOAT_64, 3))));
+  }
+
+  /**
+   * A Python bool the helper is also called with is read as able to carry any dtype, so the
+   * refinement declines and the float64 array keeps its dtype. The float32 scalar is the conversion
+   * of the merged value, which may be the bool.
+   *
+   * <p>TODO: Read no float64 once a bool is read as carrying the bool dtype alone
+   * (https://github.com/wala/ML/issues/1453).
+   */
+  @Test
+  public void testBool() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_bool.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(FLOAT_32, 3), TensorType.of(FLOAT_64, 3), TensorType.of(FLOAT_32))));
+  }
+
+  /**
+   * {@code None}, which the helper is also called with, carries no dtype, so the float64 array's
+   * refinement holds beside it.
+   */
+  @Test
+  public void testNone() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_none.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3))));
+  }
+
+  /**
+   * A string, which the helper is also called with, carries no dtype, so the float64 array's
+   * refinement holds beside it. The float32 scalar is the conversion of the merged value, which may
+   * be the string.
+   */
+  @Test
+  public void testString() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_string.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3), TensorType.of(FLOAT_32))));
+  }
+
+  /**
+   * A list, which the helper is also called with, carries no dtype, so the float64 array's
+   * refinement holds beside it. The float32 vector of two is the conversion of the merged value,
+   * which may be the list.
+   */
+  @Test
+  public void testList() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_list.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3), TensorType.of(FLOAT_32, 2))));
+  }
 }
