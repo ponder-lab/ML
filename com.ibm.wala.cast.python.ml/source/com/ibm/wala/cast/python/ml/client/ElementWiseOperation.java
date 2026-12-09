@@ -1147,9 +1147,7 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
     // `x.dtype == np.float64` holds the unconverted float64 array beside the conversion, which the
     // test rules out of the path that returns it. Widening to ⊤ lets the dtype fill read the
     // operand's dataflow state, from which the test's arm drops it (wala/ML#1446).
-    if (dtypes.size() > 1
-        && !Collections.disjoint(
-            dtypes, DTypeGuards.excludedReaching(builder, this.getNode(), vn))) {
+    if (dtypes.size() > 1 && DTypeGuards.excludesAnyOf(builder, this.getNode(), vn, dtypes)) {
       LOGGER.fine(
           () ->
               "wala/ML#1446: operand vn="
