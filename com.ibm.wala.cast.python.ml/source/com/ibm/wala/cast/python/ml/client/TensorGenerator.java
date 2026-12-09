@@ -14863,8 +14863,13 @@ public abstract class TensorGenerator implements Cloneable {
         || !(field.getInstanceKey() instanceof FunctionResultKey list)
         || !list.isList()) return null;
     String name = field.getField().getName().toString();
-    int position =
-        !name.isEmpty() && name.chars().allMatch(Character::isDigit) ? Integer.parseInt(name) : -2;
+    int position = -2;
+    if (!name.isEmpty() && name.chars().allMatch(Character::isDigit))
+      try {
+        position = Integer.parseInt(name);
+      } catch (NumberFormatException e) {
+        return null; // An index past an int's range names no position the list has.
+      }
     FunctionResultKey ret = null;
     for (InstanceKey ik : builder.getPointerAnalysis().getPointsToSet(field))
       if (!(ik instanceof FunctionResultKey slot)
