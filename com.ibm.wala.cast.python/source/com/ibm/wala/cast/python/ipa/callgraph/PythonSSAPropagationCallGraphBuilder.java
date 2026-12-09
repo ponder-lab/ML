@@ -7735,8 +7735,11 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * @return {@code true} iff a constructor that stores a {@code __getitem__} allocated it.
    */
   private boolean holdsSubscriptMethod(InstanceKey instance) {
+    // An object with no allocation behind it, such as a builtin function, holds no method rather
+    // than throws: the operator runs while the call graph is built, so a throw here aborts the
+    // analysis (wala/ML#1448).
     AllocationSiteInNode site =
-        com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode(instance);
+        com.ibm.wala.cast.python.util.Util.findAllocationSiteInNode(instance);
     if (site == null || !(site.getNode().getMethod() instanceof PythonConstructorFunction))
       return false;
     return subscriptMethodHolders.computeIfAbsent(
