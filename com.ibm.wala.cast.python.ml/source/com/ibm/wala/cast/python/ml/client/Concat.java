@@ -151,6 +151,19 @@ public class Concat extends TensorGenerator {
     return 0;
   }
 
+  /**
+   * The axis the elements of a given rank are joined along: the resolved axis itself here. {@link
+   * NpHstack} joins arrays of rank 1 along their first axis and others along their second
+   * (wala/ML#1008).
+   *
+   * @param axis The resolved axis.
+   * @param rank The rank of the elements, after {@link #promoteElementShapes}.
+   * @return The axis to join along.
+   */
+  protected int concatenationAxis(int axis, int rank) {
+    return axis;
+  }
+
   @Override
   protected Set<List<Dimension<?>>> getDefaultShapes(PropagationCallGraphBuilder builder) {
     OrdinalSet<InstanceKey> valuesPts =
@@ -469,7 +482,8 @@ public class Concat extends TensorGenerator {
     }
 
     int rank = template.size();
-    int normalizedAxis = axis < 0 ? axis + rank : axis;
+    int rankAxis = this.concatenationAxis(axis, rank);
+    int normalizedAxis = rankAxis < 0 ? rankAxis + rank : rankAxis;
     if (normalizedAxis < 0 || normalizedAxis >= rank) return ShapeResult.unknown();
 
     List<Dimension<?>> outShape = new ArrayList<>(template);
@@ -572,7 +586,8 @@ public class Concat extends TensorGenerator {
       combos = next;
     }
     for (List<List<Dimension<?>>> known : combos) {
-      List<Dimension<?>> outShape = concatenate(known, anyUnknown, axis);
+      List<Dimension<?>> outShape =
+          concatenate(known, anyUnknown, this.concatenationAxis(axis, known.get(0).size()));
       if (outShape != null) outShapes.add(outShape);
     }
     if (outShapes.isEmpty()) return ShapeResult.unknown();

@@ -3701,6 +3701,86 @@ public class TestShapeOps extends AbstractTensorTest {
   }
 
   /**
+   * {@code np.hstack} over two matrices joins them along their second axis: {@code (2, 7)} of
+   * {@code float32} (wala/ML#1008).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpHstackMatrices()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_hstack_matrices.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 7))));
+  }
+
+  /**
+   * {@code np.hstack} over two 1-D arrays joins them along their first axis: {@code (5,)} of {@code
+   * float64}, not the second axis a matrix is joined along (wala/ML#1008).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpHstackVectors()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_hstack_vectors.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 5))));
+  }
+
+  /**
+   * {@code np.hstack} over a {@code float32} and an {@code int64} matrix promotes their dtypes as
+   * NumPy does: {@code (2, 4)} of {@code float64} (wala/ML#1008).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpHstackPromoted()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_hstack_promoted.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 2, 4))));
+  }
+
+  /**
+   * {@code np.hstack} over a scalar and a 1-D array raises the scalar to shape {@code (1,)} first:
+   * {@code (3,)} of {@code float64} (wala/ML#1008).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpHstackScalar()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_hstack_scalar.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 3))));
+  }
+
+  /**
    * An {@code np.zeros} whose shape argument is a value of unknown kind, here a {@code json.loads}
    * result, has an unknown shape: it may be an {@code int} or a sequence (wala/ML#1159).
    *
