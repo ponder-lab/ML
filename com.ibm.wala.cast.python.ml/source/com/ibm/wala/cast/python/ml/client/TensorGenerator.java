@@ -6049,7 +6049,10 @@ public abstract class TensorGenerator implements Cloneable {
         excludeClientOnlyKeys(
             pa.getPointsToSet(
                 pa.getHeapModel().getPointerKeyForLocal(node, propRead.getObjectRef())))) {
-      AllocationSiteInNode asin = getAllocationSiteInNode(objIK);
+      // An object with no allocation behind it, such as a builtin function, declines rather than
+      // throws: the fold runs outside the resolver, so a throw here aborts the analysis
+      // (wala/ML#1447).
+      AllocationSiteInNode asin = findAllocationSiteInNode(objIK);
       if (asin == null) {
         LOGGER.fine(() -> "ATTR-FOLD non-allocation instance for " + fn + ".");
         return null;
