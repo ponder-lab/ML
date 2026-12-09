@@ -647,6 +647,8 @@ public abstract class TensorGenerator implements Cloneable {
    *     small and the goal is "make each gap audible once," not "track gaps per analysis."
    */
   public static void clearCaches(PropagationCallGraphBuilder builder) {
+    // Keyed by the builder's call-graph nodes (wala/ML#1443).
+    DTypeGuards.clearCache(builder);
     STORED_ATTRIBUTE_CACHE.remove(builder);
     BUILD_CONTRACT_CACHE.remove(builder);
     SHAPE_ANNOTATION_CANDIDATES.remove(builder);
@@ -5900,6 +5902,14 @@ public abstract class TensorGenerator implements Cloneable {
               ? null
               : object.concreteType().getReference();
       if (type != null && !INSTANCE_TYPE_OF_CLASS.containsValue(type)) return null;
+      // An array of an op that may return a NumPy scalar, which the summaries allocate as an array
+      // too, may be no `ndarray` (wala/ML#1445); a scalar is no list, tuple or dict either.
+      if (instanceType.equals(NumpyTypes.NDARRAY_TYPE)
+          && NumpyTypes.NDARRAY_TYPE.equals(type)
+          && !(object instanceof AllocationSiteInNode site
+              && IsInstanceOracle.isAlwaysArrayOp(
+                  site.getNode().getMethod().getDeclaringClass().getName().toString())))
+        return null;
       if (instanceType.equals(type)) none = false;
       else all = false;
     }

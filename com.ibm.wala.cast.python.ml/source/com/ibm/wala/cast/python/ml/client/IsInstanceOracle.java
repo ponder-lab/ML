@@ -40,7 +40,11 @@ final class IsInstanceOracle {
           "Ltensorflow/functions/SparseTensor",
           TensorFlowTypes.SPARSE_TENSOR_TYPE,
           "Ltf_sparse/SparseMatrix",
-          TfSparseTypes.SPARSE_MATRIX_TYPE);
+          TfSparseTypes.SPARSE_MATRIX_TYPE,
+          // `np.ndarray`, whose class object the summary allocates as its constructor
+          // (wala/ML#1443).
+          "Lnumpy/ndarray_constructor",
+          NumpyTypes.NDARRAY_TYPE);
 
   /**
    * The class objects of Python's built-in containers, by the names they carry, mapped to the types
@@ -87,6 +91,26 @@ final class IsInstanceOracle {
           "Lnumpy/array", NumpyTypes.NDARRAY_TYPE,
           "Lnumpy/arange", NumpyTypes.NDARRAY_TYPE,
           "Lnumpy/ndarray/astype", NumpyTypes.NDARRAY_TYPE);
+
+  /**
+   * The ops of {@link #NEVER_CONTAINER_OPS} that are also methods of a NumPy scalar, whose result
+   * is then a scalar, no {@code ndarray} (wala/ML#1443): their result is never a container, but is
+   * an array only when the receiver is one, which the op does not tell.
+   */
+  private static final Set<String> SCALAR_METHOD_OPS = Set.of("Lnumpy/ndarray/astype");
+
+  /**
+   * Whether an op always returns an {@code ndarray}, so that an array it allocates is an instance
+   * of {@code np.ndarray} (wala/ML#1443, wala/ML#1445). The NumPy summaries allocate a scalar, and
+   * a scalar's {@code astype}, as an array too, so an array of any other op may be a scalar.
+   *
+   * @param opName The name of the summary class that allocated the array.
+   * @return {@code true} iff the op always returns an {@code ndarray}.
+   */
+  static boolean isAlwaysArrayOp(String opName) {
+    return NumpyTypes.NDARRAY_TYPE.equals(NEVER_CONTAINER_OPS.get(opName))
+        && !SCALAR_METHOD_OPS.contains(opName);
+  }
 
   /**
    * The summaries whose object of a decided instance type is an instance of it. Another summary may
@@ -197,8 +221,16 @@ final class IsInstanceOracle {
         object instanceof AllocationSiteInNode site
             ? site.getNode().getMethod().getDeclaringClass().getName().toString()
             : null;
+    // An op that makes an instance of its type, or one of the NumPy ops that always return an array
+    // (wala/ML#1443): a NumPy scalar constructor's rank-0 array is no `ndarray` at run time, so an
+    // array allocation of another op stays undecided. `astype` is a scalar's method too, and a
+    // scalar's `astype` is a scalar, so its result stays undecided as well.
     if (type.equals(instanceType))
-      return opName != null && INSTANCE_OPS.contains(opName) ? Truth.TRUE : Truth.BOTH;
+      return opName != null
+              && (INSTANCE_OPS.contains(opName)
+                  || (instanceType.equals(NumpyTypes.NDARRAY_TYPE) && isAlwaysArrayOp(opName)))
+          ? Truth.TRUE
+          : Truth.BOTH;
     if (KNOWN_TYPES.contains(type)) return Truth.FALSE;
     if (!type.equals(TensorFlowTypes.TENSOR_TYPE) || opName == null) return Truth.BOTH;
     CGNode op = ((AllocationSiteInNode) object).getNode();

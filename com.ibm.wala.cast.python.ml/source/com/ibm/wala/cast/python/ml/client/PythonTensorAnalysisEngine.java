@@ -6313,6 +6313,44 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
         suppressedOrigins.computeIfPresent(v, withoutKerasSymbolic);
       }
 
+      // The dtypes a dtype test rules out of a φ's arms (wala/ML#1443): the edge from such an arm
+      // brings no member of them. A variable several arms bring is ruled out of a dtype only when
+      // every one of those arms is, since the edge is the variable's, not the arm's.
+      Map<PointsToSetVariable, Map<PointsToSetVariable, Set<DType>>> dtypeExclusions =
+          HashMapFactory.make();
+      Map<PointerKey, PointsToSetVariable> variablesByKey = HashMapFactory.make();
+      for (PointsToSetVariable v : dataflow) variablesByKey.put(v.getPointerKey(), v);
+      for (PointsToSetVariable v : dataflow) {
+        if (!(v.getPointerKey() instanceof LocalPointerKey lpk)
+            || lpk.getNode().getDU() == null
+            || !(lpk.getNode().getDU().getDef(lpk.getValueNumber())
+                instanceof SSAPhiInstruction phi)) continue;
+        Map<Integer, Set<DType>> byArm = HashMapFactory.make();
+        for (int i = 0; i < phi.getNumberOfUses(); i++) {
+          Set<DType> excluded = DTypeGuards.excludedOnArm(builder, lpk.getNode(), phi, i);
+          byArm.merge(
+              phi.getUse(i),
+              EnumSet.copyOf(excluded.isEmpty() ? EnumSet.noneOf(DType.class) : excluded),
+              (a, b) -> {
+                a.retainAll(b);
+                return a;
+              });
+        }
+        byArm.forEach(
+            (vn, excluded) -> {
+              if (excluded.isEmpty()) return;
+              PointsToSetVariable arm =
+                  variablesByKey.get(
+                      builder
+                          .getPointerAnalysis()
+                          .getHeapModel()
+                          .getPointerKeyForLocal(lpk.getNode(), vn));
+              if (arm != null)
+                dtypeExclusions.computeIfAbsent(v, k -> HashMapFactory.make()).put(arm, excluded);
+            });
+      }
+      LOGGER.fine(() -> "wala/ML#1443 dtype-excluding arms: " + dtypeExclusions.size());
+
       TensorTypeAnalysis tt =
           new TensorTypeAnalysis(
               dataflow,
@@ -6333,6 +6371,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
               markerEdges,
               kerasCallInputs,
               loopVariables,
+              dtypeExclusions,
               errorLog);
 
       tt.solve(new NullProgressMonitor());

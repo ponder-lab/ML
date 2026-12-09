@@ -13087,6 +13087,67 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     return truth;
   }
 
+  /**
+   * Whether one object passes an {@code isinstance} test (<a
+   * href="https://github.com/wala/ML/issues/1443">wala/ML#1443</a>). The test's classes are read as
+   * {@link #isInstanceTruth} reads them, but the test is asked of the given object alone rather
+   * than of every object the tested value holds, so that a guard can be decided object by object.
+   * Read once the analysis is solved.
+   *
+   * @param node The node whose IR holds the call.
+   * @param call The call.
+   * @param object The object.
+   * @return The truth, or {@code null} when the call is not an {@code isinstance} test.
+   */
+  public Truth isInstanceFor(CGNode node, PythonInvokeInstruction call, InstanceKey object) {
+    if (guardValidator == null
+        || call.getNumberOfUses() != 3
+        || call.getNumberOfKeywordParameters() != 0
+        || call.firstStarredPosition() != -1) return null;
+    SymbolTable symbolTable = node.getIR().getSymbolTable();
+    DefUse du = node.getDU();
+    Collection<InstanceKey> callees = guardContents(node, symbolTable, du, call.getUse(0));
+    if (callees == null || callees.isEmpty()) return null;
+    for (InstanceKey callee : callees)
+      if (!ISINSTANCE_BUILTIN_TYPE_NAME.equals(
+          callee.concreteType().getReference().getName().toString())) return null;
+    List<Integer> classValues = classValues(symbolTable, du, call.getUse(2));
+    if (classValues == null) return Truth.BOTH;
+    SetReader reader = (n, v) -> guardContents(n, n.getIR().getSymbolTable(), n.getDU(), v);
+    Truth member = Truth.FALSE;
+    for (int classValue : classValues) {
+      Collection<InstanceKey> classes = guardContents(node, symbolTable, du, classValue);
+      if (classes == null || classes.isEmpty()) return Truth.BOTH;
+      Truth answer = instanceOfOneOf(object, classes, reader);
+      // An instance of one element of the tuple is an instance of the tuple.
+      if (answer == Truth.TRUE) return Truth.TRUE;
+      if (answer != Truth.FALSE) member = Truth.BOTH;
+    }
+    return member;
+  }
+
+  /**
+   * Whether one object passes a tensor test, such as {@code tf.is_tensor(x)} (<a
+   * href="https://github.com/wala/ML/issues/1443">wala/ML#1443</a>), as {@link #isTensorTruth}
+   * decides it, but for the given object alone. Read once the analysis is solved.
+   *
+   * @param node The node whose IR holds the call.
+   * @param call The call.
+   * @param object The object.
+   * @return The truth, or {@code null} when the call is not a tensor test.
+   */
+  public Truth isTensorFor(CGNode node, PythonInvokeInstruction call, InstanceKey object) {
+    if (guardValidator == null
+        || call.getNumberOfUses() != 2
+        || call.getNumberOfKeywordParameters() != 0
+        || call.firstStarredPosition() != -1) return null;
+    Collection<InstanceKey> callees =
+        guardContents(node, node.getIR().getSymbolTable(), node.getDU(), call.getUse(0));
+    if (callees == null || callees.isEmpty()) return null;
+    for (InstanceKey callee : callees) if (!guardValidator.isTensorPredicate(callee)) return null;
+    return guardValidator.isTensor(object);
+  }
+
   /** The type of the {@code isinstance} builtin's function object. */
   private static final String ISINSTANCE_BUILTIN_TYPE_NAME = "Lwala/builtin/isinstance";
 

@@ -346,6 +346,57 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
   }
 
   /**
+   * A transfer function for an edge from a φ's arm a dtype test rules dtypes out of (<a
+   * href="https://github.com/wala/ML/issues/1443">wala/ML#1443</a>): the destination's own transfer
+   * of the inflow without its members of those dtypes. Wrapping the destination's own transfer
+   * keeps whatever that transfer applies.
+   */
+  static final class DTypeExclusionOp extends UnaryOperator<TensorVariable> {
+    /** The destination's own transfer. */
+    private final UnaryOperator<TensorVariable> delegate;
+
+    /** The dtypes the arm cannot bring. */
+    private final Set<DType> excluded;
+
+    /**
+     * Wraps a destination's own transfer.
+     *
+     * @param delegate The transfer.
+     * @param excluded The dtypes the arm cannot bring.
+     */
+    DTypeExclusionOp(UnaryOperator<TensorVariable> delegate, Set<DType> excluded) {
+      this.delegate = delegate;
+      this.excluded = excluded;
+    }
+
+    @Override
+    public byte evaluate(TensorVariable lhs, TensorVariable rhs) {
+      if (rhs == null || rhs.state == null) return delegate.evaluate(lhs, rhs);
+      TensorVariable kept = new TensorVariable();
+      kept.copyState(rhs);
+      kept.state.removeIf(member -> excluded.contains(member.getDType()));
+      return delegate.evaluate(lhs, kept);
+    }
+
+    @Override
+    public int hashCode() {
+      return 0x1443 ^ delegate.hashCode() ^ excluded.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof DTypeExclusionOp other
+          && delegate.equals(other.delegate)
+          && excluded.equals(other.excluded);
+    }
+
+    @Override
+    public String toString() {
+      return delegate + ", without " + excluded + " (dtype test)";
+    }
+  }
+
+  /**
    * A transfer function for an edge into a value that a Keras {@code call} body receives through
    * {@code Layer.__call__} (wala/ML#1134): an argument parameter, or an element read out of one.
    * {@code Layer.__call__} makes a graph tensor for every Keras symbolic tensor it is given, nested
@@ -1090,6 +1141,7 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       Map<PointsToSetVariable, Set<PointsToSetVariable>> markerEdges,
       Set<PointsToSetVariable> kerasCallInputs,
       Map<PointsToSetVariable, LoopVariable> loopVariables,
+      Map<PointsToSetVariable, Map<PointsToSetVariable, Set<DType>>> dtypeExclusions,
       AtomicReference<Function<PointsToSetVariable, TensorVariable>> outAccessor,
       Map<PointerKey, AnalysisError> errorLog) {
     // The members each loop-variable read has received from its initial values and from the body's
@@ -1950,7 +2002,11 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
             // An edge rather than a node transfer, since a node's own seed is not an inflow
             // (wala/ML#1134). The wrapper changes no state, so stateBlockedDestinations is
             // unaffected.
-            return kerasCallInputs.contains(dst) ? new KerasCallInputOp(op) : op;
+            if (kerasCallInputs.contains(dst)) op = new KerasCallInputOp(op);
+            // An arm a dtype test rules a dtype out of brings no member of it (wala/ML#1443).
+            Set<DType> excluded =
+                dtypeExclusions.getOrDefault(dst, Collections.emptyMap()).get(src);
+            return excluded == null ? op : new DTypeExclusionOp(op, excluded);
           }
 
           /**
@@ -2279,6 +2335,59 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
         markerEdges,
         kerasCallInputs,
         loopVariables,
+        Collections.emptyMap(),
+        errorLog);
+  }
+
+  /**
+   * As the constructor without dtype exclusions, with the dtypes a dtype test rules out of a φ's
+   * arms (<a href="https://github.com/wala/ML/issues/1443">wala/ML#1443</a>).
+   *
+   * @param dtypeExclusions Each φ-defined destination mapped from the arm's variable to the dtypes
+   *     the arm cannot bring; the edge transfers the destination's own transfer of the inflow
+   *     without members of those dtypes.
+   */
+  public TensorTypeAnalysis(
+      Graph<PointsToSetVariable> G,
+      Map<PointsToSetVariable, Set<TensorType>> init,
+      Map<PointsToSetVariable, Set<TensorOrigin>> initOrigins,
+      Map<PointsToSetVariable, Set<TensorType>> reshapeTypes,
+      Map<PointsToSetVariable, Set<TensorType>> set_shapes,
+      Map<PointsToSetVariable, List<Dimension<?>>> refinements,
+      Map<PointsToSetVariable, FeedPlan> typeFeeds,
+      Map<PointsToSetVariable, Set<PointsToSetVariable>> armSuppressions,
+      Set<PointsToSetVariable> conv2ds,
+      Set<PointsToSetVariable> conv3ds,
+      Set<PointsToSetVariable> drops,
+      Set<PointsToSetVariable> parameters,
+      Set<PointsToSetVariable> computeDTypeCasts,
+      Map<PointsToSetVariable, EnumSet<DType>> dtypeCoercions,
+      Set<PointsToSetVariable> iterationProducts,
+      Map<PointsToSetVariable, Set<PointsToSetVariable>> markerEdges,
+      Set<PointsToSetVariable> kerasCallInputs,
+      Map<PointsToSetVariable, LoopVariable> loopVariables,
+      Map<PointsToSetVariable, Map<PointsToSetVariable, Set<DType>>> dtypeExclusions,
+      Map<PointerKey, AnalysisError> errorLog) {
+    this(
+        G,
+        init,
+        initOrigins,
+        reshapeTypes,
+        set_shapes,
+        refinements,
+        typeFeeds,
+        armSuppressions,
+        conv2ds,
+        conv3ds,
+        drops,
+        parameters,
+        computeDTypeCasts,
+        dtypeCoercions,
+        iterationProducts,
+        markerEdges,
+        kerasCallInputs,
+        loopVariables,
+        dtypeExclusions,
         errorLog,
         new AtomicReference<>());
   }
@@ -2312,6 +2421,7 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       Map<PointsToSetVariable, Set<PointsToSetVariable>> markerEdges,
       Set<PointsToSetVariable> kerasCallInputs,
       Map<PointsToSetVariable, LoopVariable> loopVariables,
+      Map<PointsToSetVariable, Map<PointsToSetVariable, Set<DType>>> dtypeExclusions,
       Map<PointerKey, AnalysisError> errorLog,
       AtomicReference<Function<PointsToSetVariable, TensorVariable>> outAccessor) {
     super(
@@ -2332,6 +2442,7 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
             markerEdges,
             kerasCallInputs,
             loopVariables,
+            dtypeExclusions,
             outAccessor,
             errorLog));
     outAccessor.set(this::getOut);
