@@ -82,12 +82,11 @@ public class TestSummaryListPieces extends AbstractTensorTest {
   }
 
   /**
-   * Stacking a {@code tf.unstack} result restores the unstacked tensor, {@code (2, 3)}.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1439; the stack reads a leading axis of 3, the
-   * number of indices the summary writes, not the unstacked axis's length.
+   * Stacking a {@code tf.unstack} result restores the unstacked tensor, {@code (2, 3)}: the stack
+   * counts the call's pieces, not the indices the summary writes (<a
+   * href="https://github.com/wala/ML/issues/1439">wala/ML#1439</a>).
    */
-  @Test(expected = AssertionError.class)
+  @Test
   public void testStackUnstack() throws ClassHierarchyException, CancelException, IOException {
     test(
         "tf2_test_stack_unstack.py",
