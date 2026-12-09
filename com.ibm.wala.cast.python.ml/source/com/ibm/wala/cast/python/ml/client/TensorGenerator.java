@@ -14766,6 +14766,8 @@ public abstract class TensorGenerator implements Cloneable {
       return new NpConcatenate(node);
     } else if (type.equals(NumpyTypes.VSTACK.getDeclaringClass())) {
       return new NpVstack(node);
+    } else if (type.equals(NumpyTypes.HSTACK.getDeclaringClass())) {
+      return new NpHstack(node);
     } else if (type.equals(NumpyTypes.ZEROS.getDeclaringClass())) {
       return new NpZeros(node);
     } else if (type.equals(NumpyTypes.FULL.getDeclaringClass())) {
