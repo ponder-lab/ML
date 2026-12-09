@@ -2158,7 +2158,8 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       // returns, holding the piece the summary writes there, which it allocates with implicit
       // pointer keys and which no subscript of the call's result reads where the list reaches a
       // dataset's element.
-      if (TensorGenerator.isListPieceField(builder, k)) {
+      if (TensorGenerator.isListPieceField(builder, k)
+          || TensorGenerator.functionResultSlot(builder, k) != null) {
         sources.add(src);
         LOGGER.fine(
             () -> "Added dataflow source from a list piece a summary writes: " + describe(src));

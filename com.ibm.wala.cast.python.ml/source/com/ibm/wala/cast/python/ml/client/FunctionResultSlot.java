@@ -3,6 +3,7 @@ package com.ibm.wala.cast.python.ml.client;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType.UNKNOWN;
 
 import com.ibm.wala.cast.ipa.callgraph.AstPointerKeyFactory;
+import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.FunctionResultKey;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
@@ -74,23 +75,34 @@ public class FunctionResultSlot extends TensorGenerator {
    */
   @Override
   protected Set<DType> getDefaultDTypes(PropagationCallGraphBuilder builder) {
-    IField field =
-        builder
-            .getClassHierarchy()
-            .resolveField(
-                FieldReference.findOrCreate(
-                    PythonTypes.Root,
-                    Atom.findOrCreateAsciiAtom(String.valueOf(this.slot.getPosition())),
-                    PythonTypes.Root));
-    if (field == null) return EnumSet.of(UNKNOWN);
-    OrdinalSet<InstanceKey> types =
-        builder
-            .getPointerAnalysis()
-            .getPointsToSet(
-                ((AstPointerKeyFactory) builder.getPointerKeyFactory())
-                    .getPointerKeyForInstanceField(this.slot.getResultTypes(), field));
-    Set<DType> dtypes = this.getDTypesFromDTypeArgument(builder, types);
-    return dtypes == null || dtypes.isEmpty() ? EnumSet.of(UNKNOWN) : dtypes;
+    // The one tensor for result types with no positions reads their contents (position -2).
+    List<String> fields =
+        this.slot.getPosition() >= 0
+            ? List.of(String.valueOf(this.slot.getPosition()))
+            : List.of(
+                PythonSSAPropagationCallGraphBuilder.LIST_APPEND_CONTENTS_FIELD,
+                PythonSSAPropagationCallGraphBuilder.LIST_OPERATION_CONTENTS_FIELD);
+    Set<DType> ret = EnumSet.noneOf(DType.class);
+    for (String name : fields) {
+      IField field =
+          builder
+              .getClassHierarchy()
+              .resolveField(
+                  FieldReference.findOrCreate(
+                      PythonTypes.Root, Atom.findOrCreateAsciiAtom(name), PythonTypes.Root));
+      if (field == null) continue;
+      OrdinalSet<InstanceKey> types =
+          builder
+              .getPointerAnalysis()
+              .getPointsToSet(
+                  ((AstPointerKeyFactory) builder.getPointerKeyFactory())
+                      .getPointerKeyForInstanceField(this.slot.getResultTypes(), field));
+      if (types == null || types.isEmpty()) continue;
+      Set<DType> dtypes = this.getDTypesFromDTypeArgument(builder, types);
+      if (dtypes == null || dtypes.isEmpty()) return EnumSet.of(UNKNOWN);
+      ret.addAll(dtypes);
+    }
+    return ret.isEmpty() ? EnumSet.of(UNKNOWN) : ret;
   }
 
   @Override

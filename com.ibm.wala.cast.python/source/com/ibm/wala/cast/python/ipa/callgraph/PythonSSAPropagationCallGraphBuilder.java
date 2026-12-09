@@ -5101,10 +5101,20 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     /**
      * The position this value holds in the returned list.
      *
-     * @return The position, or {@code -1} for the list itself.
+     * @return The position; {@code -1} for the list itself, and {@code -2} for the one tensor the
+     *     list holds in its contents for result types whose entries have no positions.
      */
     public int getPosition() {
       return position;
+    }
+
+    /**
+     * Whether this is the returned list itself rather than a tensor it holds.
+     *
+     * @return {@code true} iff the list.
+     */
+    public boolean isList() {
+      return position == -1;
     }
 
     @Override
@@ -10697,6 +10707,46 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
           .newSideEffect(
               new FunctionPositionsOperator(this, returned),
               factory.getPointerKeyForObjectCatalog(types));
+      // A list of result types the program appended to, or built by an operation such as a
+      // repetition, has its entries in contents, not at positions, so the returned list holds one
+      // tensor there for them all, typed by those entries (position {@code -2}).
+      for (String name : List.of(LIST_APPEND_CONTENTS_FIELD, LIST_OPERATION_CONTENTS_FIELD)) {
+        IField contents = resolveRootField(getClassHierarchy(), name);
+        if (contents == null) continue;
+        PointerKey returnedContents = factory.getPointerKeyForInstanceField(returned, contents);
+        FunctionResultKey joined =
+            new FunctionResultKey(node, site, value.concreteType(), types, -2);
+        getSystem()
+            .newSideEffect(
+                new UnaryOperator<PointsToSetVariable>() {
+                  private boolean held;
+
+                  @Override
+                  public byte evaluate(PointsToSetVariable l, PointsToSetVariable entries) {
+                    if (held || entries.getValue() == null || entries.getValue().isEmpty())
+                      return NOT_CHANGED;
+                    held = true;
+                    getSystem().newConstraint(returnedContents, joined);
+                    return NOT_CHANGED;
+                  }
+
+                  @Override
+                  public int hashCode() {
+                    return returnedContents.hashCode();
+                  }
+
+                  @Override
+                  public boolean equals(Object o) {
+                    return this == o;
+                  }
+
+                  @Override
+                  public String toString() {
+                    return "function result contents of " + returned;
+                  }
+                },
+                factory.getPointerKeyForInstanceField(types, contents));
+      }
     }
 
     /**
