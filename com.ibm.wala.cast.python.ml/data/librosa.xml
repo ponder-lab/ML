@@ -25,7 +25,7 @@
           <return value="ret"/>
         </method>
       </class>
-      <!-- Slot 0 of `librosa.load`: the waveform, a fresh ndarray of rank 1, or rank 2 (channels, samples) when `mono` is false, of `dtype`, `float32` by default; see `LibrosaWaveform`. -->
+      <!-- Slot 0 of `librosa.load`: the waveform, a fresh ndarray of rank 1, or, when `mono` is false, of rank 1 for a single-channel file or rank 2 (channels, samples) for one of several, of `dtype`, `float32` by default; see `LibrosaWaveform`. -->
       <class name="waveform" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="3" paramNames="self mono dtype">
           <new def="ret" class="Lnumpy/ndarray"/>

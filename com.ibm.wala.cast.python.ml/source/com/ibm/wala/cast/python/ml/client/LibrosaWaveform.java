@@ -24,10 +24,11 @@ import java.util.Set;
 
 /**
  * The waveform {@code librosa.load} reads from an audio file, its result's first slot (<a
- * href="https://github.com/wala/ML/issues/1434">wala/ML#1434</a>). It is an ndarray of rank 1, or
- * of rank 2, channels by samples, when {@code mono} is false, whose extents are fixed by the file
- * the analysis cannot read, so each axis is {@link UnresolvedDim}. Its dtype is the {@code dtype}
- * argument's, {@code float32} when that is omitted.
+ * href="https://github.com/wala/ML/issues/1434">wala/ML#1434</a>). It is an ndarray of rank 1, or,
+ * when {@code mono} is false, of rank 1 for a single-channel file or rank 2, channels by samples,
+ * for a file of several, whose extents are fixed by the file the analysis cannot read, so each axis
+ * is {@link UnresolvedDim}. Its dtype is the {@code dtype} argument's, {@code float32} when that is
+ * omitted.
  *
  * <p>The summary passes {@code load}'s {@code mono} and {@code dtype} to the waveform's own class,
  * always, so whether a program supplied one is read from its calls of {@code load}: an argument
@@ -83,27 +84,26 @@ public class LibrosaWaveform extends TensorGenerator {
   }
 
   /**
-   * Rank 1 unless {@code mono} may be false: a constant decides by its truth, an omitted {@code
-   * mono} is {@code true}, and any other value may be either.
+   * Rank 1, and also rank 2 where {@code mono} may be false: with {@code mono} false, a file of
+   * several channels gives rank 2 and a single-channel file still rank 1, so a false {@code mono}
+   * allows both. An omitted {@code mono} is {@code true}, and a value that is no constant may be
+   * either.
    */
   @Override
   protected Set<List<Dimension<?>>> getDefaultShapes(PropagationCallGraphBuilder builder) {
     OrdinalSet<InstanceKey> mono = this.getArgumentPointsToSet(builder, MONO_POSITION, MONO_NAME);
     if (mono == null || mono.isEmpty())
       return this.anyLoadCallSupplies(builder, MONO_NAME) ? Set.of(MONO, CHANNELS) : Set.of(MONO);
-    boolean mixed = false, channels = false;
+    boolean channels = false;
     for (InstanceKey key : mono) {
       Object value = key instanceof ConstantKey<?> constant ? constant.getValue() : null;
       if (value instanceof Boolean b) {
-        if (b) mixed = true;
-        else channels = true;
+        if (!b) channels = true;
       } else if (value instanceof Number n) {
-        if (n.doubleValue() != 0) mixed = true;
-        else channels = true;
+        if (n.doubleValue() == 0) channels = true;
       } else return Set.of(MONO, CHANNELS);
     }
-    if (mixed && channels) return Set.of(MONO, CHANNELS);
-    return Set.of(channels ? CHANNELS : MONO);
+    return channels ? Set.of(MONO, CHANNELS) : Set.of(MONO);
   }
 
   /**
