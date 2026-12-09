@@ -4611,12 +4611,17 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     SSAInstruction def = node.getDU().getDef(value);
     if (def instanceof SSABinaryOpInstruction binop
         && binop.getOperator() instanceof CAstBinaryOp op
-        && (op == CAstBinaryOp.EQ || op == CAstBinaryOp.NE)) {
+        && (op == CAstBinaryOp.EQ
+            || op == CAstBinaryOp.NE
+            // `x is None`, which the front end lowers to the strict operators (wala/ML#1078):
+            // `None` is one object, so identity with it is equality with it.
+            || op == CAstBinaryOp.STRICT_EQ
+            || op == CAstBinaryOp.STRICT_NE)) {
       Boolean outcome =
           compare(
               valueIfNone(node, binop.getUse(0), vn, depth + 1),
               valueIfNone(node, binop.getUse(1), vn, depth + 1),
-              op == CAstBinaryOp.EQ
+              op == CAstBinaryOp.EQ || op == CAstBinaryOp.STRICT_EQ
                   ? IConditionalBranchInstruction.Operator.EQ
                   : IConditionalBranchInstruction.Operator.NE,
               false);

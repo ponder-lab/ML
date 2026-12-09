@@ -37,12 +37,8 @@ public class TestTypeGuardArms extends AbstractTensorTest {
    * A float64 array is converted by {@code if x.dtype == np.float64:}, so the unconverted argument
    * does not reach the result beside the conversion at run time.
    *
-   * <p>The guard is not decided, so the unconverted argument also reaches the result: the front end
-   * lowers {@code is} as {@code ==}, and an equal dtype decides {@code ==} but not {@code is},
-   * which compares a dtype with a type object.
-   *
-   * <p>TODO: Read float32 alone once the front end lowers an identity test as one
-   * (https://github.com/wala/ML/issues/1078).
+   * <p>The front end lowers an identity test apart from an equality test (wala/ML#1078), so the
+   * equal dtype decides the guard.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -52,12 +48,7 @@ public class TestTypeGuardArms extends AbstractTensorTest {
   @Test
   public void testFloat64Converted()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    test(
-        FILE,
-        "consume_float64_converted",
-        1,
-        1,
-        Map.of(2, Set.of(TENSOR_2_3_FLOAT32, TENSOR_2_3_FLOAT64)));
+    test(FILE, "consume_float64_converted", 1, 1, Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
   }
 
   /**
@@ -93,12 +84,8 @@ public class TestTypeGuardArms extends AbstractTensorTest {
    * A float64 array's dtype equals the TensorFlow token {@code tf.float64}, so the array is cast at
    * run time.
    *
-   * <p>The guard is not decided, so the unconverted argument also reaches the result: the front end
-   * lowers {@code is} as {@code ==}, and an equal dtype decides {@code ==} but not {@code is},
-   * which compares a dtype with a type object.
-   *
-   * <p>TODO: Read float32 alone once the front end lowers an identity test as one
-   * (https://github.com/wala/ML/issues/1078).
+   * <p>The front end lowers an identity test apart from an equality test (wala/ML#1078), so the
+   * equal dtype decides the guard.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -108,12 +95,7 @@ public class TestTypeGuardArms extends AbstractTensorTest {
   @Test
   public void testTensorMixedToken()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    test(
-        FILE,
-        "consume_tensor_mixed_token",
-        1,
-        1,
-        Map.of(2, Set.of(TENSOR_2_3_FLOAT32, TENSOR_2_3_FLOAT64)));
+    test(FILE, "consume_tensor_mixed_token", 1, 1, Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
   }
 
   /**
@@ -163,12 +145,8 @@ public class TestTypeGuardArms extends AbstractTensorTest {
    * The issue's helper over a float64 array: the second conversion runs, and the argument does not
    * reach the result beside it at run time.
    *
-   * <p>The guard is not decided, so the unconverted argument also reaches the result: the front end
-   * lowers {@code is} as {@code ==}, and an equal dtype decides {@code ==} but not {@code is},
-   * which compares a dtype with a type object.
-   *
-   * <p>TODO: Read float32 alone once the front end lowers an identity test as one
-   * (https://github.com/wala/ML/issues/1078).
+   * <p>The front end lowers an identity test apart from an equality test (wala/ML#1078), so the
+   * equal dtype decides the guard.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -178,12 +156,7 @@ public class TestTypeGuardArms extends AbstractTensorTest {
   @Test
   public void testCastXConverted()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    test(
-        FILE,
-        "consume_cast_x_converted",
-        1,
-        1,
-        Map.of(2, Set.of(TENSOR_2_3_FLOAT32, TENSOR_2_3_FLOAT64)));
+    test(FILE, "consume_cast_x_converted", 1, 1, Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
   }
 
   /**
@@ -206,11 +179,11 @@ public class TestTypeGuardArms extends AbstractTensorTest {
    * {@code x.dtype is np.float64} compares a dtype with a type object, which are never the same
    * object, so the conversion never runs and the result is the float64 argument alone at run time.
    *
-   * <p>The test is left undecided, so the conversion's float32 also reaches the result: the front
-   * end lowers {@code is} as {@code ==}, under which an equal dtype would decide the guard true.
+   * <p>The test is left undecided, so the conversion's float32 also reaches the result: whether a
+   * dtype is the same object as a token of the same dtype depends on the objects.
    *
-   * <p>TODO: Read float64 alone once the front end lowers an identity test as one
-   * (https://github.com/wala/ML/issues/1078).
+   * <p>TODO: Read float64 alone once an identity test of an array's dtype with a NumPy scalar type
+   * is decided (https://github.com/wala/ML/issues/1444).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
