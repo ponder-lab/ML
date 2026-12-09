@@ -1884,6 +1884,83 @@ public class TestMathOps extends AbstractTensorTest {
   }
 
   /**
+   * A stack of a {@code tf.unstack} result counts its pieces, the unstacked extent {@code 2}, not
+   * the indices the summary writes into its list (<a
+   * href="https://github.com/wala/ML/issues/1439">wala/ML#1439</a>).
+   */
+  @Test
+  public void testStackOfUnstack()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_stack_of_unstack.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_32, 2, 3))));
+  }
+
+  /**
+   * A stack of a {@code tf.unstack} result along axis 1 counts that axis's extent, {@code 4} (<a
+   * href="https://github.com/wala/ML/issues/1439">wala/ML#1439</a>).
+   */
+  @Test
+  public void testStackOfUnstackAxis()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_stack_of_unstack_axis.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_32, 4, 2))));
+  }
+
+  /**
+   * A stack of a {@code tf.unstack} result with {@code num=4} counts {@code 4} pieces where the
+   * unstacked extent, the leading axis of a {@code tf.boolean_mask} result, is unknown (<a
+   * href="https://github.com/wala/ML/issues/1439">wala/ML#1439</a>).
+   */
+  @Test
+  public void testStackOfUnstackNum()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_stack_of_unstack_num.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_32, 4, 5))));
+  }
+
+  /**
+   * A stack of a {@code tf.split} result into {@code 2} counts {@code 2} pieces (<a
+   * href="https://github.com/wala/ML/issues/1439">wala/ML#1439</a>).
+   */
+  @Test
+  public void testStackOfSplit()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_stack_of_split.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_32, 2, 2, 3))));
+  }
+
+  /**
+   * A stack of a {@code tf.split} result given the size list {@code [3, 3]} counts its {@code 2}
+   * entries (<a href="https://github.com/wala/ML/issues/1439">wala/ML#1439</a>).
+   */
+  @Test
+  public void testStackOfSplitSizes()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_stack_of_split_sizes.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_32, 2, 3, 3))));
+  }
+
+  /**
    * Control for the {@code Stack} type feed (wala/ML#950): {@code tf.stack} of two layer-call
    * results resolves {@code (2, 2, 4)} float32 with and without the feed, because the points-to
    * walk from a layer-call result reaches the layer's {@code add_weight} dtype through the call

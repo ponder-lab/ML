@@ -6,13 +6,16 @@ import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
 import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyCatalogKeys;
 import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
+import static com.ibm.wala.cast.python.util.Util.sanitize;
 import static com.ibm.wala.core.util.strings.Atom.findOrCreateAsciiAtom;
 import static java.util.logging.Logger.getLogger;
 
 import com.ibm.wala.cast.ipa.callgraph.AstPointerKeyFactory;
+import com.ibm.wala.cast.python.ml.types.TensorFlowTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
 import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
+import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import com.ibm.wala.classLoader.IField;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
@@ -129,20 +132,47 @@ public class Stack extends TensorGenerator {
       Set<List<Dimension<?>>> firstShapes = packedElementShapes(builder, asin);
       if (firstShapes == null) continue;
 
+      Set<Dimension<?>> lengths = listLengths(builder, asin, n);
       for (List<Dimension<?>> firstShape : firstShapes) {
         // Negative-axis normalization: TF allows axis ∈ [-(R+1), R+1] where R = rank of first
         // element. After normalization the axis is the insertion index in [0, R].
         int rank = firstShape.size();
         int normalizedAxis = axis < 0 ? axis + rank + 1 : axis;
         if (normalizedAxis < 0 || normalizedAxis > rank) continue; // invalid → skip
-        List<Dimension<?>> outShape = new ArrayList<>(rank + 1);
-        outShape.addAll(firstShape.subList(0, normalizedAxis));
-        outShape.add(new NumericDim(n));
-        outShape.addAll(firstShape.subList(normalizedAxis, rank));
-        ret.add(outShape);
+        for (Dimension<?> length : lengths) {
+          List<Dimension<?>> outShape = new ArrayList<>(rank + 1);
+          outShape.addAll(firstShape.subList(0, normalizedAxis));
+          outShape.add(length);
+          outShape.addAll(firstShape.subList(normalizedAxis, rank));
+          ret.add(outShape);
+        }
       }
     }
     return ret.isEmpty() ? null : ret;
+  }
+
+  /**
+   * The lengths a list can have at run time (wala/ML#1439): the number of its catalogued positions,
+   * unless {@code tf.unstack} or {@code tf.split} returned it. Their summaries write one piece at a
+   * fixed number of indices whatever the call returns, so their lists are counted by the call's own
+   * piece count, and an unknown count is unresolved: a fixed size the analysis could not compute.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param list The list's allocation.
+   * @param positions The number of its catalogued positions.
+   * @return The possible lengths.
+   */
+  private static Set<Dimension<?>> listLengths(
+      PropagationCallGraphBuilder builder, AllocationSiteInNode list, int positions) {
+    TypeReference producer =
+        sanitize(list.getNode().getMethod().getDeclaringClass().getReference());
+    Set<Dimension<?>> counts;
+    if (producer.equals(TensorFlowTypes.UNSTACK.getDeclaringClass()))
+      counts = new Unstack(list.getNode()).getPieceCounts(builder);
+    else if (producer.equals(TensorFlowTypes.SPLIT.getDeclaringClass()))
+      counts = new Split(list.getNode()).getPieceCounts(builder);
+    else return Set.of(new NumericDim(positions));
+    return counts == null ? Set.of(UnresolvedDim.INSTANCE) : counts;
   }
 
   /**
