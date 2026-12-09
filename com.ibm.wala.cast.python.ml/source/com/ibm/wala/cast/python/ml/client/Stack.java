@@ -16,6 +16,7 @@ import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
 import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
+import com.ibm.wala.cast.python.util.ContainerMutations;
 import com.ibm.wala.classLoader.IField;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
@@ -155,7 +156,10 @@ public class Stack extends TensorGenerator {
    * The lengths a list can have at run time (wala/ML#1439): the number of its catalogued positions,
    * unless {@code tf.unstack} or {@code tf.split} returned it. Their summaries write one piece at a
    * fixed number of indices whatever the call returns, so their lists are counted by the call's own
-   * piece count, and an unknown count is unresolved: a fixed size the analysis could not compute.
+   * piece count, and an unknown count is unresolved: a fixed size the analysis could not compute. A
+   * list the program may resize after the call, by an {@code append}, a {@code pop}, a {@code del}
+   * or a means the analysis does not record ({@link ContainerMutations}), no longer has the call's
+   * length, so its length is unresolved too.
    *
    * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
    * @param list The list's allocation.
@@ -172,6 +176,10 @@ public class Stack extends TensorGenerator {
     else if (producer.equals(TensorFlowTypes.SPLIT.getDeclaringClass()))
       counts = new Split(list.getNode()).getPieceCounts(builder);
     else return Set.of(new NumericDim(positions));
+    ContainerMutations mutations = ContainerMutations.of(builder);
+    if (mutations.isAppended(builder, list)
+        || mutations.mayRepositionUnappended(builder, list)
+        || mutations.mayHoldUnrecordedElement(builder, list)) return Set.of(UnresolvedDim.INSTANCE);
     return counts == null ? Set.of(UnresolvedDim.INSTANCE) : counts;
   }
 

@@ -1961,6 +1961,74 @@ public class TestMathOps extends AbstractTensorTest {
   }
 
   /**
+   * A stack of a {@code tf.unstack} result the program appends to has a length the call's pieces no
+   * longer give, so its leading axis is unresolved (<a
+   * href="https://github.com/wala/ML/issues/1439">wala/ML#1439</a>).
+   */
+  @Test
+  public void testStackOfUnstackAppended()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_stack_of_unstack_appended.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2, Set.of(new TensorType(INT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(3))))));
+  }
+
+  /**
+   * A stack of a {@code tf.unstack} result the program pops from has a length the call's pieces no
+   * longer give, so its leading axis is unresolved (<a
+   * href="https://github.com/wala/ML/issues/1439">wala/ML#1439</a>).
+   */
+  @Test
+  public void testStackOfUnstackPopped()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_stack_of_unstack_popped.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2, Set.of(new TensorType(INT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(3))))));
+  }
+
+  /**
+   * A stack of a {@code tf.unstack} result the program deletes an entry from has a length the
+   * call's pieces no longer give, so its leading axis is unresolved (<a
+   * href="https://github.com/wala/ML/issues/1439">wala/ML#1439</a>).
+   */
+  @Test
+  public void testStackOfUnstackDeleted()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_stack_of_unstack_deleted.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2, Set.of(new TensorType(INT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(3))))));
+  }
+
+  /**
+   * A stack of a {@code tf.unstack} result the program extends has a length the call's pieces no
+   * longer give, so its leading axis is unresolved (<a
+   * href="https://github.com/wala/ML/issues/1439">wala/ML#1439</a>).
+   */
+  @Test
+  public void testStackOfUnstackExtended()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_stack_of_unstack_extended.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2, Set.of(new TensorType(INT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(3))))));
+  }
+
+  /**
    * Control for the {@code Stack} type feed (wala/ML#950): {@code tf.stack} of two layer-call
    * results resolves {@code (2, 2, 4)} float32 with and without the feed, because the points-to
    * walk from a layer-call result reaches the layer's {@code add_weight} dtype through the call
