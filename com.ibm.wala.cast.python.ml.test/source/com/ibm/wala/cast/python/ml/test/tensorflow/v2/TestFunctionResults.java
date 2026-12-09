@@ -145,4 +145,40 @@ public class TestFunctionResults extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_INT32_UNKNOWN_SHAPE)));
   }
+
+  /**
+   * A {@code Tout} that may be a single dtype or a list gives the returned tensor the single
+   * dtype's type alone, since for the list the call returns a list.
+   */
+  @Test
+  public void testMixedTout() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_numpy_function_mixed_tout.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_INT32_UNKNOWN_SHAPE)));
+  }
+
+  /** A {@code Tout} that may be either of two lists gives each position the dtypes of both. */
+  @Test
+  public void testEitherTout() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_py_function_either_tout.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32, TENSOR_INT32_UNKNOWN_SHAPE)));
+  }
+
+  /** A {@code Tout} entry whose dtype is not read leaves its tensor's dtype unknown. */
+  @Test
+  public void testUnreadToutEntry() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_py_function_unread_tout_entry.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE)));
+  }
 }
