@@ -306,6 +306,7 @@ import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuild
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.CallInputKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.DescriptorKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.ElementMirrorKey;
+import com.ibm.wala.cast.python.ml.types.LibrosaTypes;
 import com.ibm.wala.cast.python.ml.types.NumpyTypes;
 import com.ibm.wala.cast.python.ml.types.ScipyTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes;
@@ -328,6 +329,7 @@ import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
 import com.ibm.wala.ipa.callgraph.propagation.ConcreteTypeKey;
 import com.ibm.wala.ipa.callgraph.propagation.ConstantKey;
 import com.ibm.wala.ipa.callgraph.propagation.HeapModel;
+import com.ibm.wala.ipa.callgraph.propagation.InstanceFieldKey;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
 import com.ibm.wala.ipa.callgraph.propagation.LocalPointerKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointerAnalysis;
@@ -655,6 +657,11 @@ public class TensorGeneratorFactory {
     // (wala/ML#1418), registered here so one entry serves both dispatch routes.
     if (isType(type, TfSparseTypes.SPARSE_MATRIX_MATMUL.getDeclaringClass()))
       return anchor.makeGenerator(SparseMatrixMatmul::new, SparseMatrixMatmul::new);
+
+    // The waveform `librosa.load` reads (wala/ML#1434), registered here so one entry serves both
+    // dispatch routes.
+    if (isType(type, LibrosaTypes.WAVEFORM.getDeclaringClass()))
+      return anchor.makeGenerator(LibrosaWaveform::new, LibrosaWaveform::new);
 
     // The step an optimizer passes to its learning-rate schedule (wala/ML#1050). Registered here so
     // one entry serves both dispatch routes.
@@ -4117,6 +4124,13 @@ public class TensorGeneratorFactory {
     // written under the key (wala/ML#1071), before the creator walk: the read's creators are the
     // values written under every key, so following them joins the keys the read selects among.
     // The property-read arm below recognizes it too, where the walk stays at the read.
+    // An index field of the list a summary returns holding only the piece the summary writes there
+    // is what the summary's manual generator describes (wala/ML#1437).
+    if (source != null
+        && TensorGenerator.isListPieceField(builder, source.getPointerKey())
+        && ((InstanceFieldKey) source.getPointerKey()).getInstanceKey()
+            instanceof AllocationSiteInNode list)
+      return TensorGenerator.createManualGenerator(list.getNode(), builder);
     if (source != null && source.getPointerKey() instanceof LocalPointerKey local) {
       CGNode node = local.getNode();
       if (node.getDU() != null

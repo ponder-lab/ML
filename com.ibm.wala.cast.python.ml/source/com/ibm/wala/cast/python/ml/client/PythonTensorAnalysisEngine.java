@@ -2146,6 +2146,17 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     for (PointsToSetVariable src : dataflow) {
       PointerKey k = src.getPointerKey();
 
+      // A seed outside any node's locals (wala/ML#1437): an index field of the list a summary
+      // returns, holding the piece the summary writes there, which it allocates with implicit
+      // pointer keys and which no subscript of the call's result reads where the list reaches a
+      // dataset's element.
+      if (TensorGenerator.isListPieceField(builder, k)) {
+        sources.add(src);
+        LOGGER.fine(
+            () -> "Added dataflow source from a list piece a summary writes: " + describe(src));
+        continue;
+      }
+
       if (k instanceof LocalPointerKey) {
         LocalPointerKey kk = (LocalPointerKey) k;
         int vn = kk.getValueNumber();
@@ -6696,7 +6707,8 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
    * model's prompt is built from. scikit-learn's `train_test_split` halves are lists of the input's
    * elements. TensorFlow Addons' optimizers are Keras optimizers (wala/ML#1050). TensorFlow
    * Datasets' `load` returns datasets of `tensorflow.xml` (wala/ML#1155). The `tf_sparse` library's
-   * `SparseMatrix` is a class an `isinstance` test names (wala/ML#1053).
+   * `SparseMatrix` is a class an `isinstance` test names (wala/ML#1053). `librosa.load`'s waveform
+   * is a `numpy/ndarray`, so it loads after numpy (wala/ML#1434).
    */
   private static final List<String> SUMMARIES =
       List.of(
@@ -6707,7 +6719,8 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
           "sklearn.xml",
           "tensorflow_addons.xml",
           "tensorflow_datasets.xml",
-          "tf_sparse.xml");
+          "tf_sparse.xml",
+          "librosa.xml");
 
   protected void addBypassLogic(IClassHierarchy cha, AnalysisOptions options) {
     super.addBypassLogic(cha, options);
