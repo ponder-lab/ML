@@ -54,6 +54,7 @@ import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuild
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.CallInputKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.DescriptorKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.ElementMirrorKey;
+import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.FunctionResultKey;
 import com.ibm.wala.cast.python.ml.types.NumpyTypes;
 import com.ibm.wala.cast.python.ml.types.ScipyTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes;
@@ -9041,6 +9042,10 @@ public abstract class TensorGenerator implements Cloneable {
     // its shape is what it converts.
     if (asin instanceof CallInputKey input && input.isLeaf())
       return memoizedShapeResult(builder, this.inheritBinding(new KerasCallInput(input)));
+    // A tensor at a position of the list a function returns for a list of result types
+    // (wala/ML#1436) is allocated by no operation: its type is its position's result type.
+    if (asin instanceof FunctionResultKey slot && slot.getPosition() >= 0)
+      return memoizedShapeResult(builder, this.inheritBinding(new FunctionResultSlot(slot)));
 
     boolean hasUnknown = false;
     boolean sawUnknown = false;
@@ -10298,6 +10303,10 @@ public abstract class TensorGenerator implements Cloneable {
     // explains.
     if (asin instanceof CallInputKey input && input.isLeaf())
       return memoizedDTypes(builder, this.inheritBinding(new KerasCallInput(input)));
+    // A tensor at a position of a function's returned list (wala/ML#1436); the shape twin above
+    // explains.
+    if (asin instanceof FunctionResultKey slot && slot.getPosition() >= 0)
+      return memoizedDTypes(builder, this.inheritBinding(new FunctionResultSlot(slot)));
 
     Set<DType> ret = EnumSet.noneOf(DType.class);
     CGNode readDataNode = asin.getNode();
@@ -14493,6 +14502,10 @@ public abstract class TensorGenerator implements Cloneable {
     // A tensor `Layer.__call__` converts its input to (wala/ML#1428), allocated by no operation.
     if (allocation instanceof CallInputKey input && input.isLeaf())
       return new KerasCallInput(input);
+    // A tensor at a position of a function's returned list (wala/ML#1436), allocated by no
+    // operation.
+    if (allocation instanceof FunctionResultKey slot && slot.getPosition() >= 0)
+      return new FunctionResultSlot(slot);
 
     TypeReference allocationType = allocation.concreteType().getReference();
     LOGGER.fine("createManualGenerator checking allocation type: " + allocationType.getName());

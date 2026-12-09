@@ -113,6 +113,7 @@ import com.ibm.wala.ssa.SSAInvokeInstruction;
 import com.ibm.wala.ssa.SSANewInstruction;
 import com.ibm.wala.ssa.SSAPhiInstruction;
 import com.ibm.wala.ssa.SSAPutInstruction;
+import com.ibm.wala.ssa.SSAReturnInstruction;
 import com.ibm.wala.ssa.SSAUnaryOpInstruction;
 import com.ibm.wala.ssa.SymbolTable;
 import com.ibm.wala.types.Descriptor;
@@ -456,6 +457,31 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   public void setLoopResult(TypeReference type, int loopVariablesParameter) {
     this.loopResultType = type;
     this.loopVariablesParameter = loopVariablesParameter;
+  }
+
+  /**
+   * The summary classes of functions that return one value for a single result type and a list of
+   * one value per type for a list or tuple of result types (wala/ML#1436), each mapped to the
+   * position of the result types among its parameters, the receiver counted; see {@link
+   * #setFunctionResults}.
+   */
+  private Map<TypeReference, Integer> functionResultTypes = Collections.emptyMap();
+
+  /**
+   * Names the summary classes of functions whose result depends on the form of their result types
+   * (wala/ML#1436), as {@code tf.py_function} and {@code tf.numpy_function} return one tensor for a
+   * single {@code Tout} and a list of one tensor per entry for a list or tuple {@code Tout}. Such a
+   * summary allocates the one value and returns it, but its return constrains nothing; its result
+   * is supplied here instead, from the result types its call receives: the allocation for a value
+   * that is no list or tuple, and for a list or tuple a list of its own, keyed by that list or
+   * tuple, whose positions are its positions, each holding a value of its own ({@link
+   * FunctionResultKey}).
+   *
+   * @param types Each summary class, mapped to the position of the result types among its
+   *     parameters, the receiver counted.
+   */
+  public void setFunctionResults(Map<TypeReference, Integer> types) {
+    this.functionResultTypes = types == null ? Collections.emptyMap() : Map.copyOf(types);
   }
 
   /**
@@ -1738,6 +1764,20 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
      */
     @Override
     public void visitNew(SSANewInstruction instruction) {
+      Integer resultTypes =
+          getBuilder().functionResultTypes.get(node.getMethod().getDeclaringClass().getReference());
+      if (resultTypes != null) {
+        super.visitNew(instruction);
+        InstanceKey value = getInstanceKeyForAllocation(instruction.getNewSite());
+        IR summary = node.getIR();
+        if (value == null || summary == null || summary.getNumberOfParameters() <= resultTypes)
+          return;
+        int types = summary.getParameter(resultTypes);
+        system.newSideEffect(
+            getBuilder().new FunctionResultOperator(node, instruction.getNewSite(), value),
+            getPointerKeyForLocal(types));
+        return;
+      }
       if (isLoopResult(instruction)) {
         super.visitNew(instruction);
         InstanceKey result = getInstanceKeyForAllocation(instruction.getNewSite());
@@ -1816,6 +1856,23 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
      */
     private boolean isBuiltin(TypeReference builtin) {
       return node.getMethod().getDeclaringClass().getReference().equals(builtin);
+    }
+
+    /**
+     * Constrains nothing for the return of a summary whose result {@link FunctionResultOperator}
+     * supplies (wala/ML#1436). The summary returns the value a single result type makes, which the
+     * operator gives the result only for such a type, and a list for a list or tuple. The return
+     * stays in the summary, so the summary's def-use is unchanged; only the points-to set its
+     * result holds is.
+     *
+     * @param instruction The return.
+     */
+    @Override
+    public void visitReturn(SSAReturnInstruction instruction) {
+      if (getBuilder()
+          .functionResultTypes
+          .containsKey(node.getMethod().getDeclaringClass().getReference())) return;
+      super.visitReturn(instruction);
     }
 
     /**
@@ -5013,6 +5070,69 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   public static final TypeReference NAMED_TUPLE_INSTANCE =
       TypeReference.findOrCreate(
           PythonTypes.pythonLoader, TypeName.findOrCreate("Lcollections/namedtuple/instance"));
+
+  /**
+   * A value a function with {@linkplain #setFunctionResults result types} returns for a list or
+   * tuple of them (wala/ML#1436): the list it returns, or the value at one of the list's positions.
+   * Keyed by the summary's node, the list or tuple of result types and the position, so each call
+   * context and each list of result types keeps its own result, and lists of different lengths
+   * never share one.
+   */
+  public static final class FunctionResultKey extends AllocationSiteInNode {
+    private final InstanceKey types;
+    private final int position;
+
+    private FunctionResultKey(
+        CGNode node, NewSiteReference site, IClass type, InstanceKey types, int position) {
+      super(node, site, type);
+      this.types = types;
+      this.position = position;
+    }
+
+    /**
+     * The list or tuple of result types this result answers.
+     *
+     * @return The result types.
+     */
+    public InstanceKey getResultTypes() {
+      return types;
+    }
+
+    /**
+     * The position this value holds in the returned list.
+     *
+     * @return The position, or {@code -1} for the list itself.
+     */
+    public int getPosition() {
+      return position;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof FunctionResultKey other
+          && getNode().equals(other.getNode())
+          && getSite().equals(other.getSite())
+          && types.equals(other.types)
+          && position == other.position;
+    }
+
+    @Override
+    public int hashCode() {
+      return ((getNode().hashCode() * 31 + getSite().hashCode()) * 31 + types.hashCode()) * 31
+          + position;
+    }
+
+    @Override
+    public String toString() {
+      return "FunctionResult["
+          + (position < 0 ? "list" : "position " + position)
+          + " for "
+          + types
+          + " in "
+          + getNode()
+          + "]";
+    }
+  }
 
   /**
    * The conversion of an object in an application's input (wala/ML#1428): at one conversion, the
@@ -10517,6 +10637,149 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     @Override
     public String toString() {
       return "loop result positions of " + owner.result + " from " + source;
+    }
+  }
+
+  /**
+   * Supplies the result of a function with {@linkplain #setFunctionResults result types}
+   * (wala/ML#1436) as its result types arrive: the summary's allocation for result types that are
+   * no list or tuple, and for each list or tuple a list of its own ({@link FunctionResultKey})
+   * whose positions arrive with the result types' ({@link FunctionPositionsOperator}). Equal for
+   * the same summary node and allocation.
+   */
+  final class FunctionResultOperator extends UnaryOperator<PointsToSetVariable> {
+    private final CGNode node;
+    private final NewSiteReference site;
+    private final InstanceKey value;
+
+    /** The result types answered so far. */
+    private final Set<InstanceKey> answered = HashSetFactory.make();
+
+    private FunctionResultOperator(CGNode node, NewSiteReference site, InstanceKey value) {
+      this.node = node;
+      this.site = site;
+      this.value = value;
+    }
+
+    @Override
+    public byte evaluate(PointsToSetVariable lhs, PointsToSetVariable rhs) {
+      if (rhs.getValue() == null) return NOT_CHANGED;
+      rhs.getValue().foreach(i -> answer(getSystem().getInstanceKey(i)));
+      return NOT_CHANGED;
+    }
+
+    /**
+     * Supplies the result for one value the result types may be.
+     *
+     * @param types The value.
+     */
+    private void answer(InstanceKey types) {
+      if (!answered.add(types)) return;
+      AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
+      PointerKey result = factory.getPointerKeyForReturnValue(node);
+      TypeReference type =
+          types.concreteType() == null ? null : types.concreteType().getReference();
+      IClass list = getClassHierarchy().lookupClass(PythonTypes.list);
+      if (list == null || !(PythonTypes.list.equals(type) || PythonTypes.tuple.equals(type))) {
+        getSystem().newConstraint(result, value);
+        return;
+      }
+      FunctionResultKey returned =
+          new FunctionResultKey(
+              node,
+              NewSiteReference.make(site.getProgramCounter(), PythonTypes.list),
+              list,
+              types,
+              -1);
+      logger.fine(() -> "wala/ML#1436 the result of " + node + " for " + types + " is " + returned);
+      getSystem().newConstraint(result, returned);
+      getSystem()
+          .newSideEffect(
+              new FunctionPositionsOperator(this, returned),
+              factory.getPointerKeyForObjectCatalog(types));
+    }
+
+    /**
+     * Gives a returned list a position its result types name, holding a value of its own.
+     *
+     * @param returned The list.
+     * @param name The catalog's key naming the position.
+     * @param position The position.
+     */
+    private void named(FunctionResultKey returned, ConstantKey<?> name, int position) {
+      AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
+      getSystem().newConstraint(factory.getPointerKeyForObjectCatalog(returned), name);
+      IField field = resolveRootField(getClassHierarchy(), String.valueOf(position));
+      if (field == null) return;
+      getSystem()
+          .newConstraint(
+              factory.getPointerKeyForInstanceField(returned, field),
+              new FunctionResultKey(
+                  node, site, value.concreteType(), returned.getResultTypes(), position));
+    }
+
+    @Override
+    public int hashCode() {
+      return node.hashCode() * 31 + site.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof FunctionResultOperator other
+          && node.equals(other.node)
+          && site.equals(other.site);
+    }
+
+    @Override
+    public String toString() {
+      return "function result of " + node;
+    }
+  }
+
+  /**
+   * Passes the positions a list or tuple of result types names on to the list a function returns
+   * for it (wala/ML#1436); see {@link FunctionResultOperator}. Equal for the same returned list.
+   */
+  private final class FunctionPositionsOperator extends UnaryOperator<PointsToSetVariable> {
+    private final FunctionResultOperator owner;
+    private final FunctionResultKey returned;
+
+    /** The positions passed on so far. */
+    private final Set<Integer> named = HashSetFactory.make();
+
+    private FunctionPositionsOperator(FunctionResultOperator owner, FunctionResultKey returned) {
+      this.owner = owner;
+      this.returned = returned;
+    }
+
+    @Override
+    public byte evaluate(PointsToSetVariable lhs, PointsToSetVariable catalog) {
+      if (catalog.getValue() == null) return NOT_CHANGED;
+      catalog
+          .getValue()
+          .foreach(
+              c -> {
+                // A catalog also names attributes; only an integer names a position.
+                if (!(getSystem().getInstanceKey(c) instanceof ConstantKey<?> name)) return;
+                Integer position = loopPosition(name.getValue());
+                if (position != null && named.add(position)) owner.named(returned, name, position);
+              });
+      return NOT_CHANGED;
+    }
+
+    @Override
+    public int hashCode() {
+      return returned.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof FunctionPositionsOperator other && returned.equals(other.returned);
+    }
+
+    @Override
+    public String toString() {
+      return "function result positions of " + returned;
     }
   }
 

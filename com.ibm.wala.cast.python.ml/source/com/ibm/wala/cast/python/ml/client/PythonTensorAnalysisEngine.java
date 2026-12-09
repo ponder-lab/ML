@@ -1149,6 +1149,14 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     // (wala/ML#1379).
     builder.setLoopResult(WHILE_LOOP.getDeclaringClass(), WHILE_LOOP_VARS_PARAMETER);
 
+    // `tf.py_function` and `tf.numpy_function` return one tensor for a single `Tout` and a list of
+    // one tensor per entry for a list or tuple `Tout`, so their results are supplied from `Tout`,
+    // the receiver's fourth parameter (wala/ML#1436).
+    builder.setFunctionResults(
+        Map.of(
+            TensorFlowTypes.PY_FUNCTION.getDeclaringClass(), 3,
+            TensorFlowTypes.NUMPY_FUNCTION.getDeclaringClass(), 3));
+
     // A dataset's element mirrors the structure it was built from: tuples, dicts and namedtuples
     // are copied as structure, and anything else, a list or an array `tf.data` stacks, is a leaf
     // (wala/ML#1190).
