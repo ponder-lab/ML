@@ -113,7 +113,6 @@ import com.ibm.wala.ssa.SSAInvokeInstruction;
 import com.ibm.wala.ssa.SSANewInstruction;
 import com.ibm.wala.ssa.SSAPhiInstruction;
 import com.ibm.wala.ssa.SSAPutInstruction;
-import com.ibm.wala.ssa.SSAReturnInstruction;
 import com.ibm.wala.ssa.SSAUnaryOpInstruction;
 import com.ibm.wala.ssa.SymbolTable;
 import com.ibm.wala.types.Descriptor;
@@ -471,11 +470,11 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * Names the summary classes of functions whose result depends on the form of their result types
    * (wala/ML#1436), as {@code tf.py_function} and {@code tf.numpy_function} return one tensor for a
    * single {@code Tout} and a list of one tensor per entry for a list or tuple {@code Tout}. Such a
-   * summary allocates the one value and returns it, but its return constrains nothing; its result
-   * is supplied here instead, from the result types its call receives: the allocation for a value
-   * that is no list or tuple, and for a list or tuple a list of its own, keyed by that list or
-   * tuple, whose positions are its positions, each holding a value of its own ({@link
-   * FunctionResultKey}).
+   * summary allocates and returns the one value, which its result always holds, so a call whose
+   * result types never resolve still returns a value; for each list or tuple the result types may
+   * be, the result also holds a list of its own, keyed by that list or tuple, whose positions are
+   * its positions, each holding a value of its own ({@link FunctionResultKey}). A client reads the
+   * one value as no tensor where the result types are only lists or tuples.
    *
    * @param types Each summary class, mapped to the position of the result types among its
    *     parameters, the receiver counted.
@@ -1856,23 +1855,6 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
      */
     private boolean isBuiltin(TypeReference builtin) {
       return node.getMethod().getDeclaringClass().getReference().equals(builtin);
-    }
-
-    /**
-     * Constrains nothing for the return of a summary whose result {@link FunctionResultOperator}
-     * supplies (wala/ML#1436). The summary returns the value a single result type makes, which the
-     * operator gives the result only for such a type, and a list for a list or tuple. The return
-     * stays in the summary, so the summary's def-use is unchanged; only the points-to set its
-     * result holds is.
-     *
-     * @param instruction The return.
-     */
-    @Override
-    public void visitReturn(SSAReturnInstruction instruction) {
-      if (getBuilder()
-          .functionResultTypes
-          .containsKey(node.getMethod().getDeclaringClass().getReference())) return;
-      super.visitReturn(instruction);
     }
 
     /**
@@ -10651,11 +10633,11 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   }
 
   /**
-   * Supplies the result of a function with {@linkplain #setFunctionResults result types}
-   * (wala/ML#1436) as its result types arrive: the summary's allocation for result types that are
-   * no list or tuple, and for each list or tuple a list of its own ({@link FunctionResultKey})
-   * whose positions arrive with the result types' ({@link FunctionPositionsOperator}). Equal for
-   * the same summary node and allocation.
+   * Adds to the result of a function with {@linkplain #setFunctionResults result types}
+   * (wala/ML#1436), as its result types arrive, a list of its own ({@link FunctionResultKey}) for
+   * each list or tuple they may be, whose positions arrive with the result types' ({@link
+   * FunctionPositionsOperator}). The summary's own value reaches the result through its return,
+   * whatever the result types are. Equal for the same summary node and allocation.
    */
   final class FunctionResultOperator extends UnaryOperator<PointsToSetVariable> {
     private final CGNode node;
@@ -10690,10 +10672,10 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       TypeReference type =
           types.concreteType() == null ? null : types.concreteType().getReference();
       IClass list = getClassHierarchy().lookupClass(PythonTypes.list);
-      if (list == null || !(PythonTypes.list.equals(type) || PythonTypes.tuple.equals(type))) {
-        getSystem().newConstraint(result, value);
+      // The summary's return gives the result its value whatever the result types are; a list or
+      // tuple adds a list of its own.
+      if (list == null || !(PythonTypes.list.equals(type) || PythonTypes.tuple.equals(type)))
         return;
-      }
       FunctionResultKey returned =
           new FunctionResultKey(
               node,

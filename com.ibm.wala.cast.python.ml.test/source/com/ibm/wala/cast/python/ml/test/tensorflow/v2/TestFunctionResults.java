@@ -114,4 +114,19 @@ public class TestFunctionResults extends AbstractTensorTest {
   public void testListToutWhole() throws ClassHierarchyException, CancelException, IOException {
     test("tf2_test_py_function_list_tout_whole.py", "consume", 0, 0, Map.of());
   }
+
+  /**
+   * A {@code Tout} the analysis does not resolve, here {@code tf.as_dtype}'s result, still leaves
+   * the call a tensor, of unknown dtype and shape: the call's result holds the summary's tensor
+   * whatever {@code Tout} is.
+   */
+  @Test
+  public void testUnresolvedTout() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_py_function_unresolved_tout.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(UNKNOWN, null))));
+  }
 }
