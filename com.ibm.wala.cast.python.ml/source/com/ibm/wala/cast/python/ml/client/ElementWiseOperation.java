@@ -1143,6 +1143,20 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
     // dataflow state, whose incoming-else-other rule is exact when the operands agree.
     if (this.dtypeEvidenceMissesReturnArm(builder, this.getNode(), vn))
       return EnumSet.of(DType.UNKNOWN);
+    // The points-to set does not see a dtype test either: a helper's value converted under
+    // `x.dtype == np.float64` holds the unconverted float64 array beside the conversion, which the
+    // test rules out of the path that returns it. Widening to ⊤ lets the dtype fill read the
+    // operand's dataflow state, from which the test's arm drops it (wala/ML#1446).
+    if (dtypes.size() > 1 && DTypeGuards.excludesAnyOf(builder, this.getNode(), vn, dtypes)) {
+      LOGGER.fine(
+          () ->
+              "wala/ML#1446: operand vn="
+                  + vn
+                  + " of "
+                  + describe(this.getNode())
+                  + " holds dtypes a dtype test rules out; reading it from the dataflow.");
+      return EnumSet.of(DType.UNKNOWN);
+    }
     return dtypes;
   }
 

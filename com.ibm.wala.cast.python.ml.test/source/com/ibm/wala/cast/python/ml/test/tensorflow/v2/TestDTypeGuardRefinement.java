@@ -161,4 +161,32 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TensorType.of(FLOAT_32, 3), TensorType.of(FLOAT_32))));
   }
+
+  /**
+   * An operation on a helper's refined result reads the refined dtype: the operand's value read
+   * drops the float64 the helper's test rules out of its unconverted path (wala/ML#1446).
+   */
+  @Test
+  public void testOperand() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_operand.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3))));
+  }
+
+  /**
+   * An operation on a refined value in the helper itself reads the refined dtype: the operand is
+   * the test's φ, whose unconverted arm brings no float64 (wala/ML#1446).
+   */
+  @Test
+  public void testLocalOperand() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_local_operand.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3))));
+  }
 }

@@ -21,11 +21,13 @@ import com.ibm.wala.shrike.shrikeBT.IUnaryOpInstruction;
 import com.ibm.wala.ssa.DefUse;
 import com.ibm.wala.ssa.IR;
 import com.ibm.wala.ssa.ISSABasicBlock;
+import com.ibm.wala.ssa.SSAAbstractInvokeInstruction;
 import com.ibm.wala.ssa.SSABinaryOpInstruction;
 import com.ibm.wala.ssa.SSACFG;
 import com.ibm.wala.ssa.SSAConditionalBranchInstruction;
 import com.ibm.wala.ssa.SSAInstruction;
 import com.ibm.wala.ssa.SSAPhiInstruction;
+import com.ibm.wala.ssa.SSAReturnInstruction;
 import com.ibm.wala.ssa.SSAUnaryOpInstruction;
 import com.ibm.wala.ssa.SymbolTable;
 import com.ibm.wala.types.TypeReference;
@@ -130,6 +132,47 @@ final class DTypeGuards {
                   + ret
                   + ".");
     return ret;
+  }
+
+  /**
+   * Whether a dtype test rules one of the given dtypes out of some path by which a value is defined
+   * (<a href="https://github.com/wala/ML/issues/1446">wala/ML#1446</a>): an arm of a φ the value is
+   * or flows from, in its own node or, through a call that defines it, in the values its callees
+   * return. A reader of the value's points-to set, which does not see the tests, asks this of the
+   * dtypes the set gives. The walk stops at the first such arm.
+   *
+   * @param builder The builder, whose analysis is solved.
+   * @param node The node whose IR defines the value.
+   * @param valueNumber The value.
+   * @param dtypes The dtypes asked about.
+   * @return {@code true} iff some path's test rules out one of {@code dtypes}.
+   */
+  static boolean excludesAnyOf(
+      PropagationCallGraphBuilder builder, CGNode node, int valueNumber, Set<DType> dtypes) {
+    return excludesAnyOf(builder, node, valueNumber, dtypes, new HashSet<>());
+  }
+
+  private static boolean excludesAnyOf(
+      PropagationCallGraphBuilder builder,
+      CGNode node,
+      int valueNumber,
+      Set<DType> dtypes,
+      Set<List<Object>> visited) {
+    if (!visited.add(List.of(node, valueNumber)) || node.getDU() == null) return false;
+    SSAInstruction def = node.getDU().getDef(valueNumber);
+    if (def instanceof SSAPhiInstruction phi) {
+      for (int i = 0; i < phi.getNumberOfUses(); i++)
+        if (!Collections.disjoint(excludedOnArm(builder, node, phi, i), dtypes)
+            || excludesAnyOf(builder, node, phi.getUse(i), dtypes, visited)) return true;
+    } else if (def instanceof SSAAbstractInvokeInstruction invoke)
+      for (CGNode callee : builder.getCallGraph().getPossibleTargets(node, invoke.getCallSite())) {
+        if (callee.getIR() == null) continue;
+        for (SSAInstruction instruction : callee.getIR().getInstructions())
+          if (instruction instanceof SSAReturnInstruction returned
+              && returned.getNumberOfUses() > 0
+              && excludesAnyOf(builder, callee, returned.getUse(0), dtypes, visited)) return true;
+      }
+    return false;
   }
 
   /**
