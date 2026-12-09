@@ -1629,7 +1629,11 @@ public abstract class PythonParser<T> extends AbstractParser implements Translat
 
     private CAstOperator translateOperator(cmpopType next) {
       switch (next) {
+        // An identity test is no equality test (wala/ML#1078): `==` may be overloaded, as a
+        // tensor's elementwise comparison, and compares values, while `is` compares objects.
+        // The strict operators keep the two apart in the IR.
         case Is:
+          return CAstOperator.OP_STRICT_EQ;
         case Eq:
           return CAstOperator.OP_EQ;
         case Gt:
@@ -1641,6 +1645,7 @@ public abstract class PythonParser<T> extends AbstractParser implements Translat
         case LtE:
           return CAstOperator.OP_LE;
         case IsNot:
+          return CAstOperator.OP_STRICT_NE;
         case NotEq:
           return CAstOperator.OP_NE;
         case In:

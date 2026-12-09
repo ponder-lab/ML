@@ -83,6 +83,7 @@ import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
 import com.ibm.wala.ipa.callgraph.propagation.ConcreteTypeKey;
 import com.ibm.wala.ipa.callgraph.propagation.ConstantKey;
+import com.ibm.wala.ipa.callgraph.propagation.InstanceFieldKey;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
 import com.ibm.wala.ipa.callgraph.propagation.LocalPointerKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointerAnalysis;
@@ -5967,12 +5968,13 @@ public abstract class TensorGenerator implements Cloneable {
 
   /**
    * Decides a comparison one of whose operands is a {@link DTypeConstant}, or declines with {@code
-   * null}. An array's or tensor's dtype compares equal to a token of the same dtype, NumPy's or
-   * TensorFlow's, and unequal to one of another. The front end lowers {@code is} as {@code ==} and
-   * {@code is not} as {@code !=}, and {@code x.dtype is np.float64} is never true, so only an
-   * outcome both operators share is decided: two different dtypes are neither equal nor the same
-   * object. Two equal dtypes, a dtype beside another kind of constant (such as a string naming it),
-   * and any other operator decline.
+   * null}. An array's or tensor's dtype compares equal ({@code ==}) to a token of the same dtype,
+   * NumPy's or TensorFlow's, and unequal to one of another. An identity test ({@code is}, which the
+   * front end lowers to the strict operators, wala/ML#1078) is decided only for two different
+   * dtypes, which are not the same object: whether two equal dtypes are depends on the objects,
+   * since {@code x.dtype is np.float64} is never true for an array while a tensor's dtype is
+   * TensorFlow's own token. A dtype beside another kind of constant (such as a string naming it),
+   * and any other operator, decline.
    *
    * @param left The left operand.
    * @param right The right operand.
@@ -5981,14 +5983,16 @@ public abstract class TensorGenerator implements Cloneable {
    */
   private static Integer compareDTypes(Object left, Object right, CAstBinaryOp operator) {
     if (!(left instanceof DTypeConstant l) || !(right instanceof DTypeConstant r)) return null;
-    if (l.dtype() == r.dtype()) return null;
+    boolean same = l.dtype() == r.dtype();
     switch (operator) {
       case EQ:
-      case STRICT_EQ:
-        return 0;
+        return same ? 1 : 0;
       case NE:
+        return same ? 0 : 1;
+      case STRICT_EQ:
+        return same ? null : 0;
       case STRICT_NE:
-        return 1;
+        return same ? null : 1;
       default:
         return null;
     }
@@ -14774,6 +14778,44 @@ public abstract class TensorGenerator implements Cloneable {
       AtomicLong count = MANUAL_DISPATCH_COUNTS.get(builder);
       return count == null ? 0 : count.get();
     }
+  }
+
+  /**
+   * The summaries that write one fresh piece into every index of the list they return, by their
+   * classes, mapped to the type the piece is allocated as (wala/ML#1437). Each class also has a
+   * manual generator below that describes one piece, so the piece is typed in the summary's own
+   * node and the dataflow carries it out through the list's fields wherever the list goes, as into
+   * a dataset's element, where no subscript of the call's result is there to read it. KEEP IN
+   * TANDEM with {@link #dispatchManualGenerator}'s arms for these classes.
+   */
+  private static final Map<TypeReference, TypeReference> LIST_PIECE_SUMMARIES =
+      Map.of(
+          TensorFlowTypes.SPLIT.getDeclaringClass(), TensorFlowTypes.TENSOR_TYPE,
+          TensorFlowTypes.UNSTACK.getDeclaringClass(), TensorFlowTypes.TENSOR_TYPE);
+
+  /**
+   * Whether a pointer key is an index field of the list a summary returns that holds only the piece
+   * it writes there ({@link #LIST_PIECE_SUMMARIES}). The summary allocates both with implicit
+   * pointer keys, so the field is the first variable of the dataflow that holds the piece.
+   *
+   * @param builder The propagation call graph builder.
+   * @param key The pointer key.
+   * @return {@code true} iff the key is such a field.
+   */
+  static boolean isListPieceField(PropagationCallGraphBuilder builder, PointerKey key) {
+    if (!(key instanceof InstanceFieldKey field)
+        || !(field.getInstanceKey() instanceof AllocationSiteInNode list)) return false;
+    TypeReference piece =
+        LIST_PIECE_SUMMARIES.get(
+            sanitize(list.getNode().getMethod().getDeclaringClass().getReference()));
+    if (piece == null || !field.getField().getName().toString().matches("\\d+")) return false;
+    OrdinalSet<InstanceKey> held = builder.getPointerAnalysis().getPointsToSet(field);
+    if (held == null || held.isEmpty()) return false;
+    for (InstanceKey ik : held)
+      if (!(ik instanceof AllocationSiteInNode site)
+          || !site.getNode().equals(list.getNode())
+          || !site.getSite().getDeclaredType().equals(piece)) return false;
+    return true;
   }
 
   /**

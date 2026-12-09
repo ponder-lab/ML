@@ -2679,20 +2679,13 @@ public class TestElementwiseOps extends AbstractTensorTest {
   }
 
   /**
-   * An identity test {@code x is b} on two tensors is a Python {@code bool}, but the front end
-   * lowers {@code is} as {@code ==}, so it is typed as the broadcast comparison here.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1078; expect no tensor once it is fixed.
+   * An identity test {@code x is b} on two tensors is a Python {@code bool}, not the broadcast
+   * comparison {@code ==} is (wala/ML#1078). The sink is reached and receives no tensor.
    */
   @Test
   public void testComparisonOperatorIdentityOfTensors()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    test(
-        "tf2_test_comparison_operators.py",
-        "identity_sink",
-        1,
-        1,
-        Map.of(2, Set.of(TENSOR_2_3_BOOL)));
+    test("tf2_test_comparison_operators.py", "identity_sink", 0, 0);
   }
 
   /**
