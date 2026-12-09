@@ -522,6 +522,8 @@ final class DTypeGuards {
       if (value == null || value instanceof String) return false;
       if (value instanceof Float || value instanceof Double) return dtype == DType.FLOAT32;
       if (value instanceof Integer || value instanceof Long) return dtype == DType.INT32;
+      // A bool converts to a bool tensor, as the dtype reads of a constant take it (wala/ML#1453).
+      if (value instanceof Boolean) return dtype == DType.BOOL;
       return true;
     }
     if (object instanceof AllocationSiteInNode allocation) {
