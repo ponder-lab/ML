@@ -329,6 +329,7 @@ import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
 import com.ibm.wala.ipa.callgraph.propagation.ConcreteTypeKey;
 import com.ibm.wala.ipa.callgraph.propagation.ConstantKey;
 import com.ibm.wala.ipa.callgraph.propagation.HeapModel;
+import com.ibm.wala.ipa.callgraph.propagation.InstanceFieldKey;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
 import com.ibm.wala.ipa.callgraph.propagation.LocalPointerKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointerAnalysis;
@@ -4123,6 +4124,13 @@ public class TensorGeneratorFactory {
     // written under the key (wala/ML#1071), before the creator walk: the read's creators are the
     // values written under every key, so following them joins the keys the read selects among.
     // The property-read arm below recognizes it too, where the walk stays at the read.
+    // An index field of the list a summary returns holding only the piece the summary writes there
+    // is what the summary's manual generator describes (wala/ML#1437).
+    if (source != null
+        && TensorGenerator.isListPieceField(builder, source.getPointerKey())
+        && ((InstanceFieldKey) source.getPointerKey()).getInstanceKey()
+            instanceof AllocationSiteInNode list)
+      return TensorGenerator.createManualGenerator(list.getNode(), builder);
     if (source != null && source.getPointerKey() instanceof LocalPointerKey local) {
       CGNode node = local.getNode();
       if (node.getDU() != null

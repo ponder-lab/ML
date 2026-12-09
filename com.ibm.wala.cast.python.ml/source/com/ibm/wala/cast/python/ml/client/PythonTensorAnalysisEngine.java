@@ -2154,6 +2154,17 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     for (PointsToSetVariable src : dataflow) {
       PointerKey k = src.getPointerKey();
 
+      // A seed outside any node's locals (wala/ML#1437): an index field of the list a summary
+      // returns, holding the piece the summary writes there, which it allocates with implicit
+      // pointer keys and which no subscript of the call's result reads where the list reaches a
+      // dataset's element.
+      if (TensorGenerator.isListPieceField(builder, k)) {
+        sources.add(src);
+        LOGGER.fine(
+            () -> "Added dataflow source from a list piece a summary writes: " + describe(src));
+        continue;
+      }
+
       if (k instanceof LocalPointerKey) {
         LocalPointerKey kk = (LocalPointerKey) k;
         int vn = kk.getValueNumber();
