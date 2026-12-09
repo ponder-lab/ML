@@ -5966,12 +5966,13 @@ public abstract class TensorGenerator implements Cloneable {
 
   /**
    * Decides a comparison one of whose operands is a {@link DTypeConstant}, or declines with {@code
-   * null}. An array's or tensor's dtype compares equal to a token of the same dtype, NumPy's or
-   * TensorFlow's, and unequal to one of another. The front end lowers {@code is} as {@code ==} and
-   * {@code is not} as {@code !=}, and {@code x.dtype is np.float64} is never true, so only an
-   * outcome both operators share is decided: two different dtypes are neither equal nor the same
-   * object. Two equal dtypes, a dtype beside another kind of constant (such as a string naming it),
-   * and any other operator decline.
+   * null}. An array's or tensor's dtype compares equal ({@code ==}) to a token of the same dtype,
+   * NumPy's or TensorFlow's, and unequal to one of another. An identity test ({@code is}, which the
+   * front end lowers to the strict operators, wala/ML#1078) is decided only for two different
+   * dtypes, which are not the same object: whether two equal dtypes are depends on the objects,
+   * since {@code x.dtype is np.float64} is never true for an array while a tensor's dtype is
+   * TensorFlow's own token. A dtype beside another kind of constant (such as a string naming it),
+   * and any other operator, decline.
    *
    * @param left The left operand.
    * @param right The right operand.
@@ -5980,14 +5981,16 @@ public abstract class TensorGenerator implements Cloneable {
    */
   private static Integer compareDTypes(Object left, Object right, CAstBinaryOp operator) {
     if (!(left instanceof DTypeConstant l) || !(right instanceof DTypeConstant r)) return null;
-    if (l.dtype() == r.dtype()) return null;
+    boolean same = l.dtype() == r.dtype();
     switch (operator) {
       case EQ:
-      case STRICT_EQ:
-        return 0;
+        return same ? 1 : 0;
       case NE:
+        return same ? 0 : 1;
+      case STRICT_EQ:
+        return same ? null : 0;
       case STRICT_NE:
-        return 1;
+        return same ? null : 1;
       default:
         return null;
     }
