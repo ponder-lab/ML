@@ -40,7 +40,11 @@ final class IsInstanceOracle {
           "Ltensorflow/functions/SparseTensor",
           TensorFlowTypes.SPARSE_TENSOR_TYPE,
           "Ltf_sparse/SparseMatrix",
-          TfSparseTypes.SPARSE_MATRIX_TYPE);
+          TfSparseTypes.SPARSE_MATRIX_TYPE,
+          // `np.ndarray`, whose class object the summary allocates as its constructor
+          // (wala/ML#1443).
+          "Lnumpy/ndarray_constructor",
+          NumpyTypes.NDARRAY_TYPE);
 
   /**
    * The class objects of Python's built-in containers, by the names they carry, mapped to the types
@@ -197,8 +201,15 @@ final class IsInstanceOracle {
         object instanceof AllocationSiteInNode site
             ? site.getNode().getMethod().getDeclaringClass().getName().toString()
             : null;
+    // An op that makes an instance of its type, or one of the NumPy ops that always return an array
+    // (wala/ML#1443): a NumPy scalar constructor's rank-0 array is no `ndarray` at run time, so an
+    // array allocation of another op stays undecided.
     if (type.equals(instanceType))
-      return opName != null && INSTANCE_OPS.contains(opName) ? Truth.TRUE : Truth.BOTH;
+      return opName != null
+              && (INSTANCE_OPS.contains(opName)
+                  || instanceType.equals(NEVER_CONTAINER_OPS.get(opName)))
+          ? Truth.TRUE
+          : Truth.BOTH;
     if (KNOWN_TYPES.contains(type)) return Truth.FALSE;
     if (!type.equals(TensorFlowTypes.TENSOR_TYPE) || opName == null) return Truth.BOTH;
     CGNode op = ((AllocationSiteInNode) object).getNode();

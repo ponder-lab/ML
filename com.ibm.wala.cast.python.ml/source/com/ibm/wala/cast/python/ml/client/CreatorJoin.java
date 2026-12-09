@@ -53,14 +53,50 @@ public class CreatorJoin extends TensorGenerator {
   private final List<TensorGenerator> parts;
 
   /**
+   * The dtypes each part cannot bring where its creator reaches the value, positionally with {@link
+   * #parts} (<a href="https://github.com/wala/ML/issues/1443">wala/ML#1443</a>).
+   */
+  private final List<Set<DType>> exclusions;
+
+  /**
    * Constructs the join of the given generators, anchored at the value they are the creators of.
    *
    * @param source The value's {@link PointsToSetVariable}.
    * @param parts The creators' generators, at least two.
    */
   CreatorJoin(PointsToSetVariable source, List<TensorGenerator> parts) {
+    this(source, parts, parts.stream().map(p -> Set.<DType>of()).toList());
+  }
+
+  /**
+   * Constructs the join of the given generators, each read without the dtypes a dtype test rules
+   * out of the path from its creator to the value (<a
+   * href="https://github.com/wala/ML/issues/1443">wala/ML#1443</a>). A part all of whose dtypes are
+   * ruled out contributes nothing, on either axis; a part whose dtypes are unknown keeps them.
+   *
+   * @param source The value's {@link PointsToSetVariable}.
+   * @param parts The creators' generators, at least one.
+   * @param exclusions The dtypes each part cannot bring, positionally with {@code parts}.
+   */
+  CreatorJoin(
+      PointsToSetVariable source, List<TensorGenerator> parts, List<Set<DType>> exclusions) {
     super(source);
     this.parts = List.copyOf(parts);
+    this.exclusions = List.copyOf(exclusions);
+  }
+
+  /**
+   * Whether a part's dtypes are all ones it cannot bring, so that it contributes nothing.
+   *
+   * @param builder The propagation call graph builder.
+   * @param index The part's position.
+   * @return {@code true} iff the part has dtypes and every one is excluded.
+   */
+  private boolean excludedWhole(PropagationCallGraphBuilder builder, int index) {
+    Set<DType> excluded = this.exclusions.get(index);
+    if (excluded.isEmpty()) return false;
+    Set<DType> dtypes = memoizedDTypes(builder, this.parts.get(index));
+    return dtypes != null && !dtypes.isEmpty() && excluded.containsAll(dtypes);
   }
 
   /**
@@ -111,10 +147,14 @@ public class CreatorJoin extends TensorGenerator {
         () -> {
           Set<TensorType> joined = HashSetFactory.make();
           boolean unknownPart = false;
-          for (TensorGenerator part : this.parts) {
-            Set<TensorType> types = part.getTensorTypes(builder);
+          for (int i = 0; i < this.parts.size(); i++) {
+            Set<TensorType> types = this.parts.get(i).getTensorTypes(builder);
             if (types == null) unknownPart = true;
-            else joined.addAll(types);
+            else {
+              Set<DType> excluded = this.exclusions.get(i);
+              for (TensorType type : types)
+                if (!excluded.contains(type.getDType())) joined.add(type);
+            }
           }
           // A part of unknown shape and dtype is the unknown tensor: alone, the join is that;
           // beside
@@ -134,8 +174,9 @@ public class CreatorJoin extends TensorGenerator {
         builder,
         () -> {
           ShapeResult joined = ShapeResult.bottom();
-          for (TensorGenerator part : this.parts)
-            joined = joined.union(memoizedShapeResult(builder, part));
+          for (int i = 0; i < this.parts.size(); i++)
+            if (!this.excludedWhole(builder, i))
+              joined = joined.union(memoizedShapeResult(builder, this.parts.get(i)));
           return joined;
         },
         ShapeResult.unknown());
@@ -152,11 +193,13 @@ public class CreatorJoin extends TensorGenerator {
         builder,
         () -> {
           Set<DType> joined = EnumSet.noneOf(DType.class);
-          for (TensorGenerator part : this.parts) {
-            Set<DType> dtypes = memoizedDTypes(builder, part);
+          for (int i = 0; i < this.parts.size(); i++) {
+            Set<DType> dtypes = memoizedDTypes(builder, this.parts.get(i));
             // The legacy dtype convention reads `null` as ⊤.
             if (dtypes == null) joined.add(DType.UNKNOWN);
-            else joined.addAll(dtypes);
+            else
+              for (DType dtype : dtypes)
+                if (!this.exclusions.get(i).contains(dtype)) joined.add(dtype);
           }
           return joined;
         },

@@ -352,6 +352,7 @@ import com.ibm.wala.ssa.SymbolTable;
 import com.ibm.wala.types.FieldReference;
 import com.ibm.wala.types.TypeName;
 import com.ibm.wala.types.TypeReference;
+import com.ibm.wala.util.collections.HashMapFactory;
 import com.ibm.wala.util.collections.HashSetFactory;
 import com.ibm.wala.util.collections.Iterator2Iterable;
 import com.ibm.wala.util.collections.Pair;
@@ -1281,6 +1282,101 @@ public class TensorGeneratorFactory {
     }
     if (creators.isEmpty()) creators.add(source);
     return creators;
+  }
+
+  /**
+   * {@link #findCreators}, with the dtypes each creator's value cannot have where it reaches the
+   * source (<a href="https://github.com/wala/ML/issues/1443">wala/ML#1443</a>): a path through a
+   * φ's arm that a dtype test rules dtypes out of brings no member of them, so the creators the
+   * walk reaches past that arm are read without them. A creator several paths reach is read without
+   * the dtypes every one of them rules out.
+   *
+   * @param source The {@link PointsToSetVariable} to trace backwards from.
+   * @param builder The {@link PropagationCallGraphBuilder} for the current analysis.
+   * @return Each creator mapped to the dtypes it cannot bring, in the order the walk reaches them,
+   *     or {@code source} alone with none, as {@link #findCreators} falls back.
+   */
+  static Map<PointsToSetVariable, Set<DType>> findCreatorsExcluding(
+      PointsToSetVariable source, PropagationCallGraphBuilder builder) {
+    Graph<PointsToSetVariable> assignmentGraph =
+        builder.getPropagationSystem().getAssignmentGraph();
+    Map<PointsToSetVariable, Set<DType>> creators = new LinkedHashMap<>();
+    Map<PointsToSetVariable, Set<Set<DType>>> visited = HashMapFactory.make();
+    Queue<Pair<PointsToSetVariable, Set<DType>>> queue = new LinkedList<>();
+    Set<DType> none = EnumSet.noneOf(DType.class);
+    queue.add(Pair.make(source, none));
+    visited.computeIfAbsent(source, k -> HashSetFactory.make()).add(none);
+    while (!queue.isEmpty()) {
+      Pair<PointsToSetVariable, Set<DType>> entry = queue.poll();
+      PointsToSetVariable current = entry.fst;
+      if (current == null) continue; // An unresolved predecessor; see findCreator (wala/ML#613).
+      if (isCreator(current, builder)) {
+        Set<DType> reached = EnumSet.noneOf(DType.class);
+        reached.addAll(entry.snd);
+        creators.merge(
+            current,
+            reached,
+            (a, b) -> {
+              a.retainAll(b);
+              return a;
+            });
+        continue;
+      }
+      Set<Integer> infeasibleArms = infeasiblePhiArms(current, builder);
+      Map<Integer, Set<DType>> armExclusions = phiArmExclusions(current, builder);
+      for (Iterator<PointsToSetVariable> it =
+              assignmentPredecessors(builder, assignmentGraph, current);
+          it.hasNext(); ) {
+        PointsToSetVariable pred = it.next();
+        if (pred == null || isArmOf(pred, current, infeasibleArms)) continue;
+        Set<DType> next = entry.snd;
+        if (!armExclusions.isEmpty()
+            && pred.getPointerKey() instanceof LocalPointerKey predKey
+            && current.getPointerKey() instanceof LocalPointerKey currentKey
+            && predKey.getNode().equals(currentKey.getNode())
+            && armExclusions.containsKey(predKey.getValueNumber())) {
+          next = EnumSet.noneOf(DType.class);
+          next.addAll(entry.snd);
+          next.addAll(armExclusions.get(predKey.getValueNumber()));
+        }
+        if (visited.computeIfAbsent(pred, k -> HashSetFactory.make()).add(next))
+          queue.add(Pair.make(pred, next));
+      }
+    }
+    if (creators.isEmpty()) creators.put(source, none);
+    return creators;
+  }
+
+  /**
+   * The dtypes a dtype test rules out of each arm of a φ-defined variable (<a
+   * href="https://github.com/wala/ML/issues/1443">wala/ML#1443</a>), by the arm's value number. A
+   * value number several arms bring keeps only the dtypes every one of them rules out, since the
+   * walk follows the variable, not the arm.
+   *
+   * @param variable The variable.
+   * @param builder The {@link PropagationCallGraphBuilder} deciding the tests.
+   * @return The arms' exclusions, without arms that exclude nothing; empty when the variable is not
+   *     φ-defined.
+   */
+  private static Map<Integer, Set<DType>> phiArmExclusions(
+      PointsToSetVariable variable, PropagationCallGraphBuilder builder) {
+    if (!(variable.getPointerKey() instanceof LocalPointerKey lpk)
+        || !(lpk.getNode().getDU().getDef(lpk.getValueNumber()) instanceof SSAPhiInstruction phi))
+      return Map.of();
+    Map<Integer, Set<DType>> ret = HashMapFactory.make();
+    for (int i = 0; i < phi.getNumberOfUses(); i++) {
+      Set<DType> excluded = EnumSet.noneOf(DType.class);
+      excluded.addAll(DTypeGuards.excludedOnArm(builder, lpk.getNode(), phi, i));
+      ret.merge(
+          phi.getUse(i),
+          excluded,
+          (a, b) -> {
+            a.retainAll(b);
+            return a;
+          });
+    }
+    ret.values().removeIf(Set::isEmpty);
+    return ret;
   }
 
   /**
@@ -5212,6 +5308,8 @@ public class TensorGeneratorFactory {
         // comprehension element `dynamic[i] if s is None else s` that was the Python integer arm,
         // which has no generator, so the value read nothing.
         List<TensorGenerator> returned = new ArrayList<>();
+        // The dtypes each part's creator cannot bring where it reaches the return (wala/ML#1443).
+        List<Set<DType>> exclusions = new ArrayList<>();
         for (Iterator<PointsToSetVariable> it =
                 assignmentPredecessors(builder, assignmentGraph, source);
             it.hasNext(); ) {
@@ -5221,7 +5319,9 @@ public class TensorGeneratorFactory {
               && ((LocalPointerKey) pred.getPointerKey()).getNode().equals(calleeOfReturn)
               && !feasibleReturns.contains(
                   ((LocalPointerKey) pred.getPointerKey()).getValueNumber())) continue;
-          Set<PointsToSetVariable> creators = findCreators(pred, builder);
+          Map<PointsToSetVariable, Set<DType>> excludingCreators =
+              findCreatorsExcluding(pred, builder);
+          Set<PointsToSetVariable> creators = excludingCreators.keySet();
           LOGGER.fine(
               () ->
                   "Returned value "
@@ -5235,7 +5335,10 @@ public class TensorGeneratorFactory {
             String outcome;
             try {
               TensorGenerator gen = getGenerator(creator, builder, visited);
-              if (gen != null) returned.add(gen);
+              if (gen != null) {
+                returned.add(gen);
+                exclusions.add(excludingCreators.get(creator));
+              }
               outcome = gen == null ? "no generator" : gen.getClass().getSimpleName();
             } catch (IllegalArgumentException ex) {
               // A creator with no generator contributes nothing; the others still decide.
@@ -5252,8 +5355,9 @@ public class TensorGeneratorFactory {
                     + ": "
                     + returned.size()
                     + " creator generator(s).");
-        if (returned.size() == 1) return returned.get(0);
-        if (returned.size() > 1) return new CreatorJoin(source, returned);
+        boolean excluding = exclusions.stream().anyMatch(e -> !e.isEmpty());
+        if (returned.size() == 1 && !excluding) return returned.get(0);
+        if (returned.size() > 1 || excluding) return new CreatorJoin(source, returned, exclusions);
       }
       // Fallback for `read_data`-pattern XML classes (#437, #380): when the
       // dispatch chain above has no entry, check whether the call's
