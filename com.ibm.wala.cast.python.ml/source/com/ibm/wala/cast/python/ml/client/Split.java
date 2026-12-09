@@ -133,6 +133,24 @@ public class Split extends PassThroughUnaryTensorGenerator {
   }
 
   /**
+   * The numbers of pieces this call can return (wala/ML#1439): a constant count, or the length of a
+   * size list. The summary writes its one piece at a fixed number of the returned list's indices,
+   * so the list's own positions do not count the pieces.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @return The counts, or {@code null} when unknown.
+   */
+  Set<Dimension<?>> getPieceCounts(PropagationCallGraphBuilder builder) {
+    Integer count = constantIntArgOrNull(builder, 1, "num_or_size_splits");
+    if (count != null) return Set.of(new NumericDim(count));
+    Set<List<Dimension<?>>> sizeLists = sizeListsOrNull(builder);
+    if (sizeLists == null) return null;
+    Set<Dimension<?>> ret = HashSetFactory.make();
+    for (List<Dimension<?>> sizes : sizeLists) ret.add(new NumericDim(sizes.size()));
+    return ret;
+  }
+
+  /**
    * The {@code value} operand's shapes, with a list or tuple operand packed into one tensor
    * (wala/ML#1016): its leading extent is the container's length and its element shape is one every
    * element can have, so an element with several possible shapes contributes only the shapes the

@@ -3039,13 +3039,14 @@
       <class name="py_function" allocatable="true">
         <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/py_function. Direct `<new>+<return>` per wala/ML#380 (was a `read_data` materialization chain). -->
         <!-- TODO: Call `func` per https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/py_function#returns -->
+        <!-- For a list or tuple `Tout`, the builder adds to the result a list of one tensor per entry, and `NumpyFunction` reads this tensor as none where `Tout` is only lists or tuples (wala/ML#1436, `setFunctionResults`). -->
         <method name="do" descriptor="()LRoot;" numArgs="5" paramNames="self func inp Tout name">
           <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
           <return value="res"/>
         </method>
       </class>
       <class name="numpy_function" allocatable="true">
-        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/numpy_function. Allocates the result, whose dtype `Tout` states (`NumpyFunction`). -->
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/numpy_function. Allocates the result, whose dtype `Tout` states (`NumpyFunction`). For a list or tuple `Tout`, the builder adds a list of one tensor per entry, as for `py_function` (wala/ML#1436). -->
         <method name="do" descriptor="()LRoot;" numArgs="6" paramNames="self func inp Tout stateful name">
           <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
           <return value="res"/>

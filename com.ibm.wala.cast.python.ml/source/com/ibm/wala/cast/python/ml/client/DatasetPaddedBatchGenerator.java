@@ -1,5 +1,6 @@
 package com.ibm.wala.cast.python.ml.client;
 
+import com.ibm.wala.cast.python.ml.types.TensorType.CompoundDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
 import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
@@ -111,12 +112,28 @@ public class DatasetPaddedBatchGenerator extends DatasetBatchGenerator {
     if (paddedShapesPts != null && !paddedShapesPts.isEmpty()) {
       Set<List<Dimension<?>>> elementShapes =
           this.getShapesFromShapeArgument(builder, paddedShapesPts);
-      if (elementShapes != null && !elementShapes.isEmpty()) {
+      // A nested argument gives one shape per component of a structured element, so it is no
+      // shape of the element as a whole: read as one, each component's shape would become a
+      // dimension (wala/ML#1436). The components' shapes are read at their paths instead.
+      if (elementShapes != null && !elementShapes.isEmpty() && !isNested(elementShapes)) {
         return this.applyBatching(this.padToLongest(elementShapes, builder), builder);
       }
     }
 
     return super.getDefaultShapes(builder);
+  }
+
+  /**
+   * Whether shapes read from a {@code padded_shapes} argument are a structure's, one per component,
+   * rather than one tensor's: a dimension of one is itself a shape.
+   *
+   * @param shapes The shapes the argument reads as.
+   * @return {@code true} iff some dimension is a nested shape.
+   */
+  private static boolean isNested(Set<List<Dimension<?>>> shapes) {
+    for (List<Dimension<?>> shape : shapes)
+      for (Dimension<?> dimension : shape) if (dimension instanceof CompoundDim) return true;
+    return false;
   }
 
   /**

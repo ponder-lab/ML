@@ -54,6 +54,7 @@ import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuild
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.CallInputKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.DescriptorKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.ElementMirrorKey;
+import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.FunctionResultKey;
 import com.ibm.wala.cast.python.ml.types.NumpyTypes;
 import com.ibm.wala.cast.python.ml.types.ScipyTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes;
@@ -9055,6 +9056,10 @@ public abstract class TensorGenerator implements Cloneable {
     // its shape is what it converts.
     if (asin instanceof CallInputKey input && input.isLeaf())
       return memoizedShapeResult(builder, this.inheritBinding(new KerasCallInput(input)));
+    // A tensor at a position of the list a function returns for a list of result types
+    // (wala/ML#1436) is allocated by no operation: its type is its position's result type.
+    if (asin instanceof FunctionResultKey slot && !slot.isList())
+      return memoizedShapeResult(builder, this.inheritBinding(new FunctionResultSlot(slot)));
 
     boolean hasUnknown = false;
     boolean sawUnknown = false;
@@ -10312,6 +10317,10 @@ public abstract class TensorGenerator implements Cloneable {
     // explains.
     if (asin instanceof CallInputKey input && input.isLeaf())
       return memoizedDTypes(builder, this.inheritBinding(new KerasCallInput(input)));
+    // A tensor at a position of a function's returned list (wala/ML#1436); the shape twin above
+    // explains.
+    if (asin instanceof FunctionResultKey slot && !slot.isList())
+      return memoizedDTypes(builder, this.inheritBinding(new FunctionResultSlot(slot)));
 
     Set<DType> ret = EnumSet.noneOf(DType.class);
     CGNode readDataNode = asin.getNode();
@@ -14507,6 +14516,10 @@ public abstract class TensorGenerator implements Cloneable {
     // A tensor `Layer.__call__` converts its input to (wala/ML#1428), allocated by no operation.
     if (allocation instanceof CallInputKey input && input.isLeaf())
       return new KerasCallInput(input);
+    // A tensor at a position of a function's returned list (wala/ML#1436), allocated by no
+    // operation.
+    if (allocation instanceof FunctionResultKey slot && !slot.isList())
+      return new FunctionResultSlot(slot);
 
     TypeReference allocationType = allocation.concreteType().getReference();
     LOGGER.fine("createManualGenerator checking allocation type: " + allocationType.getName());
@@ -14824,6 +14837,29 @@ public abstract class TensorGenerator implements Cloneable {
           || !site.getNode().equals(list.getNode())
           || !site.getSite().getDeclaredType().equals(piece)) return false;
     return true;
+  }
+
+  /**
+   * The tensor an index field of a function's returned list holds (wala/ML#1436): the list {@code
+   * tf.py_function} or {@code tf.numpy_function} returns for a list or tuple {@code Tout}, whose
+   * positions the builder fills with tensors of their own. As for a summary's piece ({@link
+   * #isListPieceField}), the field is the first variable of the dataflow that holds the tensor.
+   *
+   * @param builder The propagation call graph builder.
+   * @param key The pointer key.
+   * @return The tensor's key, or {@code null} when the key is no such field or holds anything else.
+   */
+  static FunctionResultKey functionResultSlot(PropagationCallGraphBuilder builder, PointerKey key) {
+    if (!(key instanceof InstanceFieldKey field)
+        || !(field.getInstanceKey() instanceof FunctionResultKey list)
+        || !list.isList()) return null;
+    FunctionResultKey ret = null;
+    for (InstanceKey ik : builder.getPointerAnalysis().getPointsToSet(field))
+      if (!(ik instanceof FunctionResultKey slot)
+          || slot.isList()
+          || (ret != null && !ret.equals(slot))) return null;
+      else ret = slot;
+    return ret;
   }
 
   /**

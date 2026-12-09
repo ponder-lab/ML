@@ -3,6 +3,7 @@ package com.ibm.wala.cast.python.ml.client;
 import static com.ibm.wala.cast.python.ml.client.Loggables.describe;
 
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
+import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
 import com.ibm.wala.cast.python.ssa.PythonInvokeInstruction;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.ConstantKey;
@@ -64,16 +65,11 @@ public class Unstack extends PassThroughUnaryTensorGenerator {
     Set<List<Dimension<?>>> inputShapes = super.getDefaultShapes(builder);
     if (inputShapes == null || inputShapes.isEmpty()) return inputShapes;
 
-    // An absent axis defaults to 0; a passed one must resolve to a constant, since an empty
-    // points-to set for a passed axis means a computed one.
-    Integer axis;
-    if (this.isAxisPassed(builder)) {
-      axis = this.constantIntArgOrNull(builder, 2, "axis");
-      if (axis == null) {
-        LOGGER.fine(() -> "Non-constant axis for " + describe(this.getSource()) + "; returning ⊤.");
-        return null;
-      }
-    } else axis = 0;
+    Integer axis = this.axisOrNull(builder);
+    if (axis == null) {
+      LOGGER.fine(() -> "Non-constant axis for " + describe(this.getSource()) + "; returning ⊤.");
+      return null;
+    }
 
     Set<List<Dimension<?>>> ret = HashSetFactory.make();
     for (List<Dimension<?>> input : inputShapes) {
@@ -86,6 +82,42 @@ public class Unstack extends PassThroughUnaryTensorGenerator {
       ret.add(out);
     }
     return ret.isEmpty() ? null : ret;
+  }
+
+  /**
+   * The numbers of pieces this call can return (wala/ML#1439): a constant {@code num}, else the
+   * {@code value} shape's extent along {@code axis}. The summary writes its one piece at a fixed
+   * number of the returned list's indices, so the list's own positions do not count the pieces.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @return The counts, or {@code null} when unknown.
+   */
+  Set<Dimension<?>> getPieceCounts(PropagationCallGraphBuilder builder) {
+    Integer num = this.constantIntArgOrNull(builder, 1, "num");
+    if (num != null) return Set.of(new NumericDim(num));
+    Set<List<Dimension<?>>> inputShapes = super.getDefaultShapes(builder);
+    Integer axis = this.axisOrNull(builder);
+    if (inputShapes == null || inputShapes.isEmpty() || axis == null) return null;
+    Set<Dimension<?>> ret = HashSetFactory.make();
+    for (List<Dimension<?>> input : inputShapes) {
+      int rank = input.size();
+      int normalized = axis < 0 ? axis + rank : axis;
+      if (normalized < 0 || normalized >= rank) return null;
+      ret.add(input.get(normalized));
+    }
+    return ret;
+  }
+
+  /**
+   * The {@code axis} argument: 0 when absent, and a passed one only when it resolves to a constant,
+   * since an empty points-to set for a passed axis means a computed one.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @return The axis, or {@code null} when a passed axis does not resolve.
+   */
+  private Integer axisOrNull(PropagationCallGraphBuilder builder) {
+    if (!this.isAxisPassed(builder)) return 0;
+    return this.constantIntArgOrNull(builder, 2, "axis");
   }
 
   /**
