@@ -129,4 +129,20 @@ public class TestFunctionResults extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(new TensorType(UNKNOWN, null))));
   }
+
+  /**
+   * A dataset mapped through a three-entry list-{@code Tout} function and padded per component
+   * unpacks one {@code int32} tensor per entry. The nested {@code padded_shapes} gives each
+   * component its shape, so it is not read as the shape of the element as a whole, which would make
+   * each component's shape a dimension.
+   */
+  @Test
+  public void testListToutPadded() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_py_function_list_tout_padded.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_INT32_UNKNOWN_SHAPE)));
+  }
 }
