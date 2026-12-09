@@ -82,6 +82,7 @@ import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
 import com.ibm.wala.ipa.callgraph.propagation.ConcreteTypeKey;
 import com.ibm.wala.ipa.callgraph.propagation.ConstantKey;
+import com.ibm.wala.ipa.callgraph.propagation.InstanceFieldKey;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
 import com.ibm.wala.ipa.callgraph.propagation.LocalPointerKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointerAnalysis;
@@ -14749,6 +14750,44 @@ public abstract class TensorGenerator implements Cloneable {
       AtomicLong count = MANUAL_DISPATCH_COUNTS.get(builder);
       return count == null ? 0 : count.get();
     }
+  }
+
+  /**
+   * The summaries that write one fresh piece into every index of the list they return, by their
+   * classes, mapped to the type the piece is allocated as (wala/ML#1437). Each class also has a
+   * manual generator below that describes one piece, so the piece is typed in the summary's own
+   * node and the dataflow carries it out through the list's fields wherever the list goes, as into
+   * a dataset's element, where no subscript of the call's result is there to read it. KEEP IN
+   * TANDEM with {@link #dispatchManualGenerator}'s arms for these classes.
+   */
+  private static final Map<TypeReference, TypeReference> LIST_PIECE_SUMMARIES =
+      Map.of(
+          TensorFlowTypes.SPLIT.getDeclaringClass(), TensorFlowTypes.TENSOR_TYPE,
+          TensorFlowTypes.UNSTACK.getDeclaringClass(), TensorFlowTypes.TENSOR_TYPE);
+
+  /**
+   * Whether a pointer key is an index field of the list a summary returns that holds only the piece
+   * it writes there ({@link #LIST_PIECE_SUMMARIES}). The summary allocates both with implicit
+   * pointer keys, so the field is the first variable of the dataflow that holds the piece.
+   *
+   * @param builder The propagation call graph builder.
+   * @param key The pointer key.
+   * @return {@code true} iff the key is such a field.
+   */
+  static boolean isListPieceField(PropagationCallGraphBuilder builder, PointerKey key) {
+    if (!(key instanceof InstanceFieldKey field)
+        || !(field.getInstanceKey() instanceof AllocationSiteInNode list)) return false;
+    TypeReference piece =
+        LIST_PIECE_SUMMARIES.get(
+            sanitize(list.getNode().getMethod().getDeclaringClass().getReference()));
+    if (piece == null || !field.getField().getName().toString().matches("\\d+")) return false;
+    OrdinalSet<InstanceKey> held = builder.getPointerAnalysis().getPointsToSet(field);
+    if (held == null || held.isEmpty()) return false;
+    for (InstanceKey ik : held)
+      if (!(ik instanceof AllocationSiteInNode site)
+          || !site.getNode().equals(list.getNode())
+          || !site.getSite().getDeclaredType().equals(piece)) return false;
+    return true;
   }
 
   /**
