@@ -104,4 +104,20 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TensorType.of(FLOAT_32, 3))));
   }
+
+  /**
+   * A NumPy scalar's {@code astype} is a scalar, no {@code ndarray}, so an {@code isinstance} test
+   * of one against {@code np.ndarray} is not decided true: the arm that runs, the float64 array,
+   * reaches the consumer, beside the other arm's integer array, since the test stays undecided.
+   */
+  @Test
+  public void testInstanceOfScalarAsType()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_isinstance_ndarray_scalar.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 3), TensorType.of(INT_64, 3))));
+  }
 }

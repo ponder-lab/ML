@@ -5901,6 +5901,14 @@ public abstract class TensorGenerator implements Cloneable {
               ? null
               : object.concreteType().getReference();
       if (type != null && !INSTANCE_TYPE_OF_CLASS.containsValue(type)) return null;
+      // An array of an op that may return a NumPy scalar, which the summaries allocate as an array
+      // too, may be no `ndarray` (wala/ML#1445); a scalar is no list, tuple or dict either.
+      if (instanceType.equals(NumpyTypes.NDARRAY_TYPE)
+          && NumpyTypes.NDARRAY_TYPE.equals(type)
+          && !(object instanceof AllocationSiteInNode site
+              && IsInstanceOracle.isAlwaysArrayOp(
+                  site.getNode().getMethod().getDeclaringClass().getName().toString())))
+        return null;
       if (instanceType.equals(type)) none = false;
       else all = false;
     }

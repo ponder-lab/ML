@@ -93,6 +93,26 @@ final class IsInstanceOracle {
           "Lnumpy/ndarray/astype", NumpyTypes.NDARRAY_TYPE);
 
   /**
+   * The ops of {@link #NEVER_CONTAINER_OPS} that are also methods of a NumPy scalar, whose result
+   * is then a scalar, no {@code ndarray} (wala/ML#1443): their result is never a container, but is
+   * an array only when the receiver is one, which the op does not tell.
+   */
+  private static final Set<String> SCALAR_METHOD_OPS = Set.of("Lnumpy/ndarray/astype");
+
+  /**
+   * Whether an op always returns an {@code ndarray}, so that an array it allocates is an instance
+   * of {@code np.ndarray} (wala/ML#1443, wala/ML#1445). The NumPy summaries allocate a scalar, and
+   * a scalar's {@code astype}, as an array too, so an array of any other op may be a scalar.
+   *
+   * @param opName The name of the summary class that allocated the array.
+   * @return {@code true} iff the op always returns an {@code ndarray}.
+   */
+  static boolean isAlwaysArrayOp(String opName) {
+    return NumpyTypes.NDARRAY_TYPE.equals(NEVER_CONTAINER_OPS.get(opName))
+        && !SCALAR_METHOD_OPS.contains(opName);
+  }
+
+  /**
    * The summaries whose object of a decided instance type is an instance of it. Another summary may
    * allocate that type for a value that becomes one only later: {@code tf.io.VarLenFeature}
    * allocates a {@code SparseTensor} for a specification, which {@code tf.io.parse_single_example}
@@ -203,11 +223,12 @@ final class IsInstanceOracle {
             : null;
     // An op that makes an instance of its type, or one of the NumPy ops that always return an array
     // (wala/ML#1443): a NumPy scalar constructor's rank-0 array is no `ndarray` at run time, so an
-    // array allocation of another op stays undecided.
+    // array allocation of another op stays undecided. `astype` is a scalar's method too, and a
+    // scalar's `astype` is a scalar, so its result stays undecided as well.
     if (type.equals(instanceType))
       return opName != null
               && (INSTANCE_OPS.contains(opName)
-                  || instanceType.equals(NEVER_CONTAINER_OPS.get(opName)))
+                  || (instanceType.equals(NumpyTypes.NDARRAY_TYPE) && isAlwaysArrayOp(opName)))
           ? Truth.TRUE
           : Truth.BOTH;
     if (KNOWN_TYPES.contains(type)) return Truth.FALSE;
