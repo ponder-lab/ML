@@ -122,6 +122,47 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
   }
 
   /**
+   * A dtype test against an attribute that names no dtype the refinement knows, {@code np.str_},
+   * refines nothing; the branch fold decides the test false for the float64 array, so the
+   * conversion does not run and the float64 array alone reaches the consumer, as at run time.
+   */
+  @Test
+  public void testUnnamedDType() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_unnamed_dtype.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 3))));
+  }
+
+  /** A dtype test conjoined with a test of another kind refines nothing. */
+  @Test
+  public void testOtherTest() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_other_test.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3), TensorType.of(FLOAT_64, 3))));
+  }
+
+  /**
+   * Python constants the helper is also called with carry no float64, so the float64 array's
+   * refinement holds beside them: the consumer reads the converted array and the float constant's
+   * scalar, and no float64 array.
+   */
+  @Test
+  public void testConstants() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_constants.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3), TensorType.of(FLOAT_32))));
+  }
+
+  /**
    * An operation on a helper's refined result reads the refined dtype: the operand's value read
    * drops the float64 the helper's test rules out of its unconverted path (wala/ML#1446).
    */
