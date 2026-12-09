@@ -505,4 +505,25 @@ public class TestTypeGuardArms extends AbstractTensorTest {
                 TensorType.of(FLOAT_32, 1),
                 TensorType.of(INT_32, 2))));
   }
+
+  /**
+   * A dtype comparison on a value that may be a builtin function, here {@code len}, is left
+   * undecided, so both arms reach the consumer, as both run: the fold reads no field of an object
+   * with no allocation behind it, where it threw and aborted the analysis (wala/ML#1447).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testBuiltinFunction()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_type_guard_builtin_function.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_64, 2, 3), TENSOR_2_3_FLOAT32)));
+  }
 }
