@@ -290,12 +290,9 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
   }
 
   /**
-   * A Python bool the helper is also called with is read as able to carry any dtype, so the
-   * refinement declines and the float64 array keeps its dtype. The float32 scalar is the conversion
-   * of the merged value, which may be the bool.
-   *
-   * <p>TODO: Read no float64 once a bool is read as carrying the bool dtype alone
-   * (https://github.com/wala/ML/issues/1453).
+   * A Python bool the helper is also called with carries the bool dtype alone, so the float64
+   * array's refinement holds beside it (wala/ML#1453). The float32 scalar is the conversion of the
+   * merged value, which may be the bool.
    */
   @Test
   public void testBool() throws ClassHierarchyException, CancelException, IOException {
@@ -304,10 +301,7 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(
-            2,
-            Set.of(
-                TensorType.of(FLOAT_32, 3), TensorType.of(FLOAT_64, 3), TensorType.of(FLOAT_32))));
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3), TensorType.of(FLOAT_32))));
   }
 
   /**
@@ -352,5 +346,21 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
         1,
         1,
         Map.of(2, Set.of(TensorType.of(FLOAT_32, 3), TensorType.of(FLOAT_32, 2))));
+  }
+
+  /**
+   * A Python bool may carry the bool dtype, so a test {@code x.dtype == tf.bool} declines beside
+   * one and the bool tensor keeps its dtype beside the conversion (wala/ML#1453). The int32 scalar
+   * is the conversion of the merged value, which may be the bool.
+   */
+  @Test
+  public void testBoolBesideBoolTest()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_bool_test.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(BOOL, 3), TensorType.of(INT_32, 3), TensorType.of(INT_32))));
   }
 }
