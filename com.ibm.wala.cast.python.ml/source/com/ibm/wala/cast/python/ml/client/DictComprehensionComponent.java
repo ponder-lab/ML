@@ -11,6 +11,7 @@ import com.ibm.wala.cast.python.types.PythonTypes;
 import com.ibm.wala.cast.python.util.ModuleBindings;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
+import com.ibm.wala.ipa.callgraph.propagation.InstanceFieldKey;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
 import com.ibm.wala.ipa.callgraph.propagation.LocalPointerKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointerKey;
@@ -27,6 +28,7 @@ import com.ibm.wala.ssa.SSAPutInstruction;
 import com.ibm.wala.ssa.SymbolTable;
 import com.ibm.wala.types.TypeReference;
 import com.ibm.wala.util.collections.Pair;
+import com.ibm.wala.util.graph.Graph;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -181,6 +183,51 @@ public class DictComprehensionComponent extends TensorGenerator {
     if (bindings.isEmpty()) return null;
     LOGGER.fine(() -> "Comprehension read of \"" + key + "\" binds " + bindings + ".");
     return new Read(key, bindings);
+  }
+
+  /**
+   * The generator of a comprehension-built dict's field: for the field's key, what a key read of
+   * the dict re-derives (<a href="https://github.com/wala/ML/issues/1331">wala/ML#1331</a>). The
+   * comprehension writes under a key the analysis does not know, so each of the dict's fields holds
+   * every key's value, and whatever takes a field's value directly, a {@code **} spread binding a
+   * keyword parameter or a key read no generator consumes, reads all of them. The field's own key
+   * names the one value it holds at run time.
+   *
+   * <p>Only the comprehension's own write may reach the field: a dict written elsewhere too, by a
+   * later {@code d["k"] = x} or an {@code update}, holds what those writes store as well.
+   *
+   * @param field A variable of the dataflow graph.
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param dataflow The dataflow graph.
+   * @return The generator, or {@code null} when the variable is not a field of a dict that one
+   *     recognized comprehension builds, when anything but the comprehension's write reaches it,
+   *     when its source has no known component at the key, or outside an analysis run.
+   */
+  static DictComprehensionComponent ofField(
+      PointsToSetVariable field,
+      PropagationCallGraphBuilder builder,
+      Graph<PointsToSetVariable> dataflow) {
+    if (!(field.getPointerKey() instanceof InstanceFieldKey instanceField)) return null;
+    // Only an allocation can be a comprehension's dict; a type-level object is none.
+    if (!(instanceField.getInstanceKey() instanceof AllocationSiteInNode)) return null;
+    if (WorklistTypeResolver.active(builder) == null) return null;
+    Comprehension comprehension = comprehensionOf(builder, instanceField.getInstanceKey());
+    if (comprehension == null) return null;
+    for (Iterator<PointsToSetVariable> writes = dataflow.getPredNodes(field); writes.hasNext(); )
+      if (!(writes.next().getPointerKey() instanceof LocalPointerKey write)
+          || !write.getNode().equals(comprehension.node())
+          || write.getValueNumber() != comprehension.stored()) return null;
+    String key = instanceField.getField().getName().toString();
+    ValueBinding binding =
+        new ValueBinding(
+            comprehension.node(),
+            comprehension.value(),
+            comprehension.node(),
+            comprehension.source(),
+            List.of(key));
+    if (!componentResolves(builder, binding)) return null;
+    LOGGER.fine(() -> "Comprehension field \"" + key + "\" binds " + binding + ".");
+    return new DictComprehensionComponent(field, key, List.of(Pair.make(comprehension, binding)));
   }
 
   /**
@@ -464,6 +511,18 @@ public class DictComprehensionComponent extends TensorGenerator {
   @Override
   protected Set<List<Dimension<?>>> getDefaultShapes(PropagationCallGraphBuilder builder) {
     return this.getShapeResult(builder).toLegacy();
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A key read has no dtype argument, so its dtypes are its re-derivation's alone. The inherited
+   * lookup of a dtype argument needs the read's node, which a dict's field does not have (<a
+   * href="https://github.com/wala/ML/issues/1331">wala/ML#1331</a>).
+   */
+  @Override
+  protected Set<DType> getDTypes(PropagationCallGraphBuilder builder) {
+    return this.getDefaultDTypes(builder);
   }
 
   @Override
