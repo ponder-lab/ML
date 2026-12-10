@@ -4,15 +4,27 @@ import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.INT_32;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.SCALAR_TENSOR_OF_INT32;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_1_2_FLOAT32;
+import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_2_INT32;
+import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_3_FLOAT32;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_4_4_FLOAT32;
 import static java.util.Arrays.asList;
+import static org.junit.Assert.assertTrue;
 
+import com.ibm.wala.cast.python.client.PythonAnalysisEngine;
+import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
+import com.ibm.wala.cast.python.ipa.summaries.BuiltinFunctions;
 import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
+import com.ibm.wala.cast.python.parser.AbstractParser;
+import com.ibm.wala.ipa.callgraph.CGNode;
+import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
+import com.ibm.wala.ssa.SSAInstruction;
+import com.ibm.wala.ssa.SSAPutInstruction;
 import com.ibm.wala.util.CancelException;
 import java.io.IOException;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import org.junit.Test;
@@ -1830,13 +1842,8 @@ public class TestModules extends AbstractTensorTest {
 
   /**
    * Tests <a href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>: a {@code tf.constant}
-   * called through a {@code tf} the program imports from its own module reaches its call as an
-   * unresolved callee, which the {@code read_data} name fallback types as a tensor of unknown
-   * dtype.
-   *
-   * <p>TODO: Expect an {@code int32} tensor once a {@code tf} re-exported through a user module
-   * resolves to TensorFlow's summaries (<a
-   * href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   * called through a {@code tf} the program imports from its own module resolves to TensorFlow's
+   * summary, since the module's import is also a field of the module object.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -1857,6 +1864,128 @@ public class TestModules extends AbstractTensorTest {
         "reexport_tf_proj",
         1,
         1,
-        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE)));
+        Map.of(2, Set.of(TENSOR_2_INT32)));
+  }
+
+  /**
+   * A tensor a module assigns at its top level and another module imports by name reads as that
+   * tensor (<a href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testModuleConstant()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        new String[] {
+          "module_field_proj/pkg/__init__.py",
+          "module_field_proj/pkg/model.py",
+          "module_field_proj/pkg/relay.py",
+          "module_field_proj/pkg/consts.py",
+          "module_field_proj/pkg/rebind.py",
+          "module_field_proj/tf2_test_module_constant.py"
+        },
+        "tf2_test_module_constant.py",
+        "consume",
+        "module_field_proj",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_INT32)));
+  }
+
+  /**
+   * A {@code tf} re-exported through a module that itself imports it from another module resolves
+   * to TensorFlow's summaries (<a href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testReexportRelay()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        new String[] {
+          "module_field_proj/pkg/__init__.py",
+          "module_field_proj/pkg/model.py",
+          "module_field_proj/pkg/relay.py",
+          "module_field_proj/pkg/consts.py",
+          "module_field_proj/pkg/rebind.py",
+          "module_field_proj/tf2_test_reexport_relay.py"
+        },
+        "tf2_test_reexport_relay.py",
+        "consume",
+        "module_field_proj",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_INT32)));
+  }
+
+  /**
+   * A name a module binds twice at its top level reads, when another module imports it, as the
+   * tensors of both bindings, since a module's fields are not flow-sensitive (<a
+   * href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testModuleRebind()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        new String[] {
+          "module_field_proj/pkg/__init__.py",
+          "module_field_proj/pkg/model.py",
+          "module_field_proj/pkg/relay.py",
+          "module_field_proj/pkg/consts.py",
+          "module_field_proj/pkg/rebind.py",
+          "module_field_proj/tf2_test_module_rebind.py"
+        },
+        "tf2_test_module_rebind.py",
+        "consume",
+        "module_field_proj",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_3_FLOAT32, TENSOR_2_INT32)));
+  }
+
+  /**
+   * A module's own top-level import is a field of the module object, and the builtins every script
+   * declares first are not (<a href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testModuleFieldsOmitBuiltins()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    PythonAnalysisEngine<?> engine =
+        makeEngine(
+            getPathFiles("module_field_proj"),
+            "module_field_proj/pkg/__init__.py",
+            "module_field_proj/pkg/model.py");
+    PythonSSAPropagationCallGraphBuilder builder = engine.defaultCallGraphBuilder();
+    CallGraph callGraph = builder.makeCallGraph(builder.getOptions());
+
+    Set<String> builtins = new HashSet<>(BuiltinFunctions.builtins());
+    builtins.addAll(asList(AbstractParser.defaultImportNames));
+    Set<String> fields = new HashSet<>();
+    for (CGNode node : callGraph)
+      if (node.getMethod().getDeclaringClass().getName().toString().equals("Lscript pkg/model.py"))
+        for (SSAInstruction instruction : node.getIR().getInstructions())
+          if (instruction instanceof SSAPutInstruction put && put.getRef() == 1)
+            fields.add(put.getDeclaredField().getName().toString());
+
+    assertTrue("The module's import is a field: " + fields + ".", fields.contains("tf"));
+    fields.retainAll(builtins);
+    assertTrue("No builtin is a field: " + fields + ".", fields.isEmpty());
   }
 }

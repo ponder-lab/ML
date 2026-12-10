@@ -42,7 +42,9 @@ import com.ibm.wala.cast.tree.CAstAnnotation;
 import com.ibm.wala.cast.tree.CAstControlFlowMap;
 import com.ibm.wala.cast.tree.CAstEntity;
 import com.ibm.wala.cast.tree.CAstNode;
+import com.ibm.wala.cast.tree.CAstSourcePositionMap;
 import com.ibm.wala.cast.tree.CAstSourcePositionMap.Position;
+import com.ibm.wala.cast.tree.CAstSymbol;
 import com.ibm.wala.cast.tree.CAstType;
 import com.ibm.wala.cast.tree.impl.CAstControlFlowRecorder;
 import com.ibm.wala.cast.tree.impl.CAstOperator;
@@ -1097,8 +1099,51 @@ public class PythonCAstToIRTranslator extends AstTranslator {
     }
   }
 
+  /**
+   * Writes a binding a module makes at its top level as a field of the module object as well, so a
+   * name another module imports from it ({@code from m import tf}) reads what it holds, as a
+   * function the module defines already does (wala/ML#1456).
+   *
+   * @param context The context of the binding.
+   * @param nm The bound name.
+   * @param rval The value number of the bound value.
+   */
+  private void doModuleFieldWrite(WalkContext context, String nm, int rval) {
+    if (context.currentScope().getEntity().getKind() != CAstEntity.SCRIPT_ENTITY) return;
+    FieldReference field =
+        FieldReference.findOrCreate(
+            PythonTypes.Root, Atom.findOrCreateUnicodeAtom(nm), PythonTypes.Root);
+    context
+        .cfg()
+        .addInstruction(
+            Python.instructionFactory()
+                .PutInstruction(context.cfg().getCurrentInstruction(), 1, rval, field));
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A module's top-level declaration with a value, such as an import, is also a field of the
+   * module object (wala/ML#1456). The builtins every script declares first are not the module's
+   * own, so they are not. They are recognized by their position: the parser's default imports are
+   * the only declarations it marks {@link CAstSourcePositionMap#NO_INFORMATION}, and {@code
+   * TestModules.testModuleFieldsOmitBuiltins} fails if a builtin becomes a field.
+   */
+  @Override
+  protected void leaveDeclStmt(CAstNode n, WalkContext c, CAstVisitor<WalkContext> visitor) {
+    super.leaveDeclStmt(n, c, visitor);
+    if (n.getChildCount() != 2) return;
+    // A rewritten `from m import name` declaration has no position at all (null), so only the
+    // builtins' explicit marker, not a missing position, says a declaration is not the module's
+    // own.
+    if (c.getSourceMap().getPosition(n) == CAstSourcePositionMap.NO_INFORMATION) return;
+    doModuleFieldWrite(
+        c, ((CAstSymbol) n.getChild(0).getValue()).name(), c.getValue(n.getChild(1)));
+  }
+
   @Override
   protected void assignValue(CAstNode n, WalkContext context, Symbol ls, String nm, int rval) {
+    doModuleFieldWrite(context, nm, rval);
     if (isGlobalVar(nm)) {
       doGlobalWrite(context, nm, PythonTypes.Root, rval);
     } else if (context.currentScope().isGlobal(ls) || isGlobal(context, nm))
@@ -1149,6 +1194,7 @@ public class PythonCAstToIRTranslator extends AstTranslator {
       c.setValue(n, rval);
     }
 
+    doModuleFieldWrite(context, nm, rval);
     if (context.currentScope().isGlobal(ls) || isGlobal(context, nm)) {
       doGlobalWrite(context, nm, type, rval);
     } else if (context.currentScope().isLexicallyScoped(ls)) {
