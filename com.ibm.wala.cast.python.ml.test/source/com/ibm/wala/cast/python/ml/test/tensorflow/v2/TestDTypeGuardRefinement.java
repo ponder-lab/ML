@@ -340,6 +340,27 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
   }
 
   /**
+   * A Python complex, which the helper is also called with, is read as able to carry any dtype, so
+   * the refinement declines and the float64 array keeps its dtype. The float32 scalar is the
+   * conversion of the merged value, which may be the complex.
+   *
+   * <p>TODO: Read no float64 once a complex is read as carrying the complex128 dtype alone
+   * (https://github.com/wala/ML/issues/1458).
+   */
+  @Test
+  public void testComplex() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_complex.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(FLOAT_32, 3), TensorType.of(FLOAT_64, 3), TensorType.of(FLOAT_32))));
+  }
+
+  /**
    * A list, which the helper is also called with, carries no dtype, so the float64 array's
    * refinement holds beside it. The float32 vector of two is the conversion of the merged value,
    * which may be the list.
