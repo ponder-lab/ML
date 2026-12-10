@@ -6,10 +6,9 @@ import static org.junit.Assert.assertTrue;
 
 import com.ibm.wala.cast.python.client.PythonAnalysisEngine;
 import com.ibm.wala.cast.python.modref.PythonModRef;
-import com.ibm.wala.classLoader.IField;
-import com.ibm.wala.core.util.strings.Atom;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.CallGraph;
+import com.ibm.wala.ipa.callgraph.propagation.InstanceFieldKey;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointerAnalysis;
 import com.ibm.wala.ipa.callgraph.propagation.PointerKey;
@@ -57,23 +56,26 @@ public class TestPythonModRefAnalysis extends TestJythonCallGraphShape {
     return modSet;
   }
 
+  /**
+   * A function that rebinds a module's name under {@code global} modifies the global and the field
+   * of that name on the module object, which an importer of the module reads
+   * (https://github.com/wala/ML/issues/1456), and nothing else.
+   */
   @Test
   public void testGlobalMods()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
     OrdinalSet<PointerKey> modSet = getModSet("globals.py");
 
-    // should only modify the global.
-    assertEquals(1, modSet.size());
+    Set<String> modified = HashSetFactory.make();
+    for (PointerKey key : modSet)
+      if (key instanceof StaticFieldKey global)
+        modified.add(global.getField().getName().toString());
+      else if (key instanceof InstanceFieldKey field)
+        modified.add(
+            field.getInstanceKey().concreteType().getName() + "." + field.getField().getName());
+      else modified.add(key.toString());
 
-    assertTrue(modSet.iterator().hasNext());
-    PointerKey pointerKey = modSet.iterator().next();
-
-    assertTrue(pointerKey instanceof StaticFieldKey);
-    StaticFieldKey staticFieldKey = (StaticFieldKey) pointerKey;
-
-    IField field = staticFieldKey.getField();
-    Atom name = field.getName();
-    assertEquals(Atom.findOrCreateAsciiAtom("global a"), name);
+    assertEquals(Set.of("global a", "Lscript globals.py.a"), modified);
   }
 
   @Test
