@@ -161,10 +161,9 @@ public class TestSidecarConcatAxis extends AbstractTensorTest {
    * A start element of a dtype the analysis cannot read, scaled by a parameters module's constant,
    * beside a slice that may be {@code int64} or of that dtype, as a sequence model prepends a start
    * token: neither element narrows the result's dtype, so the result keeps every dtype the elements
-   * have, {@code int64} and unknown, as a dtype fill would, rather than only unknown.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1243; {@code (2, 4)}, where TensorFlow gives it,
-   * once the parameters module's constant has its value where it is read.
+   * have, {@code int64} and unknown, as a dtype fill would, rather than only unknown. The
+   * parameters module's constant has its value where it is read, so the result is {@code (2, 4)},
+   * as TensorFlow gives it (https://github.com/wala/ML/issues/1243).
    */
   @Test
   public void testDTypeUnion()
@@ -179,8 +178,8 @@ public class TestSidecarConcatAxis extends AbstractTensorTest {
         Map.of(
             2,
             Set.of(
-                new TensorType(INT_64, asList(new NumericDim(2), DynamicDim.INSTANCE)),
-                new TensorType(UNKNOWN, asList(new NumericDim(2), DynamicDim.INSTANCE)))));
+                new TensorType(INT_64, asList(new NumericDim(2), new NumericDim(4))),
+                new TensorType(UNKNOWN, asList(new NumericDim(2), new NumericDim(4))))));
   }
 
   /**

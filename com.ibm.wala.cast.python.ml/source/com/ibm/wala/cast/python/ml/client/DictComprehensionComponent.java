@@ -8,6 +8,7 @@ import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
 import com.ibm.wala.cast.python.ssa.PythonPropertyRead;
 import com.ibm.wala.cast.python.ssa.PythonPropertyWrite;
 import com.ibm.wala.cast.python.types.PythonTypes;
+import com.ibm.wala.cast.python.util.ModuleBindings;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
@@ -335,6 +336,10 @@ public class DictComprehensionComponent extends TensorGenerator {
       for (Iterator<SSAInstruction> uses = du.getUses(dependent); uses.hasNext(); ) {
         SSAInstruction use = uses.next();
         if (use == write) continue;
+        // A comprehension the front end inlines into a module's body binds its variables there, but
+        // that binding hands them to no other code unless something reads it back (wala/ML#1456).
+        if (ModuleBindings.isModuleBinding(node.getMethod(), use)
+            && !ModuleBindings.mayBeRead(builder, (SSAPutInstruction) use)) continue;
         if (use instanceof PythonPropertyWrite
             || use instanceof SSAPutInstruction
             || use instanceof SSAArrayStoreInstruction) return null;

@@ -73,6 +73,7 @@ import com.ibm.wala.cast.python.ssa.PythonPropertyRead;
 import com.ibm.wala.cast.python.ssa.PythonPropertyWrite;
 import com.ibm.wala.cast.python.types.PythonTypes;
 import com.ibm.wala.cast.python.util.ContainerMutations;
+import com.ibm.wala.cast.python.util.ModuleBindings;
 import com.ibm.wala.classLoader.CallSiteReference;
 import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.classLoader.IField;
@@ -660,6 +661,7 @@ public abstract class TensorGenerator implements Cloneable {
     UNSEEN_WRITES.remove(builder);
     UNSEEN_GLOBAL_WRITES.remove(builder);
     DictComprehensionComponent.clearComprehensions(builder);
+    ModuleBindings.clearCache(builder);
     ElementWiseOperation.clearPythonNumbers(builder);
     FIELD_PUT_INDEX.remove(builder);
     ATTRIBUTE_WRITERS_CACHE.remove(builder);

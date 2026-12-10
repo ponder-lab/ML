@@ -20,6 +20,7 @@ import com.ibm.wala.cast.python.ipa.summaries.PythonConstructorFunction;
 import com.ibm.wala.cast.python.ipa.summaries.PythonInstanceMethodTrampoline;
 import com.ibm.wala.cast.python.ipa.summaries.PythonSummarizedFunction;
 import com.ibm.wala.cast.python.types.PythonTypes;
+import com.ibm.wala.cast.python.util.ModuleBindings;
 import com.ibm.wala.classLoader.CallSiteReference;
 import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.classLoader.IMethod;
@@ -220,6 +221,8 @@ public class TrampolineReceiverContextSelector implements ContextSelector {
       SSAInstruction instruction = instructions[index++];
       if (instruction == null) continue;
       if (instruction instanceof AstLexicalRead || instruction instanceof AstGlobalRead) continue;
+      // Binding the result to a module's name runs no code (wala/ML#1456).
+      if (ModuleBindings.isModuleBinding(caller.getMethod(), instruction)) continue;
       if (instruction instanceof AstPropertyWrite write
           && write.getObjectRef() == result
           && write.getValue() != result
