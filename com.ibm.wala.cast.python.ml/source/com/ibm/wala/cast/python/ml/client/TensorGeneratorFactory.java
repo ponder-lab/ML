@@ -5393,8 +5393,10 @@ public class TensorGeneratorFactory {
       // That restricts the trampoline, not the callee: the match is by member name alone, so a
       // callee another library's summary models, such as `tf_sparse.eye`, would match `tf.eye`'s
       // trampoline. The callee must therefore be in a tensor-library namespace too
-      // (wala/ML#1053).
-      if (isInTensorLibrary(calledFunction))
+      // (wala/ML#1053), or unresolved: a `tf` the program imports through its own module reaches
+      // its call as a generic code body, with no other library's summary behind it, and before
+      // this restriction the fallback was all that typed it (wala/ML#1456).
+      if (isInTensorLibrary(calledFunction) || calledFunction.equals(PythonTypes.CodeBody))
         for (String propertyName : getPropertyReadMemberNames(source, builder)) {
           if (!getTensorflowReadDataPropertyNames(builder).contains(propertyName)) continue;
           final String capturedName = propertyName;
