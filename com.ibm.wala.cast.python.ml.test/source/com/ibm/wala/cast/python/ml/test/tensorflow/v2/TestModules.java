@@ -1988,4 +1988,94 @@ public class TestModules extends AbstractTensorTest {
     fields.retainAll(builtins);
     assertTrue("No builtin is a field: " + fields + ".", fields.isEmpty());
   }
+
+  /**
+   * A module-level {@code Sequential} another module imports and adds a layer to is not composed
+   * from the defining module's layers alone, which would give {@code (3, 4)}: its binding is read
+   * back, so the model escapes the module's body and the walk declines (<a
+   * href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testModuleSequentialImported()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        new String[] {
+          "module_field_proj/pkg/__init__.py",
+          "module_field_proj/pkg/seqmod.py",
+          "module_field_proj/tf2_test_module_sequential_imported.py"
+        },
+        "tf2_test_module_sequential_imported.py",
+        "consume",
+        "module_field_proj",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * A module-level {@code Sequential} in a program that reads a module's namespace by {@code
+   * globals()} is not composed from its constructing body alone, which would give {@code (3, 4)}: a
+   * read by a computed name may read back any binding, so the walk declines (<a
+   * href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testModuleSequentialGlobals()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        new String[] {"module_field_proj/tf2_test_module_sequential_globals.py"},
+        "tf2_test_module_sequential_globals.py",
+        "consume",
+        "module_field_proj",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * The temporaries the front end introduces in a module's body, such as a comprehension's, are not
+   * fields of the module object, while the module's own binding is (<a
+   * href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testModuleFieldsOmitTemporaries()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    PythonAnalysisEngine<?> engine =
+        makeEngine(
+            getPathFiles("module_field_proj"),
+            "module_field_proj/pkg/__init__.py",
+            "module_field_proj/pkg/comprehension.py");
+    PythonSSAPropagationCallGraphBuilder builder = engine.defaultCallGraphBuilder();
+    CallGraph callGraph = builder.makeCallGraph(builder.getOptions());
+
+    Set<String> fields = new HashSet<>();
+    for (CGNode node : callGraph)
+      if (node.getMethod()
+          .getDeclaringClass()
+          .getName()
+          .toString()
+          .equals("Lscript pkg/comprehension.py"))
+        for (SSAInstruction instruction : node.getIR().getInstructions())
+          if (instruction instanceof SSAPutInstruction put && put.getRef() == 1)
+            fields.add(put.getDeclaredField().getName().toString());
+
+    assertTrue("The module's binding is a field: " + fields + ".", fields.contains("squares"));
+    assertTrue(
+        "No temporary is a field: " + fields + ".",
+        fields.stream().noneMatch(name -> name.indexOf(' ') >= 0));
+  }
 }

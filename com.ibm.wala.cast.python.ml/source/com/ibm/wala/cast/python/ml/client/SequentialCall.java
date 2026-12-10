@@ -18,6 +18,7 @@ import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import com.ibm.wala.cast.python.ssa.PythonInvokeInstruction;
 import com.ibm.wala.cast.python.ssa.PythonPropertyRead;
+import com.ibm.wala.cast.python.util.ModuleBindings;
 import com.ibm.wala.classLoader.IField;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
@@ -32,6 +33,7 @@ import com.ibm.wala.ssa.SSAAbstractInvokeInstruction;
 import com.ibm.wala.ssa.SSACFG;
 import com.ibm.wala.ssa.SSAInstruction;
 import com.ibm.wala.ssa.SSANewInstruction;
+import com.ibm.wala.ssa.SSAPutInstruction;
 import com.ibm.wala.ssa.SSAReturnInstruction;
 import com.ibm.wala.ssa.SymbolTable;
 import com.ibm.wala.types.FieldReference;
@@ -789,7 +791,7 @@ public class SequentialCall extends ModelCall {
     // Every use of the model has to be one that cannot change what is in it. The walk sees one
     // frame, and any operation elsewhere that grows or shrinks the layer list makes the chain it
     // composed the wrong length.
-    if (!modelIsUnmodifiedIn(frame, modelVn, construction, true)) return null;
+    if (!modelIsUnmodifiedIn(builder, frame, modelVn, construction, true)) return null;
 
     // Returning the model hands it to callers that can add to it after this frame is done, which
     // the walk cannot see from here and which produces a chain SHORTER than the program's. The
@@ -859,6 +861,7 @@ public class SequentialCall extends ModelCall {
    * program runs. Deny by default is the only direction that is safe here, and the cost is that a
    * program calling some other model method declines rather than composing.
    *
+   * @param builder The propagation call graph builder.
    * @param frame The node whose body holds the uses.
    * @param modelVn The model's value number in that frame.
    * @param construction The invoke that defines it, whose own use of the value is its definition.
@@ -867,7 +870,11 @@ public class SequentialCall extends ModelCall {
    * @return {@code true} iff every use is safe.
    */
   private static boolean modelIsUnmodifiedIn(
-      CGNode frame, int modelVn, SSAInstruction construction, boolean addAllowed) {
+      PropagationCallGraphBuilder builder,
+      CGNode frame,
+      int modelVn,
+      SSAInstruction construction,
+      boolean addAllowed) {
     SymbolTable symbolTable = frame.getIR().getSymbolTable();
 
     for (Iterator<SSAInstruction> uses = frame.getDU().getUses(modelVn); uses.hasNext(); ) {
@@ -889,6 +896,11 @@ public class SequentialCall extends ModelCall {
 
       // The construction itself uses the value only as its definition.
       if (use.equals(construction)) continue;
+
+      // Binding the model to a module's name hands it to no other code unless something reads
+      // that name back, as an importer would (wala/ML#1456).
+      if (ModuleBindings.isModuleBinding(frame.getMethod(), use)
+          && !ModuleBindings.mayBeRead(builder, (SSAPutInstruction) use)) continue;
 
       // Calling the model does not change what is in it, so a use as the callee is fine. A use as
       // an ARGUMENT is an escape: the callee could add to it, and the chain this frame sees would
@@ -950,7 +962,7 @@ public class SequentialCall extends ModelCall {
         // A result nobody names cannot be modified.
         if (returnedVn <= 0) continue;
 
-        if (!modelIsUnmodifiedIn(caller, returnedVn, call, false)) return false;
+        if (!modelIsUnmodifiedIn(builder, caller, returnedVn, call, false)) return false;
         if (modelIsReturnedFrom(caller, returnedVn)
             && !returnedModelIsUnmodified(builder, caller, depth - 1)) return false;
       }

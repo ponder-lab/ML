@@ -1102,7 +1102,8 @@ public class PythonCAstToIRTranslator extends AstTranslator {
   /**
    * Writes a binding a module makes at its top level as a field of the module object as well, so a
    * name another module imports from it ({@code from m import tf}) reads what it holds, as a
-   * function the module defines already does (wala/ML#1456).
+   * function the module defines already does (wala/ML#1456). A temporary the front end introduces
+   * is named with a space, which no Python name has, and is not the module's to export.
    *
    * @param context The context of the binding.
    * @param nm The bound name.
@@ -1110,6 +1111,7 @@ public class PythonCAstToIRTranslator extends AstTranslator {
    */
   private void doModuleFieldWrite(WalkContext context, String nm, int rval) {
     if (context.currentScope().getEntity().getKind() != CAstEntity.SCRIPT_ENTITY) return;
+    if (rval < 0 || nm.indexOf(' ') >= 0) return;
     FieldReference field =
         FieldReference.findOrCreate(
             PythonTypes.Root, Atom.findOrCreateUnicodeAtom(nm), PythonTypes.Root);
