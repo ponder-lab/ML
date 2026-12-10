@@ -2078,4 +2078,32 @@ public class TestModules extends AbstractTensorTest {
         "No temporary is a field: " + fields + ".",
         fields.stream().noneMatch(name -> name.indexOf(' ') >= 0));
   }
+
+  /**
+   * A module-level {@code Sequential} another module grows through the module's {@code __dict__} is
+   * not composed from its constructing body alone, which would give {@code (3, 4)}: a read of
+   * {@code __dict__} may read back any binding, so the walk declines (<a
+   * href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testModuleSequentialDict()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        new String[] {
+          "module_field_proj/pkg/__init__.py",
+          "module_field_proj/pkg/grower.py",
+          "module_field_proj/tf2_test_module_sequential_dict.py"
+        },
+        "tf2_test_module_sequential_dict.py",
+        "consume",
+        "module_field_proj",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
 }

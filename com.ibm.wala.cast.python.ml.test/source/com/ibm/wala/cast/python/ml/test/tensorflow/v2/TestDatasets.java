@@ -2771,6 +2771,33 @@ public class TestDatasets extends AbstractTensorTest {
                     asList(UnresolvedDim.INSTANCE, new NumericDim(3), new NumericDim(1))))));
   }
 
+  /**
+   * The comprehension of {@link #testDictComprehensionOverItems()} at a module's top level, in a
+   * program that also reads an attribute named as one of its variables: the front end binds the
+   * variable in the module's body, and a binding that may be read back stores the value into the
+   * heap, so the key read joins every key's value rather than re-deriving the one at its key (<a
+   * href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   */
+  @Test
+  public void testDictComprehensionOverItemsReadBack()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_dict_comprehension_items_read_back.py",
+        "sink",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(1))),
+                new TensorType(INT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(1))),
+                new TensorType(
+                    FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(3), new NumericDim(1))),
+                new TensorType(
+                    INT_32,
+                    asList(UnresolvedDim.INSTANCE, new NumericDim(3), new NumericDim(1))))));
+  }
+
   /** {@code Dataset.cardinality()} is a scalar {@code int64} tensor (wala/ML#1072). */
   @Test
   public void testDatasetCardinality()
