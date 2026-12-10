@@ -1827,4 +1827,36 @@ public class TestModules extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
   }
+
+  /**
+   * Tests <a href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>: a {@code tf.constant}
+   * called through a {@code tf} the program imports from its own module reaches its call as an
+   * unresolved callee, which the {@code read_data} name fallback types as a tensor of unknown
+   * dtype.
+   *
+   * <p>TODO: Expect an {@code int32} tensor once a {@code tf} re-exported through a user module
+   * resolves to TensorFlow's summaries (<a
+   * href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testReexportedTf()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        new String[] {
+          "reexport_tf_proj/pkg/__init__.py",
+          "reexport_tf_proj/pkg/model.py",
+          "reexport_tf_proj/tf2_test_reexport_tf.py"
+        },
+        "tf2_test_reexport_tf.py",
+        "consume",
+        "reexport_tf_proj",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE)));
+  }
 }
