@@ -53,6 +53,7 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.CONV2D_TRANSPOSE
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.CONVERT_TO_TENSOR;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.COS;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.COSH;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.CTC_DECODE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.CUMSUM;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATASET;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATASET_APPLY_TYPE;
@@ -1020,6 +1021,8 @@ public class TensorGeneratorFactory {
     if (isType(type, TENSORDOT.getDeclaringClass()))
       return anchor.makeGenerator(Tensordot::new, Tensordot::new);
     if (isType(type, TOP_K.getDeclaringClass())) return anchor.makeGenerator(TopK::new, TopK::new);
+    if (isType(type, CTC_DECODE.getDeclaringClass()))
+      return anchor.makeGenerator(CtcDecode::new, CtcDecode::new);
     if (isType(type, RANDOM_CATEGORICAL.getDeclaringClass()))
       return anchor.makeGenerator(Categorical::new, Categorical::new);
     if (isType(type, TRACE.getDeclaringClass()))
@@ -4840,10 +4843,13 @@ public class TensorGeneratorFactory {
             return new DatasetTupleElementGenerator(objSrc, tep, path);
           }
           // A component already selected that is a mirrored leaf, a tensor, is subscripted as a
-          // tensor: an index reads a row of it, not the element's own position (wala/ML#164).
+          // tensor: an index reads a row of it, not the element's own position (wala/ML#164). So is
+          // a component two selectors or more deep that the provider resolves, as the first
+          // sequence of `tf.keras.backend.ctc_decode(...)[0]` is at `[0, 0]` (wala/ML#1468).
           if (!basePath.isEmpty()
               && propertyIndex != null
-              && holdsMirroredLeaf(builder, objSrc)
+              && (holdsMirroredLeaf(builder, objSrc)
+                  || basePath.size() > 1 && tep.resolvesPath(builder, basePath))
               && !tep.isStructureAt(builder, basePath))
             return new TensorElementGenerator(source, containerGenerator);
         }

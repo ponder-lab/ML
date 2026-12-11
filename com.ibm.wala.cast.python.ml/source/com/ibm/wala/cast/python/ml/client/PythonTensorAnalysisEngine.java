@@ -2402,6 +2402,30 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
                   processInstruction(
                       def, du, localPointerKeyNode, src, sources, callGraph, pointerAnalysis);
 
+            // A component two reads or more into a result a generator models by path, such as the
+            // first sequence `tf.keras.backend.ctc_decode(...)[0][0]` reads, or a row of it
+            // (wala/ML#1468): the factory composes the reads into a path of the producer's result,
+            // so seed on that resolution, as the tuple-element read of an object with no def does
+            // above. A single read keeps its own route.
+            if (!added
+                && def instanceof PythonPropertyRead
+                && readsConstantIntegerMember(propertyRead, localPointerKeyNode, pointerAnalysis))
+              try {
+                TensorGenerator generator = getGenerator(src, builder);
+                if (generator instanceof TensorElementGenerator row)
+                  generator = row.getUnderlying();
+                if (generator instanceof DatasetTupleElementGenerator element
+                    && element.getPath().size() > 1) {
+                  sources.add(src);
+                  added = true;
+                  LOGGER.fine(
+                      () -> "Added dataflow source from a nested component read: " + describe(src));
+                }
+              } catch (IllegalArgumentException e) {
+                LOGGER.log(
+                    Level.FINE, e, () -> "Not a nested component read: " + propertyRead + ".");
+              }
+
             // An integer subscript of a component unpacked from a parameter in this node (`a, gt =
             // inputs` then `gt[i]`): the receiver's def is the constant-index read of the
             // parameter, so the parameter arm above does not see it, and the def-chain walk stops

@@ -1328,6 +1328,9 @@
         <new def="gradients" class="Ltensorflow/functions/gradients"/>
         <putfield class="LRoot" field="gradients" fieldType="LRoot" ref="x" value="gradients"/>
         <putfield class="LRoot" field="gradients" fieldType="LRoot" ref="backend" value="gradients"/>
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/ctc_decode; see the `ctc_decode` class (wala/ML#1468). -->
+        <new def="ctc_decode" class="Ltensorflow/functions/ctc_decode"/>
+        <putfield class="LRoot" field="ctc_decode" fieldType="LRoot" ref="backend" value="ctc_decode"/>
         <putfield class="LRoot" field="cast" fieldType="LRoot" ref="backend" value="cast"/>
         <putfield class="LRoot" field="equal" fieldType="LRoot" ref="backend" value="equal"/>
         <putfield class="LRoot" field="one_hot" fieldType="LRoot" ref="backend" value="one_hot"/>
@@ -2354,11 +2357,14 @@
       </class>
     </package>
     <package name="tensorflow/functions">
-      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/TensorArray. The array keeps the `dtype` it is built with, and each of its methods is an object holding the array as its `receiver`, the class-per-function shape `numpy/ndarray`'s methods use. The methods that read tensors back (`stack`, `read`, `gather`, `concat`) read the array's `dtype` into a local and allocate a tensor, which `TensorArrayRead` types with that dtype: their static shape depends on the array's size and element shape, which are not read, so the shape is unknown. The methods that fill the array (`write`, `unstack`, `scatter`) return the array itself. TensorFlow returns a new array sharing the same storage and dtype, so for the dtype the two are the same. -->
+      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/TensorArray. The array keeps the `dtype` it is built with, and each of its methods is an object holding the array as its `receiver`, the class-per-function shape `numpy/ndarray`'s methods use. The array also keeps its `size`, `dynamic_size` and `element_shape` (wala/ML#1035). The methods that read tensors back (`stack`, `read`, `gather`, `concat`) read the array's `dtype` into a local and allocate a tensor, which `TensorArrayRead` types with that dtype. `stack` also reads the array's size and element shape, and `read` its element shape, which give their shapes; `gather` and `concat` depend on their indices or on the elements' extents, so their shape is unknown. The methods that fill the array (`write`, `unstack`, `scatter`) return the array itself. TensorFlow returns a new array sharing the same storage and dtype, so for the dtype the two are the same. -->
       <class name="TensorArray" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="12" paramNames="self dtype size dynamic_size clear_after_read tensor_array_name handle flow infer_shape element_shape colocate_with_first_write_call name">
           <new def="ret" class="Ltensorflow/python/ops/tensor_array_ops/TensorArray"/>
           <putfield class="LRoot" field="dtype" fieldType="LRoot" ref="ret" value="dtype"/>
+          <putfield class="LRoot" field="size" fieldType="LRoot" ref="ret" value="size"/>
+          <putfield class="LRoot" field="dynamic_size" fieldType="LRoot" ref="ret" value="dynamic_size"/>
+          <putfield class="LRoot" field="element_shape" fieldType="LRoot" ref="ret" value="element_shape"/>
           <new def="stack_fn" class="Ltensorflow/python/ops/tensor_array_ops/TensorArray/stack"/>
           <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="stack_fn" value="ret"/>
           <putfield class="LRoot" field="stack" fieldType="LRoot" ref="ret" value="stack_fn"/>
@@ -2459,6 +2465,9 @@
         <method name="do" descriptor="()LRoot;" numArgs="2" paramNames="self name">
           <getfield class="LRoot" field="receiver" fieldType="LRoot" ref="self" def="array"/>
           <getfield class="LRoot" field="dtype" fieldType="LRoot" ref="array" def="dtype"/>
+          <getfield class="LRoot" field="size" fieldType="LRoot" ref="array" def="size"/>
+          <getfield class="LRoot" field="dynamic_size" fieldType="LRoot" ref="array" def="dynamic_size"/>
+          <getfield class="LRoot" field="element_shape" fieldType="LRoot" ref="array" def="element_shape"/>
           <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
           <return value="res"/>
         </method>
@@ -2467,6 +2476,7 @@
         <method name="do" descriptor="()LRoot;" numArgs="3" paramNames="self index name">
           <getfield class="LRoot" field="receiver" fieldType="LRoot" ref="self" def="array"/>
           <getfield class="LRoot" field="dtype" fieldType="LRoot" ref="array" def="dtype"/>
+          <getfield class="LRoot" field="element_shape" fieldType="LRoot" ref="array" def="element_shape"/>
           <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
           <return value="res"/>
         </method>
@@ -2793,6 +2803,19 @@
         <method name="do" descriptor="()LRoot;" numArgs="5" paramNames="self lengths maxlen dtype name">
           <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
           <return value="res"/>
+        </method>
+      </class>
+      <class name="ctc_decode" allocatable="true">
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/ctc_decode. Returns a pair: a list of `top_paths` decoded sequences, each an `int64` tensor of shape `(batch, decoded length)` padded with `-1`, and the `float32` log probabilities of shape `(batch, top_paths)`. Direct `<new>+<putfield>` as for `top_k`, with the `CtcDecode` generator typing each component by its path (wala/ML#1468). The list holds one sequence, the first; a greedy decode always returns one, and a beam search's further paths read nothing. -->
+        <method name="do" descriptor="()LRoot;" numArgs="6" paramNames="self y_pred input_length greedy beam_width top_paths">
+          <new def="x" class="Ltuple"/>
+          <new def="decoded" class="Llist"/>
+          <new def="sequence" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <putfield class="LRoot" field="0" fieldType="LRoot" ref="decoded" value="sequence"/>
+          <putfield class="LRoot" field="0" fieldType="LRoot" ref="x" value="decoded"/>
+          <new def="log_probabilities" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <putfield class="LRoot" field="1" fieldType="LRoot" ref="x" value="log_probabilities"/>
+          <return value="x"/>
         </method>
       </class>
       <class name="gradients" allocatable="true">
