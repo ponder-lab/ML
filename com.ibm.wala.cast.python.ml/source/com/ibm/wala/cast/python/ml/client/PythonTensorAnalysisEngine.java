@@ -5524,7 +5524,21 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       // root order decides where the evaluation first enters each dependency cycle.
       Long shuffleSeed = WorklistTypeResolver.parseCycleShuffleSeed();
       if (shuffleSeed != null) Collections.shuffle(ordered, new Random(shuffleSeed));
+
+      // A field of a comprehension-built dict is resolved beside the sources and pinned below
+      // (wala/ML#1331).
+      Map<PointsToSetVariable, DictComprehensionComponent> comprehensionFields =
+          HashMapFactory.make();
+      for (PointsToSetVariable v : dataflow) {
+        DictComprehensionComponent field = DictComprehensionComponent.ofField(v, builder, dataflow);
+        if (field != null) comprehensionFields.put(v, field);
+      }
+      Map<PointsToSetVariable, Set<TensorType>> comprehensionFieldTypes = HashMapFactory.make();
+
       for (PointsToSetVariable v : ordered) init.put(v, getTensorTypes(v, builder));
+      for (Map.Entry<PointsToSetVariable, DictComprehensionComponent> field :
+          comprehensionFields.entrySet())
+        comprehensionFieldTypes.put(field.getKey(), field.getValue().getTensorTypes(builder));
 
       // Second pass: a seed materialized early in the first pass predates the constraints
       // later roots add, and the engine's state converges monotonically across the whole
@@ -5533,6 +5547,9 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       // is evaluated, so this pass adds no keys, edges, or evaluations; it only re-reads
       // each seed's composition against the final fixpoint.
       for (PointsToSetVariable v : ordered) init.put(v, getTensorTypes(v, builder));
+      for (Map.Entry<PointsToSetVariable, DictComprehensionComponent> field :
+          comprehensionFields.entrySet())
+        comprehensionFieldTypes.put(field.getKey(), field.getValue().getTensorTypes(builder));
 
       // Seed each source's producing library beside its types (wala/ML#724). Origins ride the
       // same dataflow edges as the types, so the seeds are the only generator-side contribution;
@@ -5627,6 +5644,22 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
         // parameter: a rank-1 argument is not a subtype of a rank-2 specification, so the signature
         // rejects every call the function actually receives.
         setCalls.put(src, types);
+      }
+
+      // A field of a comprehension-built dict is pinned to its own key's re-derivation, as a key
+      // read of it is above (wala/ML#1331): the comprehension writes every key's value into every
+      // field, and a value taken from a field directly, by a `**` spread binding a keyword
+      // parameter or by a key read no generator consumes, would otherwise carry all of them. A
+      // field the re-derivation leaves without dimensions keeps today's join.
+      for (Map.Entry<PointsToSetVariable, Set<TensorType>> e : comprehensionFieldTypes.entrySet()) {
+        Set<TensorType> types = e.getValue();
+        if (types == null || types.isEmpty()) continue;
+        boolean allRanked = true;
+        for (TensorType type : types) if (type.getDims() == null) allRanked = false;
+        if (!allRanked) continue;
+        setCalls.put(e.getKey(), types);
+        init.remove(e.getKey());
+        initOrigins.remove(e.getKey());
       }
 
       // A shape-constraining consumer proves operand shapes its call alone fixes: an einsum
