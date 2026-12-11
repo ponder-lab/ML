@@ -676,6 +676,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       HashMapFactory.make();
 
   /**
+   * The starred tuple displays whose exact prefixes {@link #exactListOperationPrefixes} holds, by
+   * node and allocation site. Their prefix fields are cataloged, so a copy of one, such as a
+   * dataset's element, has them too (wala/ML#989); a concatenation's are not.
+   */
+  private final Set<Pair<CGNode, Integer>> starredDisplays = HashSetFactory.make();
+
+  /**
    * A layout a starred tuple literal may have: the value numbers, in the literal's node, of its
    * elements in order, and the arm each φ on the way to it took.
    *
@@ -3690,10 +3697,11 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         prefix = Math.min(prefix, layout.elements().size());
         length = Math.max(length, layout.elements().size());
       }
-      if (prefix > 0)
-        getBuilder()
-            .exactListOperationPrefixes
-            .put(Pair.make(node, allocation.getNewSite().getProgramCounter()), prefix);
+      if (prefix > 0) {
+        Pair<CGNode, Integer> site = Pair.make(node, allocation.getNewSite().getProgramCounter());
+        getBuilder().exactListOperationPrefixes.put(site, prefix);
+        getBuilder().starredDisplays.add(site);
+      }
       AstPointerKeyFactory factory = (AstPointerKeyFactory) getBuilder().getPointerKeyFactory();
       IClassHierarchy cha = getClassHierarchy();
       for (InstanceKey literal : getInvariantContents(symtab, du, node, literalVn))
@@ -3766,6 +3774,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         for (AstPropertyWrite write : writes)
           elements[((Number) symtab.getConstantValue(write.getMemberRef())).intValue()] =
               write.getValue();
+        // The writes name indices 0 to count - 1, but one of them may be written twice and another
+        // not at all.
+        for (Integer element : elements) if (element == null) return null;
         return List.of(new StarredLayout(List.of(elements), Map.of()));
       }
       // A starred literal writes its elements in order, a starred one under the starred marker.
@@ -9463,15 +9474,19 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
      */
     private void read(InstanceKey key) {
       if (!read.add(key)) return;
-      // A copy of a structure, such as a dataset's element, has the positions of its source.
+      // A copy of a structure, such as a dataset's element, copies only its source's cataloged
+      // fields, so it has its source's positions only when its source catalogs them, as a starred
+      // display does and a concatenation does not.
       InstanceKey source = key;
-      while (source instanceof ElementMirrorKey mirror && !mirror.isLeaf())
+      boolean copy = false;
+      while (source instanceof ElementMirrorKey mirror && !mirror.isLeaf()) {
         source = mirror.getSource();
+        copy = true;
+      }
       if (source instanceof AllocationSiteInNode asin) {
-        Integer prefix =
-            exactListOperationPrefixes.get(
-                Pair.make(asin.getNode(), asin.getSite().getProgramCounter()));
-        if (prefix != null && index < prefix) return;
+        Pair<CGNode, Integer> site = Pair.make(asin.getNode(), asin.getSite().getProgramCounter());
+        Integer prefix = exactListOperationPrefixes.get(site);
+        if (prefix != null && index < prefix && (!copy || starredDisplays.contains(site))) return;
       }
       AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
       IClassHierarchy cha = getClassHierarchy();

@@ -196,4 +196,24 @@ public class TestStarredLiteral extends AbstractTensorTest {
             Set.of(
                 TensorType.of(FLOAT_32, 5), TensorType.of(INT_32, 2), TensorType.of(FLOAT_32, 3))));
   }
+
+  /**
+   * A dataset's element whose types a concatenation builds keeps its element below the
+   * concatenation's prefix: a copy of the concatenation does not have the prefix's fields, which
+   * are not cataloged, so its subscript reads the contents there, unlike a starred display's copy.
+   *
+   * <p>TODO: Expect this to pass once a concatenation's types reach the dataset's element at all
+   * (<a href="https://github.com/wala/ML/issues/1463">wala/ML#1463</a>); today the element is no
+   * tensor, with or without the starred display's rule.
+   */
+  @Test(expected = AssertionError.class)
+  public void testConcatenatedElement()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_concatenated_element.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_32))));
+  }
 }
