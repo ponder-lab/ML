@@ -137,6 +137,7 @@ import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -665,9 +666,56 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * so in {@code (first,) + rest} element {@code i} below that length is the literal's element
    * {@code i} whatever {@code rest} holds. Recorded when the operator is visited, before its result
    * can be allocated, so a constant subscript never reads a result before its prefix is known.
+   *
+   * <p>It also holds a starred tuple literal's exact prefix, by the literal's node and allocation
+   * site, the shortest of the layouts its starred elements may give it (wala/ML#989). That is
+   * recorded while the literal's own node is visited, before the literal can reach a read
+   * elsewhere.
    */
   private final Map<Pair<CGNode, Integer>, Integer> exactListOperationPrefixes =
       HashMapFactory.make();
+
+  /**
+   * A layout a starred tuple literal may have: the value numbers, in the literal's node, of its
+   * elements in order, and the arm each φ on the way to it took.
+   *
+   * @param elements The elements' value numbers, in order.
+   * @param arms The arm taken, by the value number each φ defines.
+   */
+  private record StarredLayout(List<Integer> elements, Map<Integer, Integer> arms) {
+
+    /**
+     * This layout, reached through an arm of a φ.
+     *
+     * @param phi The value number the φ defines.
+     * @param arm The arm.
+     * @return The layout, or {@code null} when it already took another arm of that φ.
+     */
+    StarredLayout taking(int phi, int arm) {
+      Integer taken = arms.get(phi);
+      if (taken != null) return taken == arm ? this : null;
+      Map<Integer, Integer> joined = new HashMap<>(arms);
+      joined.put(phi, arm);
+      return new StarredLayout(elements, Map.copyOf(joined));
+    }
+
+    /**
+     * This layout followed by another's elements.
+     *
+     * @param next The other layout.
+     * @return The layout, or {@code null} when the two took different arms of one φ.
+     */
+    StarredLayout followedBy(StarredLayout next) {
+      Map<Integer, Integer> joined = new HashMap<>(arms);
+      for (Map.Entry<Integer, Integer> arm : next.arms().entrySet()) {
+        Integer taken = joined.putIfAbsent(arm.getKey(), arm.getValue());
+        if (taken != null && !taken.equals(arm.getValue())) return null;
+      }
+      List<Integer> all = new ArrayList<>(elements);
+      all.addAll(next.elements());
+      return new StarredLayout(List.copyOf(all), Map.copyOf(joined));
+    }
+  }
 
   /**
    * Names the array types whose arithmetic allocates a result (wala/ML#1009); see {@link
@@ -3598,6 +3646,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       if (!contentsAreInvariant(symtab, du, objectVn)) return false;
       IField contents = resolveRootField(getClassHierarchy(), LIST_OPERATION_CONTENTS_FIELD);
       if (contents == null) return false;
+      processStarredLayouts(objectVn);
       int valueVn = instruction.getValue();
       PointerKey valueKey = getPointerKeyForLocal(valueVn);
       for (InstanceKey literal : getInvariantContents(symtab, du, node, objectVn)) {
@@ -3612,6 +3661,135 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         else system.newSideEffect(operator, valueKey);
       }
       return true;
+    }
+
+    /** The starred literals of this node whose layouts have been processed. */
+    private final Set<Integer> starredLayoutsProcessed = HashSetFactory.make();
+
+    /**
+     * Gives a starred tuple literal the positions its layouts fix (wala/ML#989). When each starred
+     * element unpacks a tuple literal, or a choice among tuple literals, of this node, every layout
+     * the literal may have is known. Each layout's element at an index flows into the literal's
+     * numbered field there, cataloged so a copy of the literal, such as a dataset's element, copies
+     * it too. An index below the shortest layout names the same element of each and is registered
+     * as an exact prefix, so a constant subscript below it reads the field alone, not the
+     * order-free contents. The contents stay, so the literal's length is still unknown to an arity
+     * reader. A list is left alone: its positions move after construction.
+     *
+     * @param literalVn The starred literal's value number.
+     */
+    private void processStarredLayouts(int literalVn) {
+      if (!starredLayoutsProcessed.add(literalVn)) return;
+      SymbolTable symtab = ir.getSymbolTable();
+      if (!(du.getDef(literalVn) instanceof SSANewInstruction allocation)) return;
+      List<StarredLayout> layouts = layouts(symtab, du, literalVn, 0);
+      if (layouts == null || layouts.isEmpty()) return;
+      int prefix = Integer.MAX_VALUE;
+      int length = 0;
+      for (StarredLayout layout : layouts) {
+        prefix = Math.min(prefix, layout.elements().size());
+        length = Math.max(length, layout.elements().size());
+      }
+      if (prefix > 0)
+        getBuilder()
+            .exactListOperationPrefixes
+            .put(Pair.make(node, allocation.getNewSite().getProgramCounter()), prefix);
+      AstPointerKeyFactory factory = (AstPointerKeyFactory) getBuilder().getPointerKeyFactory();
+      IClassHierarchy cha = getClassHierarchy();
+      for (InstanceKey literal : getInvariantContents(symtab, du, node, literalVn))
+        for (int i = 0; i < length; i++) {
+          IField field = resolveRootField(cha, Integer.toString(i));
+          if (field == null) continue;
+          PointerKey target = factory.getPointerKeyForInstanceField(literal, field);
+          system.newConstraint(
+              factory.getPointerKeyForObjectCatalog(literal),
+              getBuilder().getInstanceKeyForConstant(PythonLanguage.Python.getConstantType(i), i));
+          Set<Integer> elements = HashSetFactory.make();
+          for (StarredLayout layout : layouts)
+            if (i < layout.elements().size()) elements.add(layout.elements().get(i));
+          for (int element : elements) {
+            PointerKey elementKey = getPointerKeyForLocal(element);
+            if (contentsAreInvariant(symtab, du, element) || system.isImplicit(elementKey))
+              for (InstanceKey value : getInvariantContents(symtab, du, node, element))
+                system.newConstraint(target, value);
+            else system.newConstraint(target, assignOperator, elementKey);
+          }
+        }
+    }
+
+    /** The deepest nesting of literals and choices {@link #layouts} follows. */
+    private static final int MAX_LAYOUT_DEPTH = 4;
+
+    /** The most layouts {@link #layouts} keeps for one value. */
+    private static final int MAX_LAYOUTS = 16;
+
+    /**
+     * The layouts a value may have: one for a tuple literal of this node, one per combination of
+     * its starred elements' layouts for a starred tuple literal, and the union of its arms' for a
+     * φ, each with the arm it took. A tuple's elements are fixed once it is built, and its
+     * construction writes, in the order the translator emits them, are its elements' order.
+     *
+     * @param symtab The symbol table.
+     * @param du The def-use information.
+     * @param vn The value number.
+     * @param depth The nesting reached.
+     * @return The layouts, or {@code null} when the value is anything else, or the layouts exceed
+     *     {@link #MAX_LAYOUT_DEPTH} or {@link #MAX_LAYOUTS}.
+     */
+    private static List<StarredLayout> layouts(SymbolTable symtab, DefUse du, int vn, int depth) {
+      if (vn <= 0 || depth > MAX_LAYOUT_DEPTH || symtab.isConstant(vn)) return null;
+      SSAInstruction def = du.getDef(vn);
+      if (def instanceof SSAPhiInstruction phi) {
+        List<StarredLayout> ret = new ArrayList<>();
+        for (int i = 0; i < phi.getNumberOfUses(); i++) {
+          List<StarredLayout> arm = layouts(symtab, du, phi.getUse(i), depth + 1);
+          if (arm == null) return null;
+          for (StarredLayout layout : arm) {
+            StarredLayout taken = layout.taking(phi.getDef(), i);
+            if (taken != null) ret.add(taken);
+          }
+          if (ret.size() > MAX_LAYOUTS) return null;
+        }
+        return ret;
+      }
+      if (!(def instanceof SSANewInstruction allocation)
+          || !allocation.getNewSite().getDeclaredType().equals(PythonTypes.tuple)) return null;
+      List<AstPropertyWrite> writes = new ArrayList<>();
+      for (Iterator<SSAInstruction> uses = du.getUses(vn); uses.hasNext(); )
+        if (uses.next() instanceof AstPropertyWrite write && write.getObjectRef() == vn)
+          writes.add(write);
+      writes.sort(Comparator.comparingInt(SSAInstruction::iIndex));
+      // A literal with no star names its elements by their indices.
+      int count = tupleElementCount(symtab, du, vn);
+      if (count >= 0) {
+        Integer[] elements = new Integer[count];
+        for (AstPropertyWrite write : writes)
+          elements[((Number) symtab.getConstantValue(write.getMemberRef())).intValue()] =
+              write.getValue();
+        return List.of(new StarredLayout(List.of(elements), Map.of()));
+      }
+      // A starred literal writes its elements in order, a starred one under the starred marker.
+      List<StarredLayout> ret = List.of(new StarredLayout(List.of(), Map.of()));
+      for (AstPropertyWrite write : writes) {
+        if (!symtab.isConstant(write.getMemberRef())) return null;
+        Object member = symtab.getConstantValue(write.getMemberRef());
+        List<StarredLayout> parts;
+        if (LIST_OPERATION_CONTENTS_FIELD.equals(member))
+          parts = List.of(new StarredLayout(List.of(write.getValue()), Map.of()));
+        else if (PythonCAstToIRTranslator.STARRED_ARGUMENT_MARKER.equals(member)) {
+          parts = layouts(symtab, du, write.getValue(), depth + 1);
+          if (parts == null) return null;
+        } else return null;
+        List<StarredLayout> next = new ArrayList<>();
+        for (StarredLayout head : ret)
+          for (StarredLayout part : parts) {
+            StarredLayout joined = head.followedBy(part);
+            if (joined != null) next.add(joined);
+          }
+        if (next.size() > MAX_LAYOUTS) return null;
+        ret = next;
+      }
+      return ret;
     }
 
     @Override
@@ -9285,7 +9463,11 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
      */
     private void read(InstanceKey key) {
       if (!read.add(key)) return;
-      if (key instanceof AllocationSiteInNode asin) {
+      // A copy of a structure, such as a dataset's element, has the positions of its source.
+      InstanceKey source = key;
+      while (source instanceof ElementMirrorKey mirror && !mirror.isLeaf())
+        source = mirror.getSource();
+      if (source instanceof AllocationSiteInNode asin) {
         Integer prefix =
             exactListOperationPrefixes.get(
                 Pair.make(asin.getNode(), asin.getSite().getProgramCounter()));

@@ -95,4 +95,105 @@ public class TestStarredLiteral extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TensorType.of(FLOAT_32, 4), TensorType.of(FLOAT_64, 2, 4))));
   }
+
+  /**
+   * A starred tuple literal of known length gives the display exact positions: {@code (t,
+   * *pair)[1]} reads {@code pair}'s first element alone, not every element of the display.
+   */
+  @Test
+  public void testKnownStarredTuple() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_starred_tuple_known.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_32, 2))));
+  }
+
+  /**
+   * A position after a call and before a starred choice between two tuples of one length holds each
+   * tuple's element there, whichever the branch picks.
+   */
+  @Test
+  public void testStarredTupleChoice()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_starred_tuple_choice.py",
+        "consume_second",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_32, 2), TensorType.of(INT_32, 4))));
+  }
+
+  /**
+   * The element after a starred choice between two tuples of one length has a known position too,
+   * so its order among the display's writes, past the call, is kept.
+   */
+  @Test
+  public void testStarredTupleChoiceLast()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_starred_tuple_choice.py",
+        "consume_last",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_64, 7))));
+  }
+
+  /**
+   * A dataset's element types built by starred tuples under two flags read exactly at the positions
+   * the shortest build fixes: the second element is the declared {@code int32}.
+   */
+  @Test
+  public void testStarredTupleFlags() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_starred_tuple_flags.py",
+        "consume_chars",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_32, 3))));
+  }
+
+  /** The third element of the same dataset is the declared {@code int64} alone. */
+  @Test
+  public void testStarredTupleFlagsThird()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_starred_tuple_flags.py",
+        "consume_lengths",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_64))));
+  }
+
+  /**
+   * A starred list display gets no exact positions, since a list's positions can move after it is
+   * built: {@code items[0]} reads the display's elements together, though at run time it is the
+   * unpacked tuple's {@code (2,)}.
+   */
+  @Test
+  public void testStarredListKeepsJoin()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_starred_list.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 2), TensorType.of(INT_32, 3))));
+  }
+
+  /** Iterating a starred tuple literal of known length still yields every element. */
+  @Test
+  public void testKnownStarredTupleIteration()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_starred_tuple_iteration.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(FLOAT_32, 5), TensorType.of(INT_32, 2), TensorType.of(FLOAT_32, 3))));
+  }
 }
