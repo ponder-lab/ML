@@ -1,5 +1,6 @@
 package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
 
+import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
 import com.ibm.wala.util.CancelException;
 import java.io.IOException;
@@ -51,5 +52,50 @@ public class TestDictObjectKeys extends AbstractTensorTest {
   @Test
   public void testDictCopy() throws ClassHierarchyException, CancelException, IOException {
     test("tf2_test_dict_object_key_copy.py", "consume", 1, 1, Map.of(2, Set.of(TENSOR_2_FLOAT32)));
+  }
+
+  /**
+   * The values of a dictionary unpacked into names: each name may be any value, since the order of
+   * the dictionary's keys is not modeled, and {@code values()} keeps them without positions.
+   */
+  @Test
+  public void testValuesUnpacked() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dict_values_unpacked.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_FLOAT32, TensorType.of(INT_32, 3))));
+  }
+
+  /**
+   * A dictionary built from pairs whose keys are integers computed at run time keeps each value
+   * where a read by any constant key finds it (<a
+   * href="https://github.com/wala/ML/issues/1397">wala/ML#1397</a>), as a subscript store by such a
+   * key does.
+   */
+  @Test
+  public void testComputedKeysRead() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dict_computed_keys_read.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_FLOAT32)));
+  }
+
+  /**
+   * A copy of a dictionary stored into under an integer key computed at run time keeps the value
+   * where a read by any constant key finds it, as the original does (<a
+   * href="https://github.com/wala/ML/issues/1397">wala/ML#1397</a>).
+   */
+  @Test
+  public void testComputedKeyCopied() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dict_computed_key_copied.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_FLOAT32)));
   }
 }

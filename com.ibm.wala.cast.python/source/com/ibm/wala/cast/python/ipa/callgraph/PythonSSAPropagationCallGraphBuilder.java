@@ -4768,9 +4768,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
           else
             // A key that is any other object, such as a class, holds its value where a subscript
             // store by that key puts it (wala/ML#1431).
-            for (Iterator<PointerKey> slots =
-                    factory.getPointerKeysForReflectedFieldWrite(dict, key);
-                slots.hasNext(); ) getSystem().newConstraint(slots.next(), assignOperator, value);
+            for (PointerKey slot : reflectedWriteKeys(dict, key))
+              getSystem().newConstraint(slot, assignOperator, value);
           break;
         case RECEIVER:
           copyDictInto(key, dict, pc);
@@ -8609,13 +8608,15 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     }
 
     /**
-     * {@code d.values()}: a list, allocated at the call, holding every value of {@code d} at its
-     * one position, whatever kind of object its key is (wala/ML#1431).
+     * {@code d.values()}: a list, allocated at the call, holding every value of {@code d}, whatever
+     * kind of object its key is (wala/ML#1431). The values are kept without positions, under the
+     * order-free operation contents, since the order of a dictionary's keys is not modeled: every
+     * index, every unpacked name and iteration read them all, and the list's length is unknown.
      */
     private void values(InstanceKey receiver) {
       AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
-      IField zero = resolveRootField(getClassHierarchy(), "0");
-      if (zero == null) return;
+      IField contents = resolveRootField(getClassHierarchy(), LIST_OPERATION_CONTENTS_FIELD);
+      if (contents == null) return;
       InstanceKey list =
           getInstanceKeyForAllocation(node, TypedSiteReference.at(pc, PythonTypes.list));
       if (list == null) return;
@@ -8623,11 +8624,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       getSystem()
           .newConstraint(
               factory.getPointerKeyForObjectCatalog(list),
-              getInstanceKeyForConstant(PythonLanguage.Python.getConstantType(0), 0));
+              getInstanceKeyForConstant(
+                  PythonLanguage.Python.getConstantType(LIST_OPERATION_CONTENTS_FIELD),
+                  LIST_OPERATION_CONTENTS_FIELD));
       getSystem()
           .newSideEffect(
               new DictValueCopyOperator(
-                  receiver, factory.getPointerKeyForInstanceField(list, zero)),
+                  receiver, factory.getPointerKeyForInstanceField(list, contents)),
               factory.getPointerKeyForObjectCatalog(receiver));
     }
 
@@ -8999,10 +9002,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
                 if (nameKey instanceof ConstantKey) return;
                 // A key that is any other object, such as a class, is read and written where a
                 // subscript by that key reads and stores (wala/ML#1431).
-                List<PointerKey> targets = new ArrayList<>();
-                factory
-                    .getPointerKeysForReflectedFieldWrite(to, nameKey)
-                    .forEachRemaining(targets::add);
+                List<PointerKey> targets = reflectedWriteKeys(to, nameKey);
                 for (Iterator<PointerKey> sources =
                         factory.getPointerKeysForReflectedFieldRead(from, nameKey);
                     sources.hasNext(); ) {
@@ -9183,6 +9183,30 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       if (DICT_ATTRIBUTES.contains(string) || string.startsWith("__")) return null;
     } else if (!(name instanceof Number)) return null;
     return getUnreadKeyStoresKey(I);
+  }
+
+  /**
+   * The fields a subscript store into a dictionary by a key that is no constant writes, as the
+   * constraint visitor's reflected write gives them (wala/ML#1431): the field the heap model maps
+   * the key to, and, for a scalar whose value is unknown, such as a computed string, also the
+   * {@value #DICT_UNREAD_KEY_STORES_FIELD} a read by any constant key reads (wala/ML#1397).
+   *
+   * @param dict The dictionary.
+   * @param key The key.
+   * @return The fields.
+   */
+  private List<PointerKey> reflectedWriteKeys(InstanceKey dict, InstanceKey key) {
+    List<PointerKey> ret = new ArrayList<>();
+    ((AstPointerKeyFactory) getPointerKeyFactory())
+        .getPointerKeysForReflectedFieldWrite(dict, key)
+        .forEachRemaining(ret::add);
+    if (key instanceof ConcreteTypeKey
+        && !(key instanceof ConstantKey)
+        && scalarTypeOf(key) != null) {
+      PointerKey unread = getUnreadKeyStoresKey(dict);
+      if (unread != null) ret.add(unread);
+    }
+    return ret;
   }
 
   /**
