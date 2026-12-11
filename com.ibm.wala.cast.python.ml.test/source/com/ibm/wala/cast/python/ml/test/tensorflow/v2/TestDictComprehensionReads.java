@@ -219,7 +219,11 @@ public class TestDictComprehensionReads extends AbstractTensorTest {
 
   /**
    * A source whose keys are computed at run time has no known component at the key, which leaves
-   * nothing to bind, so the read falls back.
+   * nothing to bind, so the read falls back to the ordinary read. That read takes every value the
+   * source may hold under the key, which the analysis cannot tell apart (<a
+   * href="https://github.com/wala/ML/issues/1431">wala/ML#1431</a>): the sliced {@code "ids"}
+   * beside the sliced {@code "audios"}, though only the latter reaches the sink at run time. The
+   * slice of the two reads their shapes and dtypes apart, so it pairs them every way.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -229,7 +233,18 @@ public class TestDictComprehensionReads extends AbstractTensorTest {
   @Test
   public void testUnknownKeysFallBack()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    test(FIXTURE, "unknown_keys_sink", 1, 1, Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE)));
+    test(
+        FIXTURE,
+        "unknown_keys_sink",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                AUDIOS_SLICED,
+                TensorType.of(INT_32, 1, 3, 1),
+                TensorType.of(FLOAT_32, 1, 1),
+                TensorType.of(INT_32, 1, 1))));
   }
 
   /**

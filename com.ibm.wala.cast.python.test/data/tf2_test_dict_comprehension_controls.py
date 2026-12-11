@@ -230,6 +230,9 @@ for batch in records:
     shared(batch)
     two_callers(batch)
 
-unknown_keys(["audios"], [tf.ones((2, 3), dtype=tf.float32)])
+unknown_keys(
+    ["audios", "ids"],
+    [tf.ones((2, 3), dtype=tf.float32), tf.zeros((2,), dtype=tf.int32)],
+)
 zipped_keys(["audios"], [tf.ones((2, 3), dtype=tf.float32)])
 keywords(audios=tf.ones((2, 3), dtype=tf.float32))

@@ -3169,6 +3169,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         if (positional == 3) argument = inst.getUse(2);
       } else if ("items".equals(member) && positional == 1) kind = DictMethodOperator.Kind.ITEMS;
       else if ("copy".equals(member) && positional == 1) kind = DictMethodOperator.Kind.COPY;
+      else if ("values".equals(member) && positional == 1) kind = DictMethodOperator.Kind.VALUES;
       else if ("update".equals(member) && positional == 2) {
         kind = DictMethodOperator.Kind.UPDATE;
         argument = inst.getUse(1);
@@ -4689,7 +4690,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         processRoundResult(caller, call, constParams);
       if (target.getMethod().getDeclaringClass().getReference().equals(SUM_BUILTIN))
         processSumResult(caller, call, constParams);
-      if (target.getMethod().getDeclaringClass().getReference().equals(DICT_BUILTIN))
+      TypeReference targetClass = target.getMethod().getDeclaringClass().getReference();
+      if (targetClass.equals(DICT_BUILTIN) || targetClass.equals(ORDERED_DICT_FUNCTION))
         processDictResult(caller, call, constParams);
     }
   }
@@ -4728,6 +4730,14 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   private static final TypeReference DICT_BUILTIN =
       TypeReference.findOrCreate(
           PythonTypes.pythonLoader, TypeName.findOrCreate("Lwala/builtin/dict"));
+
+  /**
+   * {@code collections.OrderedDict}, which builds a dictionary from its arguments as {@code dict}
+   * does, so its calls get the same result (wala/ML#1431).
+   */
+  private static final TypeReference ORDERED_DICT_FUNCTION =
+      TypeReference.findOrCreate(
+          PythonTypes.pythonLoader, TypeName.findOrCreate("Lcollections/functions/OrderedDict"));
 
   /**
    * Supplies the result of a {@code dict} builtin call (<a
@@ -4935,13 +4945,20 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         case KEY:
           IField name = namedField(key);
           IField second = resolveRootField(cha, "1");
-          if (name == null || second == null) break;
+          // Another constant, such as True or None, names no field (wala/ML#1222); the reflected
+          // write would store under the string the constant prints as.
+          if (second == null || (name == null && key instanceof ConstantKey)) break;
           getSystem().newConstraint(factory.getPointerKeyForObjectCatalog(dict), key);
-          getSystem()
-              .newConstraint(
-                  factory.getPointerKeyForInstanceField(dict, name),
-                  assignOperator,
-                  factory.getPointerKeyForInstanceField(subject, second));
+          PointerKey value = factory.getPointerKeyForInstanceField(subject, second);
+          if (name != null)
+            getSystem()
+                .newConstraint(
+                    factory.getPointerKeyForInstanceField(dict, name), assignOperator, value);
+          else
+            // A key that is any other object, such as a class, holds its value where a subscript
+            // store by that key puts it (wala/ML#1431).
+            for (PointerKey slot : reflectedWriteKeys(dict, key))
+              getSystem().newConstraint(slot, assignOperator, value);
           break;
         case RECEIVER:
           copyDictInto(key, dict, pc);
@@ -8652,6 +8669,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     public enum Kind {
       FIELD,
       ITEMS,
+      VALUES,
       UPDATE,
       COPY
     }
@@ -8711,6 +8729,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
           case ITEMS -> items(receiver);
           case UPDATE -> update(receiver);
           case COPY -> copy(receiver);
+          case VALUES -> values(receiver);
         }
       }
     }
@@ -8772,8 +8791,35 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
               factory.getPointerKeyForObjectCatalog(receiver));
       getSystem()
           .newSideEffect(
-              new ElementCopyOperator(
-                  receiver, factory.getPointerKeyForInstanceField(tuple, one), pc),
+              new DictValueCopyOperator(
+                  receiver, factory.getPointerKeyForInstanceField(tuple, one)),
+              factory.getPointerKeyForObjectCatalog(receiver));
+    }
+
+    /**
+     * {@code d.values()}: a list, allocated at the call, holding every value of {@code d}, whatever
+     * kind of object its key is (wala/ML#1431). The values are kept without positions, under the
+     * order-free operation contents, since the order of a dictionary's keys is not modeled: every
+     * index, every unpacked name and iteration read them all, and the list's length is unknown.
+     */
+    private void values(InstanceKey receiver) {
+      AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
+      IField contents = resolveRootField(getClassHierarchy(), LIST_OPERATION_CONTENTS_FIELD);
+      if (contents == null) return;
+      InstanceKey list =
+          getInstanceKeyForAllocation(node, TypedSiteReference.at(pc, PythonTypes.list));
+      if (list == null) return;
+      getSystem().newConstraint(resultKey, list);
+      getSystem()
+          .newConstraint(
+              factory.getPointerKeyForObjectCatalog(list),
+              getInstanceKeyForConstant(
+                  PythonLanguage.Python.getConstantType(LIST_OPERATION_CONTENTS_FIELD),
+                  LIST_OPERATION_CONTENTS_FIELD));
+      getSystem()
+          .newSideEffect(
+              new DictValueCopyOperator(
+                  receiver, factory.getPointerKeyForInstanceField(list, contents)),
               factory.getPointerKeyForObjectCatalog(receiver));
     }
 
@@ -9129,16 +9175,30 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
           .foreach(
               c -> {
                 InstanceKey nameKey = getSystem().getInstanceKey(c);
-                if (!(nameKey instanceof ConstantKey<?> constant)) return;
-                Object value = constant.getValue();
-                if (!(value instanceof String) && !(value instanceof Number)) return;
-                IField f = resolveRootField(cha, value.toString());
-                if (f == null) return;
-                getSystem()
-                    .newConstraint(
-                        factory.getPointerKeyForInstanceField(to, f),
-                        assignOperator,
-                        factory.getPointerKeyForInstanceField(from, f));
+                if (nameKey instanceof ConstantKey<?> constant
+                    && (constant.getValue() instanceof String
+                        || constant.getValue() instanceof Number)) {
+                  IField f = resolveRootField(cha, constant.getValue().toString());
+                  if (f == null) return;
+                  getSystem()
+                      .newConstraint(
+                          factory.getPointerKeyForInstanceField(to, f),
+                          assignOperator,
+                          factory.getPointerKeyForInstanceField(from, f));
+                  return;
+                }
+                // Another constant, such as True or None, names no field.
+                if (nameKey instanceof ConstantKey) return;
+                // A key that is any other object, such as a class, is read and written where a
+                // subscript by that key reads and stores (wala/ML#1431).
+                List<PointerKey> targets = reflectedWriteKeys(to, nameKey);
+                for (Iterator<PointerKey> sources =
+                        factory.getPointerKeysForReflectedFieldRead(from, nameKey);
+                    sources.hasNext(); ) {
+                  PointerKey source = sources.next();
+                  for (PointerKey target : targets)
+                    getSystem().newConstraint(target, assignOperator, source);
+                }
               });
       return NOT_CHANGED;
     }
@@ -9312,6 +9372,30 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       if (DICT_ATTRIBUTES.contains(string) || string.startsWith("__")) return null;
     } else if (!(name instanceof Number)) return null;
     return getUnreadKeyStoresKey(I);
+  }
+
+  /**
+   * The fields a subscript store into a dictionary by a key that is no constant writes, as the
+   * constraint visitor's reflected write gives them (wala/ML#1431): the field the heap model maps
+   * the key to, and, for a scalar whose value is unknown, such as a computed string, also the
+   * {@value #DICT_UNREAD_KEY_STORES_FIELD} a read by any constant key reads (wala/ML#1397).
+   *
+   * @param dict The dictionary.
+   * @param key The key.
+   * @return The fields.
+   */
+  private List<PointerKey> reflectedWriteKeys(InstanceKey dict, InstanceKey key) {
+    List<PointerKey> ret = new ArrayList<>();
+    ((AstPointerKeyFactory) getPointerKeyFactory())
+        .getPointerKeysForReflectedFieldWrite(dict, key)
+        .forEachRemaining(ret::add);
+    if (key instanceof ConcreteTypeKey
+        && !(key instanceof ConstantKey)
+        && scalarTypeOf(key) != null) {
+      PointerKey unread = getUnreadKeyStoresKey(dict);
+      if (unread != null) ret.add(unread);
+    }
+    return ret;
   }
 
   /**
@@ -11150,6 +11234,72 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
           if (f != null && method != null)
             getSystem().newConstraint(factory.getPointerKeyForInstanceField(array, f), method);
         });
+  }
+
+  /**
+   * Flows every value of a dictionary into a target as the dictionary's catalog names its keys, as
+   * {@code d.items()}'s second component and {@code d.values()} hold them (wala/ML#1431). A key
+   * that is a string or number constant names its value's field, as an element copy reads it. A key
+   * that is any other object, such as a class, names its value through the reflected read that a
+   * subscript by that key makes, so a value stored under a class is copied too. Equal for the same
+   * (dictionary, target) pair, so the propagation system keeps one.
+   */
+  private final class DictValueCopyOperator extends UnaryOperator<PointsToSetVariable> {
+    private final InstanceKey dict;
+    private final PointerKey target;
+
+    private DictValueCopyOperator(InstanceKey dict, PointerKey target) {
+      this.dict = dict;
+      this.target = target;
+    }
+
+    @Override
+    public byte evaluate(PointsToSetVariable l, PointsToSetVariable catalog) {
+      if (catalog.getValue() == null) return NOT_CHANGED;
+      AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
+      IClassHierarchy cha = getClassHierarchy();
+      catalog
+          .getValue()
+          .foreach(
+              c -> {
+                InstanceKey key = getSystem().getInstanceKey(c);
+                if (key instanceof ConstantKey<?> constant
+                    && (constant.getValue() instanceof String
+                        || constant.getValue() instanceof Number)) {
+                  IField f = resolveRootField(cha, constant.getValue().toString());
+                  if (f != null)
+                    getSystem()
+                        .newConstraint(
+                            target, assignOperator, factory.getPointerKeyForInstanceField(dict, f));
+                  return;
+                }
+                // Another constant, such as True or None, names no field, as an element copy reads
+                // it; the reflected read would take the field of the string the constant prints as.
+                if (key instanceof ConstantKey) return;
+                for (Iterator<PointerKey> fields =
+                        factory.getPointerKeysForReflectedFieldRead(dict, key);
+                    fields.hasNext(); )
+                  getSystem().newConstraint(target, assignOperator, fields.next());
+              });
+      return NOT_CHANGED;
+    }
+
+    @Override
+    public int hashCode() {
+      return dict.hashCode() * 31 + target.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof DictValueCopyOperator other
+          && dict.equals(other.dict)
+          && target.equals(other.target);
+    }
+
+    @Override
+    public String toString() {
+      return "values of " + dict + " into " + target;
+    }
   }
 
   /**
