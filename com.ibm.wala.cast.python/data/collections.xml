@@ -8,6 +8,8 @@
         <new def="x" class="Lcollections"/>
         <new def="namedtuple" class="Lcollections/functions/namedtuple"/>
         <putfield class="LRoot" field="namedtuple" fieldType="LRoot" ref="x" value="namedtuple"/>
+        <new def="OrderedDict" class="Lcollections/functions/OrderedDict"/>
+        <putfield class="LRoot" field="OrderedDict" fieldType="LRoot" ref="x" value="OrderedDict"/>
         <return value="x"/>
       </method>
     </class>
@@ -19,6 +21,13 @@
           <new def="type" class="Lcollections/namedtuple"/>
           <putfield class="LRoot" field="_fields" fieldType="LRoot" ref="type" value="field_names"/>
           <return value="type"/>
+        </method>
+      </class>
+      <!-- https://docs.python.org/3/library/collections.html#collections.OrderedDict -->
+      <!-- `OrderedDict(items)` builds a dictionary from its arguments as `dict` does. Its body returns nothing: the call builder supplies the result where the call is, as for `dict` (`PythonSSAPropagationCallGraphBuilder.processDictResult`, wala/ML#1431). -->
+      <class name="OrderedDict" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="2" paramNames="self items">
+          <return/>
         </method>
       </class>
     </package>
