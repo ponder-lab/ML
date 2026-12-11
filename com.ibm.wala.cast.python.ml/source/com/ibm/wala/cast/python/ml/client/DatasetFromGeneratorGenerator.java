@@ -415,10 +415,12 @@ public class DatasetFromGeneratorGenerator extends DatasetGenerator
               if (f != null) {
                 PointerKey pk = builder.getPointerKeyForInstanceField(asin, f);
                 if (pk == null) continue; // No key for the None constant's fields (wala/ML#964).
-                ret.addAll(
-                    this.getDTypesFromDTypeArgument(
-                        builder,
-                        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk))));
+                OrdinalSet<InstanceKey> entry =
+                    excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
+                // An entry whose value the analysis does not know is a dtype it cannot read, not
+                // a missing one (wala/ML#989).
+                if (entry == null || entry.isEmpty()) ret.add(DType.UNKNOWN);
+                else ret.addAll(this.getDTypesFromDTypeArgument(builder, entry));
               }
             }
           }
@@ -458,10 +460,12 @@ public class DatasetFromGeneratorGenerator extends DatasetGenerator
               if (f != null) {
                 PointerKey pk = builder.getPointerKeyForInstanceField(asin, f);
                 if (pk == null) continue; // No key for the None constant's fields (wala/ML#964).
-                ret.addAll(
-                    this.getDTypesFromDTypeArgument(
-                        builder,
-                        excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk))));
+                OrdinalSet<InstanceKey> entry =
+                    excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
+                // An entry whose value the analysis does not know is a dtype it cannot read, not
+                // a missing one (wala/ML#989).
+                if (entry == null || entry.isEmpty()) ret.add(DType.UNKNOWN);
+                else ret.addAll(this.getDTypesFromDTypeArgument(builder, entry));
               }
             }
           }
