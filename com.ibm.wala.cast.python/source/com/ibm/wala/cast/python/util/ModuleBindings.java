@@ -30,13 +30,15 @@ import java.util.WeakHashMap;
 public final class ModuleBindings {
 
   /**
-   * The builtins through which a program may read an attribute by a name it computes, or a module's
-   * whole namespace, whether read by name or as a member, such as {@code builtins.getattr}: {@code
-   * getattr}, {@code vars}, {@code globals}, and {@code locals}, a module's namespace at its top
-   * level. None is modeled, so a call of one reaches nothing the analysis sees.
+   * The functions through which a program may read an attribute by a name it computes, or a
+   * module's whole namespace, whether read by name or as a member, such as {@code builtins.getattr}
+   * or {@code operator.attrgetter}: the builtins {@code getattr}, {@code vars}, {@code globals},
+   * {@code locals} (a module's namespace at its top level), {@code eval} and {@code exec}, and the
+   * library functions {@code attrgetter} and {@code getmembers}. None is modeled, so a call of one
+   * reaches nothing the analysis sees.
    */
   private static final Set<String> DYNAMIC_READ_FUNCTIONS =
-      Set.of("getattr", "vars", "globals", "locals");
+      Set.of("getattr", "vars", "globals", "locals", "eval", "exec", "attrgetter", "getmembers");
 
   /** The members whose read gives an object's whole namespace, or reads by a computed name. */
   private static final Set<String> DYNAMIC_READ_MEMBERS = Set.of("__dict__", "__getattribute__");
