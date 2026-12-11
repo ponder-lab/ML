@@ -520,11 +520,10 @@ final class DTypeGuards {
     if (object instanceof ConstantKey<?> constant) {
       Object value = constant.getValue();
       if (value == null || value instanceof String) return false;
-      if (value instanceof Float || value instanceof Double) return dtype == DType.FLOAT32;
-      if (value instanceof Integer || value instanceof Long) return dtype == DType.INT32;
-      // A bool converts to a bool tensor, as the dtype reads of a constant take it (wala/ML#1453).
-      if (value instanceof Boolean) return dtype == DType.BOOL;
-      return true;
+      // A number or bool converts as the dtype reads of a constant take it (wala/ML#1453,
+      // wala/ML#1459).
+      DType converted = PythonScalarDTypes.literalDType(value);
+      return converted == null || dtype == converted;
     }
     if (object instanceof AllocationSiteInNode allocation) {
       if (DTYPELESS.contains(allocation.concreteType().getReference())) return false;
