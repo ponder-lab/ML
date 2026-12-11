@@ -10,9 +10,11 @@ import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointerAnalysis;
 import com.ibm.wala.ipa.callgraph.propagation.PropagationCallGraphBuilder;
 import com.ibm.wala.ssa.IR;
+import com.ibm.wala.ssa.SSAAbstractInvokeInstruction;
 import com.ibm.wala.ssa.SSAInstruction;
 import com.ibm.wala.ssa.SSAPutInstruction;
 import com.ibm.wala.ssa.SymbolTable;
+import com.ibm.wala.types.MethodReference;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Map;
@@ -29,10 +31,12 @@ public final class ModuleBindings {
 
   /**
    * The builtins through which a program may read an attribute by a name it computes, or a module's
-   * whole namespace, whether read by name or as a member, such as {@code builtins.getattr}. None is
-   * modeled, so a call of one reaches nothing the analysis sees.
+   * whole namespace, whether read by name or as a member, such as {@code builtins.getattr}: {@code
+   * getattr}, {@code vars}, {@code globals}, and {@code locals}, a module's namespace at its top
+   * level. None is modeled, so a call of one reaches nothing the analysis sees.
    */
-  private static final Set<String> DYNAMIC_READ_FUNCTIONS = Set.of("getattr", "vars", "globals");
+  private static final Set<String> DYNAMIC_READ_FUNCTIONS =
+      Set.of("getattr", "vars", "globals", "locals");
 
   /** The members whose read gives an object's whole namespace, or reads by a computed name. */
   private static final Set<String> DYNAMIC_READ_MEMBERS = Set.of("__dict__", "__getattribute__");
@@ -81,9 +85,9 @@ public final class ModuleBindings {
    * binds is visible beyond the module's body. Any read of an attribute of that name counts,
    * whatever its receiver. Any read that may name an attribute it computes counts for every name: a
    * read by a computed member whose receiver may be a module object, a read of {@code __dict__} or
-   * {@code __getattribute__}, and any use of {@code getattr}, {@code vars} or {@code globals}. A
-   * computed-member read whose receiver has an empty points-to set counts for no name, since the
-   * analysis does not know the receiver may be a module object.
+   * {@code __getattribute__}, and any use of one of {@link #DYNAMIC_READ_FUNCTIONS}, in a function
+   * or at a module's top level. A computed-member read whose receiver has an empty points-to set
+   * counts for no name, since the analysis does not know the receiver may be a module object.
    *
    * @param builder The builder, whose call graph and pointer analysis are complete.
    * @param binding A module binding, as {@link #isModuleBinding} recognizes it.
@@ -139,10 +143,28 @@ public final class ModuleBindings {
         } else if (instruction instanceof AstLexicalRead lexical) {
           for (Access access : lexical.getAccesses())
             if (DYNAMIC_READ_FUNCTIONS.contains(access.variableName())) any = true;
-        }
+        } else if (instruction instanceof SSAAbstractInvokeInstruction invoke
+            && invoke.hasDef()
+            && isDynamicReadImport(invoke)
+            && node.getDU().getNumberOfUses(invoke.getDef()) > 0) any = true;
     }
     READ_NAMES.put(builder, Collections.unmodifiableSet(names));
     READS_ANY.put(builder, any);
+  }
+
+  /**
+   * Whether an invoke is a module body's import of one of {@link #DYNAMIC_READ_FUNCTIONS}. A
+   * module's body holds each builtin as a value its prelude imports, and uses that value where the
+   * body names the builtin, with no global or lexical read.
+   *
+   * @param invoke The invoke.
+   * @return {@code true} iff the invoke imports such a function.
+   */
+  private static boolean isDynamicReadImport(SSAAbstractInvokeInstruction invoke) {
+    MethodReference target = invoke.getDeclaredTarget();
+    return target.getName().toString().equals("import")
+        && DYNAMIC_READ_FUNCTIONS.contains(
+            target.getDeclaringClass().getName().toString().substring(1));
   }
 
   /**
