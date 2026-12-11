@@ -21,8 +21,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * The dtype TensorFlow converts a Python scalar to, for a client that offers a function a scalar
- * input signature for a parameter receiving Python numbers or bools (<a
+ * The dtype TensorFlow converts a Python scalar to, always as a rank-0 tensor, for a client that
+ * offers a function a scalar input signature for a parameter receiving Python numbers or bools (<a
  * href="https://github.com/wala/ML/issues/1459">wala/ML#1459</a>). A Python {@code int} converts to
  * {@code int32} when its value fits and to {@code int64} otherwise, a {@code float} to {@code
  * float32}, and a {@code bool} to {@code bool}.
@@ -36,7 +36,7 @@ public final class PythonScalarDTypes {
 
   /** What a value, or one of its points-to members, is as a Python scalar. */
   public enum Kind {
-    /** Python scalars that all convert to the one dtype given. */
+    /** Python scalars that all convert to a rank-0 tensor of the one dtype given. */
     SCALAR,
 
     /** Python scalars that convert to more than one dtype, all given. */
