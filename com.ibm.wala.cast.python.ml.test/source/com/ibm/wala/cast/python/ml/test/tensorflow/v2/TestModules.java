@@ -2138,4 +2138,204 @@ public class TestModules extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_2_FLOAT32, TENSOR_3_INT32)));
   }
+
+  /**
+   * A module name that a function nested in a function of the module rebinds under a {@code global}
+   * declaration reads, in another module, as the tensors of both bindings: the nested function's
+   * write is a field write on the object of the module enclosing both functions (<a
+   * href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testModuleNestedGlobalRebind()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        new String[] {
+          "module_field_proj/pkg/__init__.py",
+          "module_field_proj/pkg/nested_state.py",
+          "module_field_proj/tf2_test_module_nested_global_rebind.py"
+        },
+        "tf2_test_module_nested_global_rebind.py",
+        "consume",
+        "module_field_proj",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_FLOAT32, TENSOR_3_INT32)));
+  }
+
+  /**
+   * A module-level {@code Sequential} another module reads as an attribute of the imported module
+   * and adds a layer to is not composed from the defining module's layers alone, which would give
+   * {@code (3, 4)}: an attribute read of its name reads the binding back, so the walk declines (<a
+   * href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testModuleSequentialAttribute()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        new String[] {
+          "module_field_proj/pkg/__init__.py",
+          "module_field_proj/pkg/seqmod.py",
+          "module_field_proj/tf2_test_module_sequential_attribute.py"
+        },
+        "tf2_test_module_sequential_attribute.py",
+        "consume",
+        "module_field_proj",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * A module-level {@code Sequential} in a program that reads attributes through {@code
+   * builtins.getattr} is not composed from its constructing body alone, which would give {@code (3,
+   * 4)}: reading {@code getattr} as a member may read back any binding, so the walk declines (<a
+   * href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testModuleSequentialBuiltinsGetattr()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        new String[] {"module_field_proj/tf2_test_module_sequential_builtins_getattr.py"},
+        "tf2_test_module_sequential_builtins_getattr.py",
+        "consume",
+        "module_field_proj",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * A module-level {@code Sequential} in a program that reads its namespace by {@code locals()} at
+   * its top level is not composed from its constructing body alone, which would give {@code (3,
+   * 4)}: the read may read back any binding, so the walk declines (<a
+   * href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testModuleSequentialLocals()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        new String[] {"module_field_proj/tf2_test_module_sequential_locals.py"},
+        "tf2_test_module_sequential_locals.py",
+        "consume",
+        "module_field_proj",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * A module-level {@code Sequential} in a program that reads a binding by {@code eval} is not
+   * composed from its constructing body alone, which would give {@code (3, 4)}: the read may read
+   * back any binding, so the walk declines (<a
+   * href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testModuleSequentialEval()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        new String[] {"module_field_proj/tf2_test_module_sequential_eval.py"},
+        "tf2_test_module_sequential_eval.py",
+        "consume",
+        "module_field_proj",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * A module-level {@code Sequential} in a program that runs code by {@code exec} is not composed
+   * from its constructing body alone, which would give {@code (3, 4)}: the read may read back any
+   * binding, so the walk declines (<a
+   * href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testModuleSequentialExec()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        new String[] {"module_field_proj/tf2_test_module_sequential_exec.py"},
+        "tf2_test_module_sequential_exec.py",
+        "consume",
+        "module_field_proj",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * A module-level {@code Sequential} in a program that reads a binding through {@code
+   * operator.attrgetter} is not composed from its constructing body alone, which would give {@code
+   * (3, 4)}: the read may read back any binding, so the walk declines (<a
+   * href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testModuleSequentialAttrgetter()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        new String[] {"module_field_proj/tf2_test_module_sequential_attrgetter.py"},
+        "tf2_test_module_sequential_attrgetter.py",
+        "consume",
+        "module_field_proj",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * A module-level {@code Sequential} in a program that reads its members through {@code
+   * inspect.getmembers} is not composed from its constructing body alone, which would give {@code
+   * (3, 4)}: the read may read back any binding, so the walk declines (<a
+   * href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testModuleSequentialGetmembers()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        new String[] {"module_field_proj/tf2_test_module_sequential_getmembers.py"},
+        "tf2_test_module_sequential_getmembers.py",
+        "consume",
+        "module_field_proj",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
 }

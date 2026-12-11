@@ -2777,6 +2777,10 @@ public class TestDatasets extends AbstractTensorTest {
    * variable in the module's body, and a binding that may be read back stores the value into the
    * heap, so the key read joins every key's value rather than re-deriving the one at its key (<a
    * href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * <p>TODO: Expect {@code float32} {@code (?, 3, 1)} alone once a comprehension's variables are
+   * bound in its own scope, not the module's (<a
+   * href="https://github.com/wala/ML/issues/1462">wala/ML#1462</a>).
    */
   @Test
   public void testDictComprehensionOverItemsReadBack()
