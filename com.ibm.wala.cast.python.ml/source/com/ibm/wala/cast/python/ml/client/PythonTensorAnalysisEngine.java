@@ -5536,8 +5536,9 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       Map<PointsToSetVariable, Set<TensorType>> comprehensionFieldTypes = HashMapFactory.make();
 
       for (PointsToSetVariable v : ordered) init.put(v, getTensorTypes(v, builder));
-      comprehensionFields.forEach(
-          (v, field) -> comprehensionFieldTypes.put(v, field.getTensorTypes(builder)));
+      for (Map.Entry<PointsToSetVariable, DictComprehensionComponent> field :
+          comprehensionFields.entrySet())
+        comprehensionFieldTypes.put(field.getKey(), field.getValue().getTensorTypes(builder));
 
       // Second pass: a seed materialized early in the first pass predates the constraints
       // later roots add, and the engine's state converges monotonically across the whole
@@ -5546,8 +5547,9 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       // is evaluated, so this pass adds no keys, edges, or evaluations; it only re-reads
       // each seed's composition against the final fixpoint.
       for (PointsToSetVariable v : ordered) init.put(v, getTensorTypes(v, builder));
-      comprehensionFields.forEach(
-          (v, field) -> comprehensionFieldTypes.put(v, field.getTensorTypes(builder)));
+      for (Map.Entry<PointsToSetVariable, DictComprehensionComponent> field :
+          comprehensionFields.entrySet())
+        comprehensionFieldTypes.put(field.getKey(), field.getValue().getTensorTypes(builder));
 
       // Seed each source's producing library beside its types (wala/ML#724). Origins ride the
       // same dataflow edges as the types, so the seeds are the only generator-side contribution;
