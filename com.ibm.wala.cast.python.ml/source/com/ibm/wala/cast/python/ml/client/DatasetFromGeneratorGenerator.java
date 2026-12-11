@@ -418,7 +418,8 @@ public class DatasetFromGeneratorGenerator extends DatasetGenerator
                 OrdinalSet<InstanceKey> entry =
                     excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
                 // An entry whose value the analysis does not know is a dtype it cannot read, not
-                // a missing one (wala/ML#989).
+                // a missing one (wala/ML#989), as `tf.dtypes.string` is in some contexts of a
+                // whole-project analysis (wala/ML#1464).
                 if (entry == null || entry.isEmpty()) ret.add(DType.UNKNOWN);
                 else ret.addAll(this.getDTypesFromDTypeArgument(builder, entry));
               }
@@ -463,7 +464,8 @@ public class DatasetFromGeneratorGenerator extends DatasetGenerator
                 OrdinalSet<InstanceKey> entry =
                     excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
                 // An entry whose value the analysis does not know is a dtype it cannot read, not
-                // a missing one (wala/ML#989).
+                // a missing one (wala/ML#989), as `tf.dtypes.string` is in some contexts of a
+                // whole-project analysis (wala/ML#1464).
                 if (entry == null || entry.isEmpty()) ret.add(DType.UNKNOWN);
                 else ret.addAll(this.getDTypesFromDTypeArgument(builder, entry));
               }
