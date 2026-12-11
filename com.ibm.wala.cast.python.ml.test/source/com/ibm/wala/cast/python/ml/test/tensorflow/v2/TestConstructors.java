@@ -2782,4 +2782,19 @@ public class TestConstructors extends AbstractTensorTest {
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
     test("tf2_test_np_full_enumerate_index.py", "f", 1, 1, Map.of(2, Set.of(TENSOR_3_INT64)));
   }
+
+  /**
+   * A tensor of a Python int too large for int32 is int64, as TensorFlow makes it (<a
+   * href="https://github.com/wala/ML/issues/1459">wala/ML#1459</a>).
+   */
+  @Test
+  public void testConstantBigInt()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_constant_big_int.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(INT_64, emptyList()))));
+  }
 }

@@ -10047,10 +10047,12 @@ public abstract class TensorGenerator implements Cloneable {
                   + value
                   + ".");
         } else if (value instanceof Integer || value instanceof Long) {
-          ret.add(INT32);
+          // An int too large for int32 is int64, as the published mapping has it (wala/ML#1459).
+          DType converted = PythonScalarDTypes.literalDType(value);
+          ret.add(converted);
           LOGGER.fine(
               "Inferred dtype: "
-                  + INT32
+                  + converted
                   + " for source: "
                   + this.getSource()
                   + " from value: "

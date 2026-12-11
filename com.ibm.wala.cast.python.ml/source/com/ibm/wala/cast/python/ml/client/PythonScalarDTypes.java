@@ -138,10 +138,12 @@ public final class PythonScalarDTypes {
 
   /**
    * What a value is as a Python scalar, joining {@link #of} over its points-to set: {@link
-   * Kind#SCALAR} when every member converts to one dtype; {@link Kind#MIXED} with every member's
-   * dtype when they convert to more than one; otherwise the first of {@link Kind#UNKNOWN}, {@link
-   * Kind#NOT_SCALAR} and {@link Kind#INT_OF_UNKNOWN_VALUE} that some member is, in that order; and
-   * {@link Kind#UNKNOWN} for an empty points-to set.
+   * Kind#UNKNOWN} when some member is, or the set is empty; otherwise {@link Kind#NOT_SCALAR} when
+   * some member is; otherwise {@link Kind#INT_OF_UNKNOWN_VALUE} when some member is and every other
+   * converts to an integer dtype; otherwise {@link Kind#SCALAR} when every member converts to one
+   * dtype, and {@link Kind#MIXED} with every member's dtype when they convert to more than one. An
+   * {@code int} of unknown value beside a member of another dtype, such as a {@code float}, is
+   * {@link Kind#MIXED} with both integer dtypes it may convert to, so no member's dtype is lost.
    *
    * @param builder The builder, whose pointer analysis is complete.
    * @param node The node the value is in, such as a function's node in one of its contexts.
@@ -162,8 +164,13 @@ public final class PythonScalarDTypes {
       kinds.add(member.kind());
       dtypes.addAll(member.dtypes());
     }
-    for (Kind kind : new Kind[] {Kind.UNKNOWN, Kind.NOT_SCALAR, Kind.INT_OF_UNKNOWN_VALUE})
+    for (Kind kind : new Kind[] {Kind.UNKNOWN, Kind.NOT_SCALAR})
       if (kinds.contains(kind)) return new ScalarDType(kind, Set.of());
+    if (kinds.contains(Kind.INT_OF_UNKNOWN_VALUE)) {
+      if (EnumSet.of(INT32, INT64).containsAll(dtypes)) return ScalarDType.INT_OF_UNKNOWN_VALUE;
+      dtypes.add(INT32);
+      dtypes.add(INT64);
+    }
     return new ScalarDType(
         dtypes.size() == 1 ? Kind.SCALAR : Kind.MIXED, Collections.unmodifiableSet(dtypes));
   }

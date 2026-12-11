@@ -70,6 +70,18 @@ public class TestPythonScalarDTypes extends AbstractTensorTest {
     assertEquals(ScalarDType.INT_OF_UNKNOWN_VALUE, read("tf2_test_scalar_dtype_counted_int.py"));
   }
 
+  /**
+   * A Python float or an int of unknown value, by a condition at one call, converts to float32, or
+   * to int32 or int64 by the int's value, all given.
+   */
+  @Test
+  public void testFloatAndCountedInt()
+      throws ClassHierarchyException, CancelException, IOException {
+    assertEquals(
+        new ScalarDType(Kind.MIXED, Set.of(DType.FLOAT32, DType.INT32, DType.INT64)),
+        read("tf2_test_scalar_dtype_float_and_counted_int.py"));
+  }
+
   /** A string is not a Python number or bool. */
   @Test
   public void testString() throws ClassHierarchyException, CancelException, IOException {
