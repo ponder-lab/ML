@@ -287,6 +287,38 @@ public class TestFunctionResults extends AbstractTensorTest {
   }
 
   /**
+   * A {@code padded_batch} after a one-entry list-{@code Tout} function's map pads its one
+   * component to its {@code padded_shapes} entry (<a
+   * href="https://github.com/wala/ML/issues/1467">wala/ML#1467</a>).
+   */
+  @Test
+  public void testPaddedAfterFunctionOne()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_padded_batch_py_function_one.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_NONE_INT32)));
+  }
+
+  /**
+   * A flat {@code padded_shapes} after a single-result function's map is the shape of the element
+   * as a whole, so a constant subscript of a batch reads one padded element, not the argument's
+   * extent at that index (<a href="https://github.com/wala/ML/issues/1467">wala/ML#1467</a>).
+   */
+  @Test
+  public void testPaddedAfterFunctionFlatSubscript()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_padded_batch_py_function_flat_subscript.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_32, 4))));
+  }
+
+  /**
    * A {@code Tout} that may be a single dtype or a list gives the returned tensor the single
    * dtype's type alone, since for the list the call returns a list.
    */
