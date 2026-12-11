@@ -8397,16 +8397,14 @@ public abstract class TensorGenerator implements Cloneable {
 
   /**
    * The dtype TensorFlow converts a Python number or bool constant to, as {@link
-   * #getDTypesOfValue(PropagationCallGraphBuilder, OrdinalSet)} reads a literal.
+   * #getDTypesOfValue(PropagationCallGraphBuilder, OrdinalSet)} reads a literal: the published
+   * mapping (<a href="https://github.com/wala/ML/issues/1459">wala/ML#1459</a>).
    *
    * @param value The constant's value.
    * @return The dtype, or {@code null} when the value is not a number or bool.
    */
   private static DType constantDType(Object value) {
-    if (value instanceof Boolean) return BOOL;
-    if (value instanceof Integer || value instanceof Long) return INT32;
-    if (value instanceof Float || value instanceof Double) return FLOAT32;
-    return null;
+    return PythonScalarDTypes.literalDType(value);
   }
 
   /**
@@ -10049,10 +10047,12 @@ public abstract class TensorGenerator implements Cloneable {
                   + value
                   + ".");
         } else if (value instanceof Integer || value instanceof Long) {
-          ret.add(INT32);
+          // An int too large for int32 is int64, as the published mapping has it (wala/ML#1459).
+          DType converted = PythonScalarDTypes.literalDType(value);
+          ret.add(converted);
           LOGGER.fine(
               "Inferred dtype: "
-                  + INT32
+                  + converted
                   + " for source: "
                   + this.getSource()
                   + " from value: "
