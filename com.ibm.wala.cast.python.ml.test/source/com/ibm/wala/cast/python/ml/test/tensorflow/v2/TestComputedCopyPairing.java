@@ -123,6 +123,29 @@ public class TestComputedCopyPairing extends AbstractTensorTest {
   }
 
   /**
+   * A copy iterated over its {@code items()} yields every key's value, each with its own type: the
+   * union of the fields' own values, which a copy keeps per key.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testIterated() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_computed_copy_iterated.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(FLOAT_32, 1, 3, 80),
+                TensorType.of(INT_32, 1),
+                TensorType.of(STRING, 1))));
+  }
+
+  /**
    * A copy another function writes a key of afterward holds that write too, so its field is not
    * read as the key's slice alone and keeps the join, beside the {@code (7,)} the write stores.
    *

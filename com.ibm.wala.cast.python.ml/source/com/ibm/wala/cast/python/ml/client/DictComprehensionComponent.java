@@ -213,10 +213,15 @@ public class DictComprehensionComponent extends TensorGenerator {
     if (WorklistTypeResolver.active(builder) == null) return null;
     Comprehension comprehension = comprehensionOf(builder, instanceField.getInstanceKey());
     if (comprehension == null) return null;
-    for (Iterator<PointsToSetVariable> writes = dataflow.getPredNodes(field); writes.hasNext(); )
+    boolean written = false;
+    for (Iterator<PointsToSetVariable> writes = dataflow.getPredNodes(field); writes.hasNext(); ) {
       if (!(writes.next().getPointerKey() instanceof LocalPointerKey write)
           || !write.getNode().equals(comprehension.node())
           || write.getValueNumber() != comprehension.stored()) return null;
+      written = true;
+    }
+    // A field the comprehension's write does not reach holds nothing of it to re-derive.
+    if (!written) return null;
     String key = instanceField.getField().getName().toString();
     ValueBinding binding =
         new ValueBinding(
