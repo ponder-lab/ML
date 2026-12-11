@@ -2138,4 +2138,60 @@ public class TestModules extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_2_FLOAT32, TENSOR_3_INT32)));
   }
+
+  /**
+   * A module name that a function nested in a function of the module rebinds under a {@code global}
+   * declaration reads, in another module, as the tensors of both bindings: the nested function's
+   * write is a field write on the object of the module enclosing both functions (<a
+   * href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testModuleNestedGlobalRebind()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        new String[] {
+          "module_field_proj/pkg/__init__.py",
+          "module_field_proj/pkg/nested_state.py",
+          "module_field_proj/tf2_test_module_nested_global_rebind.py"
+        },
+        "tf2_test_module_nested_global_rebind.py",
+        "consume",
+        "module_field_proj",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_FLOAT32, TENSOR_3_INT32)));
+  }
+
+  /**
+   * A module-level {@code Sequential} another module reads as an attribute of the imported module
+   * and adds a layer to is not composed from the defining module's layers alone, which would give
+   * {@code (3, 4)}: an attribute read of its name reads the binding back, so the walk declines (<a
+   * href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testModuleSequentialAttribute()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        new String[] {
+          "module_field_proj/pkg/__init__.py",
+          "module_field_proj/pkg/seqmod.py",
+          "module_field_proj/tf2_test_module_sequential_attribute.py"
+        },
+        "tf2_test_module_sequential_attribute.py",
+        "consume",
+        "module_field_proj",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
 }
