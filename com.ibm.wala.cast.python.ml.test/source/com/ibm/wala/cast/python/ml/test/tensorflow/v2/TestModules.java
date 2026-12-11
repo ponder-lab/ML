@@ -2194,4 +2194,28 @@ public class TestModules extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
   }
+
+  /**
+   * A module-level {@code Sequential} in a program that reads attributes through {@code
+   * builtins.getattr} is not composed from its constructing body alone, which would give {@code (3,
+   * 4)}: reading {@code getattr} as a member may read back any binding, so the walk declines (<a
+   * href="https://github.com/wala/ML/issues/1456">wala/ML#1456</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testModuleSequentialBuiltinsGetattr()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        new String[] {"module_field_proj/tf2_test_module_sequential_builtins_getattr.py"},
+        "tf2_test_module_sequential_builtins_getattr.py",
+        "consume",
+        "module_field_proj",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
 }

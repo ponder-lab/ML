@@ -29,7 +29,8 @@ public final class ModuleBindings {
 
   /**
    * The builtins through which a program may read an attribute by a name it computes, or a module's
-   * whole namespace. None is modeled, so a call of one reaches nothing the analysis sees.
+   * whole namespace, whether read by name or as a member, such as {@code builtins.getattr}. None is
+   * modeled, so a call of one reaches nothing the analysis sees.
    */
   private static final Set<String> DYNAMIC_READ_FUNCTIONS = Set.of("getattr", "vars", "globals");
 
@@ -80,7 +81,9 @@ public final class ModuleBindings {
    * binds is visible beyond the module's body. Any read of an attribute of that name counts,
    * whatever its receiver. Any read that may name an attribute it computes counts for every name: a
    * read by a computed member whose receiver may be a module object, a read of {@code __dict__} or
-   * {@code __getattribute__}, and any use of {@code getattr}, {@code vars} or {@code globals}.
+   * {@code __getattribute__}, and any use of {@code getattr}, {@code vars} or {@code globals}. A
+   * computed-member read whose receiver has an empty points-to set counts for no name, since the
+   * analysis does not know the receiver may be a module object.
    *
    * @param builder The builder, whose call graph and pointer analysis are complete.
    * @param binding A module binding, as {@link #isModuleBinding} recognizes it.
@@ -126,7 +129,8 @@ public final class ModuleBindings {
           if (symbols.isStringConstant(read.getMemberRef())) {
             String member = symbols.getStringValue(read.getMemberRef());
             names.add(member);
-            if (DYNAMIC_READ_MEMBERS.contains(member)) any = true;
+            if (DYNAMIC_READ_MEMBERS.contains(member) || DYNAMIC_READ_FUNCTIONS.contains(member))
+              any = true;
           } else if (mayBeModule(pointerAnalysis, node, read.getObjectRef())) any = true;
         } else if (instruction instanceof AstGlobalRead global) {
           String name = global.getGlobalName();
