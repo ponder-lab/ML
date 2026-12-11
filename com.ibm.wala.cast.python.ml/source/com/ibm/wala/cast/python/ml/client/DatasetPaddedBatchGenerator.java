@@ -158,6 +158,24 @@ public class DatasetPaddedBatchGenerator extends DatasetBatchGenerator {
   /**
    * {@inheritDoc}
    *
+   * @implNote An index reaching an entry of the {@code padded_shapes} argument reads that entry, as
+   *     the path of that one index does ({@link #getShapesForPath}), whatever the upstream dataset
+   *     reads at the index: after a {@code tf.py_function} map, whose results have no shape, the
+   *     inherited read would return the upstream's unknown shape and never read the entry (<a
+   *     href="https://github.com/wala/ML/issues/1467">wala/ML#1467</a>). An index reaching no entry
+   *     batches the upstream position's shapes.
+   */
+  @Override
+  public Set<List<Dimension<?>>> getShapesForIndex(PropagationCallGraphBuilder builder, int index) {
+    List<Object> path = List.of(index);
+    OrdinalSet<InstanceKey> component = this.paddedShapesEntry(builder, path);
+    if (component != null && !component.isEmpty()) return this.getShapesForPath(builder, path);
+    return super.getShapesForIndex(builder, index);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
    * @implNote A path reaching an entry of the {@code padded_shapes} argument reaches a component of
    *     the element, whose shape that entry gives, whether or not the upstream dataset resolves the
    *     path.

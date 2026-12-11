@@ -209,7 +209,9 @@ public class TestFunctionResults extends AbstractTensorTest {
    * A dataset mapped through a three-entry list-{@code Tout} function and padded per component
    * unpacks one {@code int32} tensor per entry. The nested {@code padded_shapes} gives each
    * component its shape, so it is not read as the shape of the element as a whole, which would make
-   * each component's shape a dimension.
+   * each component's shape a dimension. The function's list is a structure of its results in the
+   * element, so the first component's entry pads it to the longest in the batch (<a
+   * href="https://github.com/wala/ML/issues/1467">wala/ML#1467</a>).
    */
   @Test
   public void testListToutPadded() throws ClassHierarchyException, CancelException, IOException {
@@ -218,7 +220,70 @@ public class TestFunctionResults extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(2, Set.of(TENSOR_INT32_UNKNOWN_SHAPE)));
+        Map.of(2, Set.of(TENSOR_2_NONE_INT32)));
+  }
+
+  /**
+   * A {@code padded_batch} after a list-{@code Tout} function's map pads each component to its
+   * {@code padded_shapes} entry, here to the longest in the batch (<a
+   * href="https://github.com/wala/ML/issues/1467">wala/ML#1467</a>).
+   */
+  @Test
+  public void testPaddedAfterFunction()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_padded_batch_py_function.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_NONE_INT32)));
+  }
+
+  /**
+   * A fixed {@code padded_shapes} entry after a list-{@code Tout} function's map gives its
+   * component that extent (<a href="https://github.com/wala/ML/issues/1467">wala/ML#1467</a>).
+   */
+  @Test
+  public void testPaddedAfterFunctionFixed()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_padded_batch_py_function_fixed.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_4_INT32)));
+  }
+
+  /**
+   * The second component of a {@code padded_batch} after a list-{@code Tout} function's map takes
+   * the second {@code padded_shapes} entry, not the first (<a
+   * href="https://github.com/wala/ML/issues/1467">wala/ML#1467</a>).
+   */
+  @Test
+  public void testPaddedAfterFunctionSecond()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_padded_batch_py_function_second.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_INT32)));
+  }
+
+  /**
+   * A {@code padded_batch} after a map returning a tuple of two functions' results reads each
+   * component's {@code padded_shapes} entry at its position, although neither function's result has
+   * a shape (<a href="https://github.com/wala/ML/issues/1467">wala/ML#1467</a>).
+   */
+  @Test
+  public void testPaddedAfterFunctions()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_padded_batch_py_function_tuple.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_INT32)));
   }
 
   /**

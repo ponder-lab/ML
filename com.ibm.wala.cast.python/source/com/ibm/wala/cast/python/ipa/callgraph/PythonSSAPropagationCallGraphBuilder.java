@@ -7614,7 +7614,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         joinDatasets(source, root);
         return;
       }
-      boolean structure = !beyond && isStructure(source.concreteType());
+      // A list a function with result types returns is a structure of its results, as a tuple is:
+      // a dataset's element built from one holds each result as a component, which `padded_batch`
+      // pads by position (wala/ML#1467).
+      boolean structure =
+          !beyond
+              && (isStructure(source.concreteType())
+                  || original instanceof FunctionResultKey result && result.isList());
       if (!structure && shareLeaves) {
         getSystem().newConstraint(target, source);
         return;
