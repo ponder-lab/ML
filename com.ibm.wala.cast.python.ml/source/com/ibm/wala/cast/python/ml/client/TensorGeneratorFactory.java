@@ -5003,11 +5003,20 @@ public class TensorGeneratorFactory {
             && join.getSource() == objSrc
             && (propertyName == null || !isNonTensorAttribute(propertyName))) {
           List<TensorGenerator> elements = new ArrayList<>();
-          for (TensorGenerator part : join.getParts())
-            elements.add(
-                part instanceof DatasetGenerator
-                    ? new DatasetElementGenerator(objSrc, part)
-                    : new TensorElementGenerator(source, part, true));
+          for (TensorGenerator part : join.getParts()) {
+            // A part that is a dataset's element is read at an index as its component there, as
+            // it is when it types the receiver alone; read as a tensor, a subscript of it peels
+            // the whole element (wala/ML#1467).
+            if (propertyIndex != null
+                && effectiveContainer(part, builder) instanceof TupleElementProvider tep
+                && tep.yieldsTuple(builder))
+              elements.add(new DatasetTupleElementGenerator(objSrc, tep, propertyIndex));
+            else
+              elements.add(
+                  part instanceof DatasetGenerator
+                      ? new DatasetElementGenerator(objSrc, part)
+                      : new TensorElementGenerator(source, part, true));
+          }
           return new CreatorJoin(source, elements);
         }
 

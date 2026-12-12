@@ -319,6 +319,22 @@ public class TestFunctionResults extends AbstractTensorTest {
   }
 
   /**
+   * A component of an enumerated batch after a list-{@code Tout} function's map is read at its
+   * position, as it is in a loop over the batch, not as a row of the whole element (<a
+   * href="https://github.com/wala/ML/issues/1467">wala/ML#1467</a>).
+   */
+  @Test
+  public void testPaddedAfterFunctionEnumerated()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_padded_batch_py_function_enumerated.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_NONE_INT32)));
+  }
+
+  /**
    * A {@code Tout} that may be a single dtype or a list gives the returned tensor the single
    * dtype's type alone, since for the list the call returns a list.
    */
