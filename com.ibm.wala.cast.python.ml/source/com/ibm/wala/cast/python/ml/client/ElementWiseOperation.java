@@ -694,6 +694,36 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
       return resultDTypes(builder, yDTypes);
     }
 
+    // A Python number the analysis does not fold on the LEFT decides no more than a literal does
+    // (wala/ML#1472): TensorFlow converts it to the other operand's dtype, and NumPy keeps an
+    // array's dtype against it, except that a float beside an integral array promotes to
+    // `float64`. Its own reading, as `0.5 / self._rho` reads `float64` by the float-literal rule
+    // beside an integer, imposed that dtype on a `float32` tensor. Where the other operand's dtype
+    // is unknown, the number's own reading stands in for it, as the rule below gives. A number
+    // whose reading is neither all floating-point nor all integral keeps the rule below.
+    if (yVn > 0 && this.isPythonNumber(builder, xVn) && !this.isPythonNumber(builder, yVn)) {
+      Set<DType> xDTypes = this.getOperandDTypes(builder, xVn);
+      Set<DType> converted = null;
+      if (xDTypes != null && !xDTypes.isEmpty())
+        if (xDTypes.stream().allMatch(DType::isFloatingPoint))
+          converted = promoteWithFloatLiteral(builder, yVn);
+        else if (xDTypes.stream().allMatch(DType::isIntegral))
+          converted = resultDTypes(builder, this.getOperandDTypes(builder, yVn));
+      if (converted != null && !converted.isEmpty()) {
+        Set<DType> ret = EnumSet.copyOf(converted);
+        if (ret.remove(DType.UNKNOWN)) ret.addAll(xDTypes);
+        LOGGER.fine(
+            () ->
+                "ElementWiseOperation getDefaultDTypes: Python number "
+                    + xDTypes
+                    + " left of operand vn="
+                    + yVn
+                    + " converted to "
+                    + ret);
+        return ret;
+      }
+    }
+
     // A list or tuple display of Python numbers or bools on the LEFT of a tensor or an array
     // follows
     // that partner's library, member by member. `[1] + t` runs a TensorFlow `t.__radd__`, which
