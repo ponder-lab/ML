@@ -542,6 +542,16 @@ final class DTypeGuards {
             .equals(TensorFlowTypes.TENSOR_TYPE);
   }
 
+  /**
+   * The dtype of the result of each summary that allocates its result untyped, by the summary (<a
+   * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>). The analysis types no {@code
+   * tf_sparse} sparse matrix, but {@code tf_sparse.eye} takes no dtype, and in {@code tf_sparse}
+   * 0.0.17 builds its values as {@code tf.ones([num_rows], dtype=tf.float32)}, so its matrix is
+   * float32.
+   */
+  private static final Map<String, DType> UNTYPED_RESULT_DTYPES =
+      Map.of("Ltf_sparse/eye", DType.FLOAT32);
+
   /** Whether an object may carry a dtype. */
   private static boolean mayHold(
       PropagationCallGraphBuilder builder, InstanceKey object, DType dtype) {
@@ -556,6 +566,10 @@ final class DTypeGuards {
     if (object instanceof AllocationSiteInNode allocation) {
       if (DTYPELESS.contains(allocation.concreteType().getReference())) return false;
       if (isCallOfTensor(allocation)) return false;
+      DType known =
+          UNTYPED_RESULT_DTYPES.get(
+              allocation.getNode().getMethod().getDeclaringClass().getName().toString());
+      if (known != null) return dtype == known;
       TensorGenerator generator = generatorOf(builder, allocation);
       if (generator == null) return true;
       Set<DType> dtypes = TensorGenerator.memoizedDTypes(builder, generator);

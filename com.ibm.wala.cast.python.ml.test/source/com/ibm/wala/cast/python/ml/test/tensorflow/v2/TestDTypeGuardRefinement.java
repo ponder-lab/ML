@@ -508,6 +508,20 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
   }
 
   /**
+   * A {@code tf_sparse} identity matrix holds float32 values, so beside it a float64 array a
+   * constructor's helper converts reaches the consumer as float32 (wala/ML#1053).
+   */
+  @Test
+  public void testSparseEye() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_sparse_eye.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 5, 20))));
+  }
+
+  /**
    * A property that calls the value it holds when that is a function makes, for a tensor, nothing,
    * since a tensor is not callable, so a float64 array a constructor's helper converts beside the
    * property's value reaches the consumer as float32 (wala/ML#1053).
