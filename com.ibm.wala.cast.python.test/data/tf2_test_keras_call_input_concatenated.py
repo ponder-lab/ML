@@ -1,4 +1,4 @@
-# Test https://github.com/wala/ML/issues/1428: a list concatenation passed as a layer's inputs
+# Test https://github.com/wala/ML/issues/1470: a list concatenation passed as a layer's inputs
 # reaches `call` as a list of tensors, so `call` unpacks its elements.
 import tensorflow as tf
 
