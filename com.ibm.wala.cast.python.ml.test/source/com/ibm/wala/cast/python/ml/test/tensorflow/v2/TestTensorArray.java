@@ -112,6 +112,24 @@ public class TestTensorArray extends AbstractTensorTest {
   }
 
   /**
+   * An array with a declared element shape reads an element by that shape (<a
+   * href="https://github.com/wala/ML/issues/1035">wala/ML#1035</a>).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testElementShapeRead() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_tensor_array_element_shape_read.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_INT32)));
+  }
+
+  /**
    * An array carried through a {@code tf.while_loop} in a namedtuple stacks to its size by its
    * element shape, as a greedy decoder's predictions are read back (<a
    * href="https://github.com/wala/ML/issues/1035">wala/ML#1035</a>).
