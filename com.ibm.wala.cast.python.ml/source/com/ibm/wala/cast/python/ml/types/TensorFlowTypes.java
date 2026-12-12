@@ -1955,6 +1955,19 @@ public class TensorFlowTypes extends PythonTypes {
           tensorArrayMethod("gather"),
           tensorArrayMethod("concat"));
 
+  /**
+   * The {@code stack} method of a {@code tf.TensorArray}, whose result has the array's size as its
+   * leading dimension and its element shape after it (<a
+   * href="https://github.com/wala/ML/issues/1035">wala/ML#1035</a>).
+   */
+  public static final TypeReference TENSOR_ARRAY_STACK = tensorArrayMethod("stack");
+
+  /**
+   * The {@code read} method of a {@code tf.TensorArray}, whose result has the array's element shape
+   * (<a href="https://github.com/wala/ML/issues/1035">wala/ML#1035</a>).
+   */
+  public static final TypeReference TENSOR_ARRAY_READ = tensorArrayMethod("read");
+
   private static TypeReference tensorArrayMethod(String name) {
     return TypeReference.findOrCreate(
         PythonTypes.pythonLoader,
@@ -2706,6 +2719,19 @@ public class TensorFlowTypes extends PythonTypes {
           AstMethodReference.fnSelector);
 
   private static final String TOP_K_SIGNATURE = "tf.math.top_k()";
+
+  /**
+   * https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/ctc_decode (<a
+   * href="https://github.com/wala/ML/issues/1468">wala/ML#1468</a>).
+   */
+  public static final MethodReference CTC_DECODE =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader,
+              TypeName.string2TypeName("Ltensorflow/functions/ctc_decode")),
+          AstMethodReference.fnSelector);
+
+  private static final String CTC_DECODE_SIGNATURE = "tf.keras.backend.ctc_decode()";
 
   /** https://www.tensorflow.org/api_docs/python/tf/meshgrid. */
   public static final MethodReference MESHGRID =
@@ -3904,6 +3930,7 @@ public class TensorFlowTypes extends PythonTypes {
               STRINGS_TO_HASH_BUCKET_STRONG.getDeclaringClass(),
               "tf.strings.to_hash_bucket_strong()"),
           Map.entry(TOP_K.getDeclaringClass(), TOP_K_SIGNATURE),
+          Map.entry(CTC_DECODE.getDeclaringClass(), CTC_DECODE_SIGNATURE),
           Map.entry(RANDOM_CATEGORICAL.getDeclaringClass(), RANDOM_CATEGORICAL_SIGNATURE),
           Map.entry(MESHGRID.getDeclaringClass(), MESHGRID_SIGNATURE),
           Map.entry(WHERE.getDeclaringClass(), WHERE_SIGNATURE),
