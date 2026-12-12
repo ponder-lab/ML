@@ -9004,7 +9004,7 @@ public abstract class TensorGenerator implements Cloneable {
    * @param asin The allocation.
    * @return The slice call's result variable, or {@code null} when the allocation is not one.
    */
-  private static PointsToSetVariable sliceCallSource(
+  static PointsToSetVariable sliceCallSource(
       PropagationCallGraphBuilder builder, AllocationSiteInNode asin) {
     CGNode node = asin.getNode();
     IR ir = node.getIR();
