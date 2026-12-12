@@ -4144,6 +4144,41 @@ public class TensorGeneratorFactory {
   }
 
   /**
+   * The generator a subscript of a container reads through: the container's, past each delegating
+   * generator and each dataset transformation that passes its receiver's element through.
+   *
+   * @param container The container's generator, possibly {@code null}.
+   * @param builder The builder.
+   * @return The generator read through, {@code null} for a {@code null} container.
+   */
+  private static TensorGenerator effectiveContainer(
+      TensorGenerator container, PropagationCallGraphBuilder builder) {
+    TensorGenerator ret = container;
+    boolean changed = true;
+    while (changed) {
+      changed = false;
+      if (ret instanceof DelegatingTensorGenerator dtg) {
+        TensorGenerator next = dtg.getUnderlying();
+        if (next != null && next != ret) {
+          ret = next;
+          changed = true;
+        }
+      }
+      // Only a pass-through (shuffle/map/repeat/prefetch/filter) is unwrapped, not every
+      // DatasetGenerator: other subclasses have their own shape logic (e.g., DatasetBatchGenerator
+      // prepends a batch dim) that would be skipped.
+      if (!changed && ret instanceof DatasetGenerator dg && dg.passesReceiverThrough()) {
+        TensorGenerator receiver = dg.getReceiverGenerator(builder);
+        if (receiver != null && receiver != ret) {
+          ret = receiver;
+          changed = true;
+        }
+      }
+    }
+    return ret;
+  }
+
+  /**
    * Cycle-guarded internal version of {@link #getGenerator(PointsToSetVariable,
    * PropagationCallGraphBuilder)}. Threads a set of already-visited sources through the recursive
    * walk so that self-referential functions (e.g. a recursive Python function whose return value
@@ -4716,30 +4751,7 @@ public class TensorGeneratorFactory {
                     ? parameterGenerator(objSrc, builder, visited)
                     : tryGetGenerator(objSrc, builder, visited);
 
-        TensorGenerator effectiveGenerator = containerGenerator;
-        boolean changed = true;
-        while (changed) {
-          changed = false;
-          if (effectiveGenerator instanceof DelegatingTensorGenerator dtg) {
-            TensorGenerator next = dtg.getUnderlying();
-            if (next != null && next != effectiveGenerator) {
-              effectiveGenerator = next;
-              changed = true;
-            }
-          }
-          // Only a pass-through (shuffle/map/repeat/prefetch/filter) is unwrapped, not every
-          // DatasetGenerator: other subclasses have their own shape logic (e.g.,
-          // DatasetBatchGenerator prepends a batch dim) that would be skipped.
-          if (!changed
-              && effectiveGenerator instanceof DatasetGenerator dg
-              && dg.passesReceiverThrough()) {
-            TensorGenerator receiver = dg.getReceiverGenerator(builder);
-            if (receiver != null && receiver != effectiveGenerator) {
-              effectiveGenerator = receiver;
-              changed = true;
-            }
-          }
-        }
+        TensorGenerator effectiveGenerator = effectiveContainer(containerGenerator, builder);
 
         Integer propertyIndex = null;
         String propertyName = null;
@@ -4996,11 +5008,20 @@ public class TensorGeneratorFactory {
             && join.getSource() == objSrc
             && (propertyName == null || !isNonTensorAttribute(propertyName))) {
           List<TensorGenerator> elements = new ArrayList<>();
-          for (TensorGenerator part : join.getParts())
-            elements.add(
-                part instanceof DatasetGenerator
-                    ? new DatasetElementGenerator(objSrc, part)
-                    : new TensorElementGenerator(source, part, true));
+          for (TensorGenerator part : join.getParts()) {
+            // A part that is a dataset's element is read at an index as its component there, as
+            // it is when it types the receiver alone; read as a tensor, a subscript of it peels
+            // the whole element (wala/ML#1467).
+            if (propertyIndex != null
+                && effectiveContainer(part, builder) instanceof TupleElementProvider tep
+                && tep.yieldsTuple(builder))
+              elements.add(new DatasetTupleElementGenerator(objSrc, tep, propertyIndex));
+            else
+              elements.add(
+                  part instanceof DatasetGenerator
+                      ? new DatasetElementGenerator(objSrc, part)
+                      : new TensorElementGenerator(source, part, true));
+          }
           return new CreatorJoin(source, elements);
         }
 
