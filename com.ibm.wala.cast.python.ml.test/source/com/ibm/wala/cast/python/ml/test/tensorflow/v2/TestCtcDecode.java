@@ -136,4 +136,42 @@ public class TestCtcDecode extends AbstractTensorTest {
             2,
             Set.of(new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(1))))));
   }
+
+  /**
+   * Where a beam search's {@code top_paths} is passed but not read, the number of paths is
+   * unresolved: it is a fixed integer, so nothing shows that it is {@code None}.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testUnresolvedPaths() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_ctc_decode_unresolved_paths.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(new TensorType(FLOAT_32, asList(new NumericDim(1), UnresolvedDim.INSTANCE)))));
+  }
+
+  /**
+   * A beam search passed {@code greedy}, {@code beam_width} and {@code top_paths} positionally
+   * reads them as it reads them by keyword.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testPositional() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_ctc_decode_positional.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_1_2_FLOAT32)));
+  }
 }

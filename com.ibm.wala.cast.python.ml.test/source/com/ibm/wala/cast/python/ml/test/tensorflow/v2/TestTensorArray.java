@@ -1,6 +1,9 @@
 package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
 
+import static java.util.Arrays.asList;
+
 import com.ibm.wala.cast.python.ml.types.TensorType;
+import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
 import com.ibm.wala.util.CancelException;
 import java.io.IOException;
@@ -141,5 +144,57 @@ public class TestTensorArray extends AbstractTensorTest {
   @Test
   public void testWhileLoop() throws ClassHierarchyException, CancelException, IOException {
     test("tf2_test_tensor_array_while_loop.py", "consume", 1, 1, Map.of(2, Set.of(TENSOR_3_INT32)));
+  }
+
+  /**
+   * An array of a literal size built with an explicit {@code dynamic_size=False} stacks to that
+   * size, as one built without it does (<a
+   * href="https://github.com/wala/ML/issues/1035">wala/ML#1035</a>).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testFixedSize() throws ClassHierarchyException, CancelException, IOException {
+    test("tf2_test_tensor_array_fixed_size.py", "consume", 1, 1, Map.of(2, Set.of(TENSOR_3_INT32)));
+  }
+
+  /**
+   * An array whose size is a Python {@code int} the analysis does not read stacks to an unresolved
+   * size: the size is a fixed integer, so nothing shows that it is {@code None} (<a
+   * href="https://github.com/wala/ML/issues/1035">wala/ML#1035</a>).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testUnresolvedSize() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_tensor_array_unresolved_size.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(INT_32, asList(UnresolvedDim.INSTANCE)))));
+  }
+
+  /**
+   * An array whose size is a tensor stacks to a dynamic size, since TensorFlow's static shape does
+   * not know a size it reads from a tensor it cannot fold (<a
+   * href="https://github.com/wala/ML/issues/1035">wala/ML#1035</a>).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testTensorSize() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_tensor_array_tensor_size.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_NONE_INT32)));
   }
 }
