@@ -1,9 +1,11 @@
 package com.ibm.wala.cast.python.ml.client;
 
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType.UNKNOWN;
+import static com.ibm.wala.cast.python.util.Util.isPythonScalarKey;
 
 import com.ibm.wala.cast.ir.ssa.AstPropertyRead;
 import com.ibm.wala.cast.ir.ssa.CAstBinaryOp;
+import com.ibm.wala.cast.loader.AstMethod;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.Truth;
 import com.ibm.wala.cast.python.ml.types.NumpyTypes;
@@ -581,6 +583,8 @@ final class DTypeGuards {
         || !(object instanceof AllocationSiteInNode allocation)
         || !allocation.concreteType().getReference().equals(NumpyTypes.NDARRAY_TYPE))
       return Truth.BOTH;
+    if (!Boolean.TRUE.equals(isMadeOfArrays(builder, allocation, false, new HashSet<>())))
+      return Truth.BOTH;
     TensorGenerator generator = generatorOf(builder, allocation);
     if (generator == null) return Truth.BOTH;
     ShapeResult shapes = TensorGenerator.memoizedShapeResult(builder, generator);
@@ -588,6 +592,77 @@ final class DTypeGuards {
     for (List<Dimension<?>> shape : shapes.members())
       if (shape == null || shape.isEmpty()) return Truth.BOTH;
     return Truth.TRUE;
+  }
+
+  /** The types of the arrays arithmetic over which makes an array. */
+  private static final Set<TypeReference> ARRAY_TYPES = arrayTypes();
+
+  private static Set<TypeReference> arrayTypes() {
+    Set<TypeReference> types = new HashSet<>(TensorFlowTypes.KERAS_DATASET_ARRAYS);
+    types.add(NumpyTypes.NDARRAY_TYPE);
+    return Set.copyOf(types);
+  }
+
+  /**
+   * Whether an array is one at run time, as far as the objects it is made from tell (<a
+   * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>). An array a summary allocates,
+   * outside the program's own code, is one. The analysis also allocates an array at a program's
+   * arithmetic, element read or slice for each array operand or receiver, whatever the others are
+   * (wala/ML#1009, wala/ML#916), but arithmetic beside a tensor makes a tensor, and so does a read
+   * of what it makes. Such an array is one only when each operand is a constant, a Python number or
+   * an array made of arrays, and the receiver an array made of arrays; an operand or receiver that
+   * holds nothing may be a tensor the analysis does not see.
+   *
+   * @param builder The builder.
+   * @param object The object.
+   * @param operand Whether the object is an arithmetic operand, which may be a number.
+   * @param walk The arrays already on the walk.
+   * @return {@code true} or {@code false}, or {@code null} for an array already on the walk, which
+   *     adds nothing to what the others say, as a loop's operand made from its own result.
+   */
+  private static Boolean isMadeOfArrays(
+      PropagationCallGraphBuilder builder,
+      InstanceKey object,
+      boolean operand,
+      Set<InstanceKey> walk) {
+    if (operand && (object instanceof ConstantKey || isPythonScalarKey(object))) return true;
+    if (!(object instanceof AllocationSiteInNode allocation)
+        || !ARRAY_TYPES.contains(allocation.concreteType().getReference())) return false;
+    CGNode node = allocation.getNode();
+    if (!(node.getMethod() instanceof AstMethod)) return true;
+    if (!walk.add(object)) return null;
+    IR ir = node.getIR();
+    if (ir == null) return false;
+    int pc = allocation.getSite().getProgramCounter();
+    SSAInstruction at = null;
+    for (SSAInstruction instruction : ir.getInstructions())
+      if (instruction != null && instruction.iIndex() == pc) at = instruction;
+    List<Integer> sources;
+    boolean arithmetic = at instanceof SSABinaryOpInstruction;
+    if (arithmetic) sources = List.of(at.getUse(0), at.getUse(1));
+    else if (at instanceof AstPropertyRead read) sources = List.of(read.getObjectRef());
+    else if (at instanceof PythonInvokeInstruction call && call.getNumberOfUses() > 1)
+      sources = List.of(call.getUse(1));
+    else return false;
+    SymbolTable symbolTable = ir.getSymbolTable();
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    Boolean ret = null;
+    for (int source : sources) {
+      if (symbolTable.isConstant(source)) {
+        if (arithmetic) continue;
+        return false;
+      }
+      boolean holds = false;
+      for (InstanceKey made :
+          pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, source))) {
+        holds = true;
+        Boolean answer = isMadeOfArrays(builder, made, arithmetic, walk);
+        if (Boolean.FALSE.equals(answer)) return false;
+        if (answer != null) ret = true;
+      }
+      if (!holds) return false;
+    }
+    return ret;
   }
 
   /**
