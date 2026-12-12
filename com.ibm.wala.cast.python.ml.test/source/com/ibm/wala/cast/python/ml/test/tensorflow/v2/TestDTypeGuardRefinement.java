@@ -418,6 +418,96 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
   }
 
   /**
+   * The product of a float64 array and a Python number is an array of a known rank, so a
+   * constructor's helper converts it, and it reaches the consumer as float32 (wala/ML#1053).
+   */
+  @Test
+  public void testArrayProduct() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_array_product.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 4, 3))));
+  }
+
+  /**
+   * The sum of an array and a tensor is a tensor, so the float64 sum passes the helper's array test
+   * unconverted, though the analysis sees no object for the tensor, whose op has no summary, and
+   * allocates an array at the operator for the array alone (wala/ML#1053). The sum's shape reads as
+   * unknown, so its rank alone leaves it undecided; the row, product and slice of it below are of a
+   * known rank.
+   */
+  @Test
+  public void testTensorSum() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_tensor_sum.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 2), TensorType.of(FLOAT_64, 2))));
+  }
+
+  /**
+   * The product of a row of the sum of an array and a tensor is a tensor, so the float64 product
+   * passes the helper's array test unconverted, though the analysis sees no object for the tensor
+   * and allocates arrays at the sum, the row and the product (wala/ML#1053).
+   */
+  @Test
+  public void testTensorSumProduct() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_tensor_sum_product.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 2), TensorType.of(FLOAT_64, 2))));
+  }
+
+  /**
+   * A row of the sum of an array and a tensor is a tensor, so the float64 row passes the helper's
+   * array test unconverted, though the analysis sees no object for the tensor (wala/ML#1053).
+   */
+  @Test
+  public void testTensorSumRow() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_tensor_sum_row.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 2), TensorType.of(FLOAT_64, 2))));
+  }
+
+  /**
+   * A slice of a row of the sum of an array and a tensor is a tensor, so the float64 slice passes
+   * the helper's array test unconverted, though the analysis sees no object for the tensor
+   * (wala/ML#1053).
+   */
+  @Test
+  public void testTensorSumSlice() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_tensor_sum_slice.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 2), TensorType.of(FLOAT_64, 2))));
+  }
+
+  /**
+   * An array a loop scales, from a float64 array, is made of arrays alone, its own earlier value
+   * among them, so a constructor's helper converts it and it reaches the consumer as float32
+   * (wala/ML#1053).
+   */
+  @Test
+  public void testArrayLoop() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_array_loop.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 4, 3))));
+  }
+
+  /**
    * A property that calls the value it holds when that is a function makes, for a tensor, nothing,
    * since a tensor is not callable, so a float64 array a constructor's helper converts beside the
    * property's value reaches the consumer as float32 (wala/ML#1053).
