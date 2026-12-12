@@ -418,6 +418,36 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
   }
 
   /**
+   * A property that calls the value it holds when that is a function makes, for a tensor, nothing,
+   * since a tensor is not callable, so a float64 array a constructor's helper converts beside the
+   * property's value reaches the consumer as float32 (wala/ML#1053).
+   */
+  @Test
+  public void testCalledTensor() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_called_tensor.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 4, 3))));
+  }
+
+  /**
+   * An object of a class the program defines, which carries a float64 dtype but is no array, is not
+   * one a call of a tensor makes, so it may pass the helper's test unconverted and the float64
+   * array beside it keeps its dtype (wala/ML#1053).
+   */
+  @Test
+  public void testObject() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_object.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 4, 3), TensorType.of(FLOAT_64, 4, 3))));
+  }
+
+  /**
    * Arithmetic on NumPy scalars makes a scalar, of rank 0, which may be no array, so the helper's
    * array test is left undecided for it and the float64 array beside it keeps its dtype as well
    * (wala/ML#1053). The float32 scalar is the conversion the scalar never takes.

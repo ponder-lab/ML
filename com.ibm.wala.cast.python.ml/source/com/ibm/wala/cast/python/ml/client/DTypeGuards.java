@@ -517,6 +517,29 @@ final class DTypeGuards {
           PythonTypes.set,
           PythonTypes.string);
 
+  /**
+   * Whether an allocation is the object the analysis makes for a call of a tensor (<a
+   * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>). A call of a value the analysis
+   * may read as a function, such as a property's {@code self._x()} under an {@code
+   * isinstance(self._x, types.FunctionType)} test it leaves undecided, reaches the tensor type's
+   * own {@code do}, which allocates a generic {@code object} as for a class's instance. A tensor is
+   * not callable, so at run time the call raises and the object stands for no value. Any other
+   * generic {@code object}, such as a program class's instance, may stand for a value, so it is not
+   * one of these.
+   *
+   * @param allocation The allocation.
+   * @return {@code true} iff it is a generic {@code object} the tensor type's {@code do} allocates.
+   */
+  private static boolean isCallOfTensor(AllocationSiteInNode allocation) {
+    return allocation.concreteType().getReference().equals(PythonTypes.object)
+        && allocation
+            .getNode()
+            .getMethod()
+            .getDeclaringClass()
+            .getReference()
+            .equals(TensorFlowTypes.TENSOR_TYPE);
+  }
+
   /** Whether an object may carry a dtype. */
   private static boolean mayHold(
       PropagationCallGraphBuilder builder, InstanceKey object, DType dtype) {
@@ -530,6 +553,7 @@ final class DTypeGuards {
     }
     if (object instanceof AllocationSiteInNode allocation) {
       if (DTYPELESS.contains(allocation.concreteType().getReference())) return false;
+      if (isCallOfTensor(allocation)) return false;
       TensorGenerator generator = generatorOf(builder, allocation);
       if (generator == null) return true;
       Set<DType> dtypes = TensorGenerator.memoizedDTypes(builder, generator);
