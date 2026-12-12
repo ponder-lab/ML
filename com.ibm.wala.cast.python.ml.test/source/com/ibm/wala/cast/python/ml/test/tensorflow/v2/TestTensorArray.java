@@ -197,4 +197,41 @@ public class TestTensorArray extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_NONE_INT32)));
   }
+
+  /**
+   * An array's {@code gather} has the array's dtype and an unknown shape, since its shape depends
+   * on the indices it gathers (<a href="https://github.com/wala/ML/issues/1035">wala/ML#1035</a>).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testGather() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_tensor_array_gather.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_INT32_UNKNOWN_SHAPE)));
+  }
+
+  /**
+   * An array built with an explicit {@code element_shape=None} stacks to an unknown shape, as one
+   * built without an element shape does (<a
+   * href="https://github.com/wala/ML/issues/1035">wala/ML#1035</a>).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testNoneElementShape() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_tensor_array_none_element_shape.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_INT32_UNKNOWN_SHAPE)));
+  }
 }
