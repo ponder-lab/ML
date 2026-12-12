@@ -71,4 +71,50 @@ public class TestScalarCoercion extends AbstractTensorTest {
         2,
         Map.of(3, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
   }
+
+  /**
+   * A Python float the analysis does not fold, {@code 0.5 / self._rho}, on the left of a {@code
+   * float32} tensor gives a {@code float32} product, not the {@code float64} the float's own
+   * reading has (wala/ML#1472).
+   */
+  @Test
+  public void testUnknownFloatLeftOfTensor()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_scalar_left_float.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 5, 4))));
+  }
+
+  /**
+   * A Python int the analysis does not fold, {@code self._n * 2}, on the left of a {@code float32}
+   * tensor gives a {@code float32} product (wala/ML#1472).
+   */
+  @Test
+  public void testUnknownIntLeftOfTensor()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_scalar_left_int.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 2))));
+  }
+
+  /**
+   * A Python float the analysis does not fold, on the left of an {@code int64} NumPy array,
+   * promotes the product to {@code float64}, as NumPy does (wala/ML#1472).
+   */
+  @Test
+  public void testUnknownFloatLeftOfIntegralArray()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_scalar_left_integral_array.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 2))));
+  }
 }
