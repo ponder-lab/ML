@@ -2403,19 +2403,20 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
                       def, du, localPointerKeyNode, src, sources, callGraph, pointerAnalysis);
 
             // A component two reads or more into a result a generator models by path, such as the
-            // first sequence `tf.keras.backend.ctc_decode(...)[0][0]` reads, or a row of it
-            // (wala/ML#1468): the factory composes the reads into a path of the producer's result,
-            // so seed on that resolution, as the tuple-element read of an object with no def does
-            // above. A single read keeps its own route.
+            // first sequence `tf.keras.backend.ctc_decode(...)[0][0]` reads, or a row of a
+            // component, as `ctc_decode(...)[1][0]` reads of the log probabilities (wala/ML#1468):
+            // the factory composes the reads into a path of the producer's result, so seed on that
+            // resolution, as the tuple-element read of an object with no def does above. A single
+            // read keeps its own route.
             if (!added
                 && def instanceof PythonPropertyRead
                 && readsConstantIntegerMember(propertyRead, localPointerKeyNode, pointerAnalysis))
               try {
                 TensorGenerator generator = getGenerator(src, builder);
-                if (generator instanceof TensorElementGenerator row)
-                  generator = row.getUnderlying();
+                boolean row = generator instanceof TensorElementGenerator;
+                if (row) generator = ((TensorElementGenerator) generator).getUnderlying();
                 if (generator instanceof DatasetTupleElementGenerator element
-                    && element.getPath().size() > 1) {
+                    && element.getPath().size() > (row ? 0 : 1)) {
                   sources.add(src);
                   added = true;
                   LOGGER.fine(

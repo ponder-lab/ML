@@ -99,6 +99,25 @@ public class TestCtcDecode extends AbstractTensorTest {
   }
 
   /**
+   * A row of the log probabilities, read as {@code ctc_decode(...)[1][0]}, is a {@code float32}
+   * vector of the paths decoded.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testLogProbabilitiesRow()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_ctc_decode_log_probabilities_row.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_1_FLOAT32)));
+  }
+
+  /**
    * Where {@code y_pred}'s shape does not resolve, the batch is unresolved, not dynamic: nothing
    * shows that it is {@code None}.
    *

@@ -4844,12 +4844,11 @@ public class TensorGeneratorFactory {
           }
           // A component already selected that is a mirrored leaf, a tensor, is subscripted as a
           // tensor: an index reads a row of it, not the element's own position (wala/ML#164). So is
-          // a component two selectors or more deep that the provider resolves, as the first
-          // sequence of `tf.keras.backend.ctc_decode(...)[0]` is at `[0, 0]` (wala/ML#1468).
+          // a component the provider resolves, as `tf.keras.backend.ctc_decode`'s log
+          // probabilities are at `[1]` and its first sequence at `[0, 0]` (wala/ML#1468).
           if (!basePath.isEmpty()
               && propertyIndex != null
-              && (holdsMirroredLeaf(builder, objSrc)
-                  || basePath.size() > 1 && tep.resolvesPath(builder, basePath))
+              && (holdsMirroredLeaf(builder, objSrc) || tep.resolvesPath(builder, basePath))
               && !tep.isStructureAt(builder, basePath))
             return new TensorElementGenerator(source, containerGenerator);
         }
