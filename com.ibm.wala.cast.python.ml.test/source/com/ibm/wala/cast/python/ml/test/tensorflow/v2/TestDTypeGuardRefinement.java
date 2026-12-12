@@ -384,4 +384,57 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TensorType.of(BOOL, 3), TensorType.of(INT_32, 3), TensorType.of(INT_32))));
   }
+
+  /**
+   * A float64 array {@code np.random.randn} draws with dimensions is an array, so a constructor's
+   * helper converts it, and it reaches the consumer as float32 (wala/ML#1053).
+   */
+  @Test
+  public void testRandom() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_random.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 5, 20))));
+  }
+
+  /**
+   * An array arithmetic makes of a float32 array carries no float64, so beside it a float64 array a
+   * constructor's helper converts reaches the consumer as float32 (wala/ML#1053).
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1474; the float32 of unknown shape is the product
+   * over a sum NumPy's {@code sum} has no summary for, so once it has one the consumer reads (4, 3)
+   * float32 alone.
+   */
+  @Test
+  public void testArithmetic() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_arithmetic.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 4, 3), new TensorType(FLOAT_32, null))));
+  }
+
+  /**
+   * Arithmetic on NumPy scalars makes a scalar, of rank 0, which may be no array, so the helper's
+   * array test is left undecided for it and the float64 array beside it keeps its dtype as well
+   * (wala/ML#1053). The float32 scalar is the conversion the scalar never takes.
+   */
+  @Test
+  public void testScalarArithmetic() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_scalar_arithmetic.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(FLOAT_32, 3),
+                TensorType.of(FLOAT_64, 3),
+                TensorType.of(FLOAT_32),
+                TensorType.of(FLOAT_64))));
+  }
 }

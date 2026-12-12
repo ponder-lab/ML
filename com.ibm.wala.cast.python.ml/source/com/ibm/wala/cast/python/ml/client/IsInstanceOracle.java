@@ -171,6 +171,17 @@ final class IsInstanceOracle {
   private IsInstanceOracle() {}
 
   /**
+   * Whether a class object is {@code np.ndarray}'s.
+   *
+   * @param classObject The class object.
+   * @return {@code true} iff its instances are NumPy arrays.
+   */
+  static boolean isArrayClass(InstanceKey classObject) {
+    return NumpyTypes.NDARRAY_TYPE.equals(
+        INSTANCE_TYPE_OF_CLASS.get(classObject.concreteType().getReference().getName().toString()));
+  }
+
+  /**
    * Whether an object is an instance of a class.
    *
    * @param object The object.
