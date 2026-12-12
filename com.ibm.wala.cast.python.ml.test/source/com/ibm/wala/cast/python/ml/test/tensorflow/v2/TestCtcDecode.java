@@ -5,6 +5,7 @@ import static java.util.Arrays.asList;
 import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
+import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
 import com.ibm.wala.util.CancelException;
 import java.io.IOException;
@@ -83,5 +84,37 @@ public class TestCtcDecode extends AbstractTensorTest {
   @Test
   public void testBeamSearch() throws ClassHierarchyException, CancelException, IOException {
     test("tf2_test_ctc_decode_beam.py", "consume", 1, 1, Map.of(2, Set.of(TENSOR_1_2_FLOAT32)));
+  }
+
+  /**
+   * The list of decoded sequences is no tensor, by its tensor types as by its shapes and dtypes.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testList() throws ClassHierarchyException, CancelException, IOException {
+    test("tf2_test_ctc_decode_list.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * Where {@code y_pred}'s shape does not resolve, the batch is unresolved, not dynamic: nothing
+   * shows that it is {@code None}.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testUnresolvedBatch() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_ctc_decode_unresolved_batch.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(1))))));
   }
 }

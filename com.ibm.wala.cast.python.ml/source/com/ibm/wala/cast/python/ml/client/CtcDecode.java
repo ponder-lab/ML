@@ -32,7 +32,9 @@ import java.util.Set;
  *
  * <p>The summary returns a tuple holding the list, which holds the first sequence, and the log
  * probabilities, so a component is read at its path: {@code [0, 0]} for the first sequence and
- * {@code [1]} for the log probabilities. The list itself is no tensor.
+ * {@code [1]} for the log probabilities. The list itself is no tensor. A beam search with {@code
+ * top_paths} above one decodes that many sequences, of which only the first, {@code [0, 0]}, is
+ * modeled; {@code [0, k]} for a later {@code k} reads nothing.
  *
  * @see <a
  *     href="https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/ctc_decode">tf.keras.backend.ctc_decode</a>
@@ -139,6 +141,8 @@ public class CtcDecode extends TensorGenerator implements TupleElementProvider {
 
   @Override
   public Set<TensorType> getTensorTypesForIndex(PropagationCallGraphBuilder builder, int index) {
+    // The list of sequences is no tensor, as its shapes and dtypes read.
+    if (index == DECODED_INDEX) return Collections.emptySet();
     return this.getTensorTypesForPath(builder, List.of(index));
   }
 
@@ -160,7 +164,8 @@ public class CtcDecode extends TensorGenerator implements TupleElementProvider {
    * The leading dimensions of {@code y_pred}'s shapes.
    *
    * @param builder The builder.
-   * @return The batches, or a dynamic one when {@code y_pred}'s shape does not resolve.
+   * @return The batches, or an unresolved one when {@code y_pred}'s shape does not resolve, since
+   *     that is no evidence of a {@code None} batch.
    */
   private Set<Dimension<?>> getBatches(PropagationCallGraphBuilder builder) {
     Set<List<Dimension<?>>> shapes = null;
@@ -176,9 +181,9 @@ public class CtcDecode extends TensorGenerator implements TupleElementProvider {
     Set<Dimension<?>> ret = HashSetFactory.make();
     if (shapes != null)
       for (List<Dimension<?>> shape : shapes)
-        if (shape == null || shape.isEmpty()) return Set.of(DynamicDim.INSTANCE);
+        if (shape == null || shape.isEmpty()) return Set.of(UnresolvedDim.INSTANCE);
         else ret.add(shape.get(0));
-    return ret.isEmpty() ? Set.of(DynamicDim.INSTANCE) : ret;
+    return ret.isEmpty() ? Set.of(UnresolvedDim.INSTANCE) : ret;
   }
 
   /**
