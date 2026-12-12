@@ -178,4 +178,18 @@ public class TestKerasCallInput extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TensorType.of(FLOAT_32, 3).asSparse())));
   }
+
+  /**
+   * The copy a layer makes of a list a concatenation made holds the concatenation's elements, so
+   * {@code call} unpacks a tensor from it.
+   */
+  @Test
+  public void testConcatenated() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_keras_call_input_concatenated.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_FLOAT32)));
+  }
 }

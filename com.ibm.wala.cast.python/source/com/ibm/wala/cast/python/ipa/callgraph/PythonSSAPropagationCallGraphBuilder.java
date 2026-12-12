@@ -5498,17 +5498,19 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
       Set<InstanceKey> above = HashSetFactory.make(ancestors);
       above.add(source);
-      // What a list's `append` calls added is held apart from its positions, and no catalog names
-      // it, so the copy takes the conversions of those elements too.
-      IField appended = resolveRootField(cha, LIST_APPEND_CONTENTS_FIELD);
-      if (appended != null) {
+      // What a list's `append` calls added, and the elements of a list a concatenation or a
+      // repetition made, are held apart from its positions, and no catalog names them, so the copy
+      // takes the conversions of those elements too.
+      for (String name : List.of(LIST_APPEND_CONTENTS_FIELD, LIST_OPERATION_CONTENTS_FIELD)) {
+        IField contents = resolveRootField(cha, name);
+        if (contents == null) continue;
         List<Object> next = new ArrayList<>(path);
-        next.add(LIST_APPEND_CONTENTS_FIELD);
+        next.add(name);
         getSystem()
             .newConstraint(
-                factory.getPointerKeyForInstanceField(copy, appended),
+                factory.getPointerKeyForInstanceField(copy, contents),
                 new CallInputOperator(node, pc, List.copyOf(next), Set.copyOf(above)),
-                factory.getPointerKeyForInstanceField(source, appended));
+                factory.getPointerKeyForInstanceField(source, contents));
       }
       getSystem()
           .newSideEffect(
