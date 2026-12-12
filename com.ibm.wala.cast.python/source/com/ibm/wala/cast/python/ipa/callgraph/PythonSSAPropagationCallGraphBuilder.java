@@ -149,6 +149,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiFunction;
 import java.util.logging.Logger;
 
 public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallGraphBuilder {
@@ -13458,6 +13459,27 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * @return The truth, or {@code null} when the call is not an {@code isinstance} test.
    */
   public Truth isInstanceFor(CGNode node, PythonInvokeInstruction call, InstanceKey object) {
+    return this.isInstanceFor(node, call, object, (o, c) -> Truth.BOTH);
+  }
+
+  /**
+   * Whether one object passes an {@code isinstance} test, as {@link #isInstanceFor(CGNode,
+   * PythonInvokeInstruction, InstanceKey)} decides it, but asking a reader of the solved analysis
+   * of each class the guard validator leaves undecided for the object (<a
+   * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>).
+   *
+   * @param node The node whose IR holds the call.
+   * @param call The call.
+   * @param object The object.
+   * @param undecided Whether the object is an instance of a class object, asked when the guard
+   *     validator answers {@link Truth#BOTH}.
+   * @return The truth, or {@code null} when the call is not an {@code isinstance} test.
+   */
+  public Truth isInstanceFor(
+      CGNode node,
+      PythonInvokeInstruction call,
+      InstanceKey object,
+      BiFunction<InstanceKey, InstanceKey, Truth> undecided) {
     if (guardValidator == null
         || call.getNumberOfUses() != 3
         || call.getNumberOfKeywordParameters() != 0
@@ -13476,7 +13498,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     for (int classValue : classValues) {
       Collection<InstanceKey> classes = guardContents(node, symbolTable, du, classValue);
       if (classes == null || classes.isEmpty()) return Truth.BOTH;
-      Truth answer = instanceOfOneOf(object, classes, reader);
+      Truth answer = instanceOfOneOf(object, classes, reader, undecided);
       // An instance of one element of the tuple is an instance of the tuple.
       if (answer == Truth.TRUE) return Truth.TRUE;
       if (answer != Truth.FALSE) member = Truth.BOTH;
@@ -13565,7 +13587,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       // doubt is the object's, and a set still to fill makes it wait.
       Truth member = Truth.FALSE;
       for (Collection<InstanceKey> classValue : classes) {
-        Truth answer = instanceOfOneOf(object, classValue, reader);
+        Truth answer = instanceOfOneOf(object, classValue, reader, (o, c) -> Truth.BOTH);
         if (answer == Truth.TRUE) {
           member = Truth.TRUE;
           break;
@@ -13587,13 +13609,19 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * @param object The object.
    * @param classObjects The class objects the value may be.
    * @param reader Reads another value's set.
+   * @param undecided Whether the object is an instance of a class object the guard validator leaves
+   *     undecided.
    * @return The answer, {@link Truth#NEITHER} while one it reads holds nothing yet.
    */
   private Truth instanceOfOneOf(
-      InstanceKey object, Collection<InstanceKey> classObjects, SetReader reader) {
+      InstanceKey object,
+      Collection<InstanceKey> classObjects,
+      SetReader reader,
+      BiFunction<InstanceKey, InstanceKey, Truth> undecided) {
     boolean isOne = false, isNotOne = false, pending = false;
     for (InstanceKey classObject : classObjects) {
       Truth answer = guardValidator.isInstance(object, classObject, reader);
+      if (answer == Truth.BOTH) answer = undecided.apply(object, classObject);
       if (answer == Truth.BOTH) return Truth.BOTH;
       if (answer == Truth.TRUE) isOne = true;
       else if (answer == Truth.FALSE) isNotOne = true;

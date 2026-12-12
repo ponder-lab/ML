@@ -1,13 +1,17 @@
 package com.ibm.wala.cast.python.ml.client;
 
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType.UNKNOWN;
+import static com.ibm.wala.cast.python.util.Util.isPythonScalarKey;
 
 import com.ibm.wala.cast.ir.ssa.AstPropertyRead;
 import com.ibm.wala.cast.ir.ssa.CAstBinaryOp;
+import com.ibm.wala.cast.loader.AstMethod;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.Truth;
+import com.ibm.wala.cast.python.ml.types.NumpyTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
+import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
 import com.ibm.wala.cast.python.ssa.PythonInvokeInstruction;
 import com.ibm.wala.cast.python.types.PythonTypes;
 import com.ibm.wala.ipa.callgraph.CGNode;
@@ -15,6 +19,7 @@ import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
 import com.ibm.wala.ipa.callgraph.propagation.ConstantKey;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointerAnalysis;
+import com.ibm.wala.ipa.callgraph.propagation.PointsToSetVariable;
 import com.ibm.wala.ipa.callgraph.propagation.PropagationCallGraphBuilder;
 import com.ibm.wala.shrike.shrikeBT.IConditionalBranchInstruction;
 import com.ibm.wala.shrike.shrikeBT.IUnaryOpInstruction;
@@ -488,7 +493,7 @@ final class DTypeGuards {
       boolean passes = true;
       for (Test test : tests) {
         PythonInvokeInstruction call = (PythonInvokeInstruction) test.instruction();
-        Truth truth = builder.isInstanceFor(node, call, object);
+        Truth truth = builder.isInstanceFor(node, call, object, (o, c) -> isArray(builder, o, c));
         if (truth == null) truth = builder.isTensorFor(node, call, object);
         if (truth == null) {
           passes = false;
@@ -514,6 +519,39 @@ final class DTypeGuards {
           PythonTypes.set,
           PythonTypes.string);
 
+  /**
+   * Whether an allocation is the object the analysis makes for a call of a tensor (<a
+   * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>). A call of a value the analysis
+   * may read as a function, such as a property's {@code self._x()} under an {@code
+   * isinstance(self._x, types.FunctionType)} test it leaves undecided, reaches the tensor type's
+   * own {@code do}, which allocates a generic {@code object} as for a class's instance. A tensor is
+   * not callable, so at run time the call raises and the object stands for no value. Any other
+   * generic {@code object}, such as a program class's instance, may stand for a value, so it is not
+   * one of these.
+   *
+   * @param allocation The allocation.
+   * @return {@code true} iff it is a generic {@code object} the tensor type's {@code do} allocates.
+   */
+  private static boolean isCallOfTensor(AllocationSiteInNode allocation) {
+    return allocation.concreteType().getReference().equals(PythonTypes.object)
+        && allocation
+            .getNode()
+            .getMethod()
+            .getDeclaringClass()
+            .getReference()
+            .equals(TensorFlowTypes.TENSOR_TYPE);
+  }
+
+  /**
+   * The dtype of the result of each summary that allocates its result untyped, by the summary (<a
+   * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>). The analysis types no {@code
+   * tf_sparse} sparse matrix, but {@code tf_sparse.eye} takes no dtype, and in {@code tf_sparse}
+   * 0.0.17 builds its values as {@code tf.ones([num_rows], dtype=tf.float32)}, so its matrix is
+   * float32.
+   */
+  private static final Map<String, DType> UNTYPED_RESULT_DTYPES =
+      Map.of("Ltf_sparse/eye", DType.FLOAT32);
+
   /** Whether an object may carry a dtype. */
   private static boolean mayHold(
       PropagationCallGraphBuilder builder, InstanceKey object, DType dtype) {
@@ -527,12 +565,140 @@ final class DTypeGuards {
     }
     if (object instanceof AllocationSiteInNode allocation) {
       if (DTYPELESS.contains(allocation.concreteType().getReference())) return false;
-      TensorGenerator generator =
-          TensorGenerator.createManualGenerator(allocation.getNode(), allocation, builder);
+      if (isCallOfTensor(allocation)) return false;
+      DType known =
+          UNTYPED_RESULT_DTYPES.get(
+              allocation.getNode().getMethod().getDeclaringClass().getName().toString());
+      if (known != null) return dtype == known;
+      TensorGenerator generator = generatorOf(builder, allocation);
       if (generator == null) return true;
       Set<DType> dtypes = TensorGenerator.memoizedDTypes(builder, generator);
       return dtypes == null || dtypes.contains(dtype) || dtypes.contains(UNKNOWN);
     }
     return true;
+  }
+
+  /**
+   * Whether an array is an instance of {@code np.ndarray}, read from its shape once the analysis is
+   * solved (<a href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>). The NumPy summaries
+   * allocate a scalar as an array too, of rank 0, so the guard validator decides an array only by
+   * the op that makes it; an array whose every shape is of a known rank of one or more is no
+   * scalar, whatever op made it, as {@code np.random.randn(5, 20)} or arithmetic over a matrix.
+   *
+   * @param builder The builder.
+   * @param object The object.
+   * @param classObject The class object it is tested against.
+   * @return {@link Truth#TRUE} for such an array tested against {@code np.ndarray}, {@link
+   *     Truth#BOTH} otherwise.
+   */
+  private static Truth isArray(
+      PropagationCallGraphBuilder builder, InstanceKey object, InstanceKey classObject) {
+    if (!IsInstanceOracle.isArrayClass(classObject)
+        || !(object instanceof AllocationSiteInNode allocation)
+        || !allocation.concreteType().getReference().equals(NumpyTypes.NDARRAY_TYPE))
+      return Truth.BOTH;
+    if (!Boolean.TRUE.equals(isMadeOfArrays(builder, allocation, false, new HashSet<>())))
+      return Truth.BOTH;
+    TensorGenerator generator = generatorOf(builder, allocation);
+    if (generator == null) return Truth.BOTH;
+    ShapeResult shapes = TensorGenerator.memoizedShapeResult(builder, generator);
+    if (shapes.hasUnknown() || shapes.members().isEmpty()) return Truth.BOTH;
+    for (List<Dimension<?>> shape : shapes.members())
+      if (shape == null || shape.isEmpty()) return Truth.BOTH;
+    return Truth.TRUE;
+  }
+
+  /** The types of the arrays arithmetic over which makes an array. */
+  private static final Set<TypeReference> ARRAY_TYPES = arrayTypes();
+
+  private static Set<TypeReference> arrayTypes() {
+    Set<TypeReference> types = new HashSet<>(TensorFlowTypes.KERAS_DATASET_ARRAYS);
+    types.add(NumpyTypes.NDARRAY_TYPE);
+    return Set.copyOf(types);
+  }
+
+  /**
+   * Whether an array is one at run time, as far as the objects it is made from tell (<a
+   * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>). An array a summary allocates,
+   * outside the program's own code, is one. The analysis also allocates an array at a program's
+   * arithmetic, element read or slice for each array operand or receiver, whatever the others are
+   * (wala/ML#1009, wala/ML#916), but arithmetic beside a tensor makes a tensor, and so does a read
+   * of what it makes. Such an array is one only when each operand is a constant, a Python number or
+   * an array made of arrays, and the receiver an array made of arrays; an operand or receiver that
+   * holds nothing may be a tensor the analysis does not see.
+   *
+   * @param builder The builder.
+   * @param object The object.
+   * @param operand Whether the object is an arithmetic operand, which may be a number.
+   * @param walk The arrays already on the walk.
+   * @return {@code true} or {@code false}, or {@code null} for an array already on the walk, which
+   *     adds nothing to what the others say, as a loop's operand made from its own result.
+   */
+  private static Boolean isMadeOfArrays(
+      PropagationCallGraphBuilder builder,
+      InstanceKey object,
+      boolean operand,
+      Set<InstanceKey> walk) {
+    if (operand && (object instanceof ConstantKey || isPythonScalarKey(object))) return true;
+    if (!(object instanceof AllocationSiteInNode allocation)
+        || !ARRAY_TYPES.contains(allocation.concreteType().getReference())) return false;
+    CGNode node = allocation.getNode();
+    if (!(node.getMethod() instanceof AstMethod)) return true;
+    if (!walk.add(object)) return null;
+    IR ir = node.getIR();
+    if (ir == null) return false;
+    int pc = allocation.getSite().getProgramCounter();
+    SSAInstruction at = null;
+    for (SSAInstruction instruction : ir.getInstructions())
+      if (instruction != null && instruction.iIndex() == pc) at = instruction;
+    List<Integer> sources;
+    boolean arithmetic = at instanceof SSABinaryOpInstruction;
+    if (arithmetic) sources = List.of(at.getUse(0), at.getUse(1));
+    else if (at instanceof AstPropertyRead read) sources = List.of(read.getObjectRef());
+    else if (at instanceof PythonInvokeInstruction call && call.getNumberOfUses() > 1)
+      sources = List.of(call.getUse(1));
+    else return false;
+    SymbolTable symbolTable = ir.getSymbolTable();
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    Boolean ret = null;
+    for (int source : sources) {
+      if (symbolTable.isConstant(source)) {
+        if (arithmetic) continue;
+        return false;
+      }
+      boolean holds = false;
+      for (InstanceKey made :
+          pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, source))) {
+        holds = true;
+        Boolean answer = isMadeOfArrays(builder, made, arithmetic, walk);
+        if (Boolean.FALSE.equals(answer)) return false;
+        if (answer != null) ret = true;
+      }
+      if (!holds) return false;
+    }
+    return ret;
+  }
+
+  /**
+   * The generator of an allocation: the op's that allocates it, or, for the result of a binary
+   * operator or a slice allocated at the instruction that makes it (wala/ML#1009, wala/ML#916), the
+   * generator of that instruction's result, as delegation reads it (wala/ML#1053).
+   *
+   * @param builder The builder.
+   * @param allocation The allocation.
+   * @return The generator, or {@code null} for none.
+   */
+  private static TensorGenerator generatorOf(
+      PropagationCallGraphBuilder builder, AllocationSiteInNode allocation) {
+    TensorGenerator generator =
+        TensorGenerator.createManualGenerator(allocation.getNode(), allocation, builder);
+    if (generator != null) return generator;
+    PointsToSetVariable source = TensorGenerator.sliceCallSource(builder, allocation);
+    if (source == null) return null;
+    try {
+      return TensorGeneratorFactory.getGenerator(source, builder);
+    } catch (IllegalArgumentException e) {
+      return null;
+    }
   }
 }
