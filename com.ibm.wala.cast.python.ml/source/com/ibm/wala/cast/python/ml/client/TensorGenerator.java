@@ -5355,8 +5355,11 @@ public abstract class TensorGenerator implements Cloneable {
    * not stand for every value it takes (wala/ML#1320, wala/ML#1321): a property read with a write
    * of such a value ({@link #readMayTakeUnseenValue}), a global read with one ({@link
    * #globalHasUnseenWrite}), a call whose callee may return one ({@link #mayReturnUnseenValue}), a
-   * φ with such an operand, or a parameter for which a caller passes one. A walk longer than {@link
-   * #UNSEEN_VALUE_WALK_LIMIT} values answers that one may be.
+   * φ with such an operand, a lexical read whose definer frame holds one, or a parameter for which
+   * a caller passes one. A caller that passes a {@code **} argument and no keyword of the
+   * parameter's name may pass it in the spread, so its default does not stand for every value the
+   * parameter takes. A walk longer than {@link #UNSEEN_VALUE_WALK_LIMIT} values answers that one
+   * may be.
    *
    * @param builder The builder.
    * @param node The node whose IR defines the value.
@@ -5375,7 +5378,8 @@ public abstract class TensorGenerator implements Cloneable {
     // parsed configuration that reaches a φ or an argument is.
     if (holdsNoObject(builder.getPointerAnalysis(), node, vn)) return true;
     SSAInstruction def = node.getDU().getDef(vn);
-    if (def instanceof PythonPropertyRead read) return readMayTakeUnseenValue(builder, node, read);
+    if (def instanceof PythonPropertyRead read)
+      return readMayTakeUnseenValue(builder, node, read, visited);
     if (def instanceof AstGlobalRead global)
       return globalHasUnseenWrite(builder, global.getGlobalName());
     if (def instanceof SSAAbstractInvokeInstruction call)
@@ -5383,6 +5387,16 @@ public abstract class TensorGenerator implements Cloneable {
     if (def instanceof SSAPhiInstruction phi) {
       for (int i = 0; i < phi.getNumberOfUses(); i++)
         if (mayTakeUnseenValue(builder, node, phi.getUse(i), visited)) return true;
+      return false;
+    }
+    // A comprehension reads its enclosing frame's locals lexically, so the value is what each
+    // definer frame holds; a read with no definer this resolves may take any.
+    if (def instanceof AstLexicalRead) {
+      Set<Pair<CGNode, Integer>> definers = lexicalDefiners(builder, node, vn);
+      if (definers.isEmpty()) return true;
+      for (Pair<CGNode, Integer> definer : definers)
+        if (definer.snd <= 0 || mayTakeUnseenValue(builder, definer.fst, definer.snd, visited))
+          return true;
       return false;
     }
     if (def != null) return false;
@@ -5397,6 +5411,10 @@ public abstract class TensorGenerator implements Cloneable {
           int argument = callerArgumentValueNumber(call, position);
           if (argument == AMBIGUOUS_ARGUMENT) argument = keywordArgument(node, vn, call);
           if (argument == AMBIGUOUS_ARGUMENT) return true;
+          // A `**` argument is the keyword the front end names "null".
+          if (argument == 0
+              && call instanceof PythonInvokeInstruction pyCall
+              && pyCall.getKeywords().contains("null")) return true;
           if (argument > 0 && mayTakeUnseenValue(builder, caller, argument, visited)) return true;
         }
     }
@@ -5405,20 +5423,26 @@ public abstract class TensorGenerator implements Cloneable {
 
   /**
    * Decides whether a property read may take a value no points-to set holds: one of the objects it
-   * reads from has a write of the property that stores such a value ({@link #hasUnseenWrite}). A
-   * read whose member is neither a string nor an integer constant may read any field, and is
-   * decided so.
+   * reads from has a write of the property that stores such a value ({@link #hasUnseenWrite}), or
+   * one whose stored value may take one ({@link #mayTakeUnseenValue}), as a parameter's default
+   * that a {@code **} argument may replace does. A read whose member is neither a string nor an
+   * integer constant may read any field, and is decided so.
    *
    * @param builder The builder.
    * @param node The node whose IR holds the read.
    * @param read The read.
+   * @param visited The values already read; grown.
    * @return Whether such a value may reach the read.
    */
   private static boolean readMayTakeUnseenValue(
-      PropagationCallGraphBuilder builder, CGNode node, PythonPropertyRead read) {
+      PropagationCallGraphBuilder builder,
+      CGNode node,
+      PythonPropertyRead read,
+      Set<Pair<CGNode, Integer>> visited) {
     String field = constantMemberName(node.getIR().getSymbolTable(), read.getMemberRef());
     if (field == null) return true;
     PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    Set<InstanceKey> objects = HashSetFactory.make();
     for (InstanceKey object :
         excludeClientOnlyKeys(
             pa.getPointsToSet(
@@ -5427,10 +5451,40 @@ public abstract class TensorGenerator implements Cloneable {
       // hold what its source's do (wala/ML#1428).
       while (object instanceof CallInputKey copy && !copy.isLeaf()) {
         if (hasUnseenWrite(builder, object, field)) return true;
+        objects.add(object);
         object = copy.getSource();
       }
       if (hasUnseenWrite(builder, object, field)) return true;
+      objects.add(object);
     }
+    return mayWriteUnseenValue(builder, objects, field, visited);
+  }
+
+  /**
+   * Decides whether a write of a field on one of the given objects stores a value that may take a
+   * value no points-to set holds ({@link #mayTakeUnseenValue}), such as a parameter's default that
+   * a {@code **} argument may replace. Unlike {@link #hasUnseenWrite}, which asks only whether the
+   * stored value's set is empty, this follows the stored value back to what defines it.
+   *
+   * @param builder The builder.
+   * @param objects The objects whose field is read.
+   * @param field The field's name.
+   * @param visited The values already read; grown.
+   * @return Whether such a write may reach the field.
+   */
+  private static boolean mayWriteUnseenValue(
+      PropagationCallGraphBuilder builder,
+      Set<InstanceKey> objects,
+      String field,
+      Set<Pair<CGNode, Integer>> visited) {
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    for (PropertyWriteSite write :
+        propertyWriteIndex(builder).byAttribute().getOrDefault(field, List.of()))
+      for (InstanceKey object : pointsToSet(pa, write.node(), write.object()))
+        if (objects.contains(object)) {
+          if (mayTakeUnseenValue(builder, write.node(), write.value(), visited)) return true;
+          break;
+        }
     return false;
   }
 
@@ -6089,6 +6143,19 @@ public abstract class TensorGenerator implements Cloneable {
       Object value = ((ConstantKey<?>) only).getValue();
       if (value == null || (constant != null && !constant.equals(value))) return null;
       constant = value;
+    }
+    Set<InstanceKey> objects = HashSetFactory.make();
+    excludeClientOnlyKeys(
+            pa.getPointsToSet(
+                pa.getHeapModel().getPointerKeyForLocal(node, propRead.getObjectRef())))
+        .forEach(objects::add);
+    if (mayWriteUnseenValue(builder, objects, fn, HashSetFactory.make())) {
+      LOGGER.fine(
+          () ->
+              "ATTR-FOLD a write of "
+                  + fn
+                  + " stores a value that may take one no points-to set holds; declines.");
+      return null;
     }
     Object folded = constant;
     LOGGER.fine(() -> "ATTR-FOLD " + fn + " => " + folded + " in " + describe(node) + ".");
