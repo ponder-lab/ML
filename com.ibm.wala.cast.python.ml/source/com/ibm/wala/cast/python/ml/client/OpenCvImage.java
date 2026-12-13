@@ -32,7 +32,8 @@ import java.util.Set;
  * <ul>
  *   <li>{@code imread(filename, flags=IMREAD_COLOR)}: {@code uint8}, of shape {@code (h, w, 3)} for
  *       {@code IMREAD_COLOR} and {@code (h, w)} for {@code IMREAD_GRAYSCALE}. Any other flag, or
- *       one that cannot be read, may give either rank or four channels, so the shape is unknown.
+ *       one that cannot be read, may give either rank, four channels or another depth, so the shape
+ *       and the dtype are unknown.
  *   <li>{@code cvtColor(src, code)}: {@code src}'s dtype, and {@code src}'s shape for a conversion
  *       that swaps the order of three channels, {@code COLOR_BGR2RGB} or {@code COLOR_RGB2BGR}. Any
  *       other conversion may change the channels, so the shape is unknown.
@@ -124,43 +125,67 @@ public class OpenCvImage extends TensorGenerator {
   }
 
   /**
-   * The shape {@code imread} reads by its flags: {@code IMREAD_COLOR} where a call omits them.
+   * The shape {@code imread} reads by its flags: {@code (h, w, 3)} for {@code IMREAD_COLOR} and
+   * {@code (h, w)} for {@code IMREAD_GRAYSCALE}.
    *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
    * @return The shapes, or {@code null} when the flags may give another.
    */
   private Set<List<Dimension<?>>> imreadShapes(PropagationCallGraphBuilder builder) {
-    OrdinalSet<InstanceKey> flags =
-        this.getArgumentPointsToSet(builder, FLAGS_POSITION, FLAGS_NAME);
-    if (flags == null || flags.isEmpty())
-      return this.anyCallSuppliesFlags(builder) ? null : Set.of(COLOR);
+    Set<Integer> flags = this.imreadFlags(builder);
+    if (flags == null) return null;
     Set<List<Dimension<?>>> ret = HashSetFactory.make();
-    for (InstanceKey key : flags) {
-      Object value = key instanceof ConstantKey<?> constant ? constant.getValue() : null;
-      if (!(value instanceof Number number)) return null;
-      if (number.intValue() == IMREAD_COLOR) ret.add(COLOR);
-      else if (number.intValue() == IMREAD_GRAYSCALE) ret.add(GRAYSCALE);
+    for (int flag : flags)
+      if (flag == IMREAD_COLOR) ret.add(COLOR);
+      else if (flag == IMREAD_GRAYSCALE) ret.add(GRAYSCALE);
       else return null;
-    }
     return ret;
   }
 
   /**
-   * Whether some call of {@code imread} passes flags, by position or by name, or arguments whose
-   * positions cannot be read.
+   * The flags {@code imread}'s calls may pass: each constant its {@code flags} argument may be, and
+   * {@code IMREAD_COLOR}, the default, where a call omits it. One node may serve calls that pass
+   * flags and calls that do not, so both are read.
    *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
-   * @return {@code true} iff a call may pass them.
+   * @return The flags, or {@code null} when a call may pass flags whose value cannot be read.
    */
-  private boolean anyCallSuppliesFlags(PropagationCallGraphBuilder builder) {
+  private Set<Integer> imreadFlags(PropagationCallGraphBuilder builder) {
+    Set<Integer> ret = HashSetFactory.make();
+    OrdinalSet<InstanceKey> flags =
+        this.getArgumentPointsToSet(builder, FLAGS_POSITION, FLAGS_NAME);
+    if (flags != null)
+      for (InstanceKey key : flags) {
+        Object value = key instanceof ConstantKey<?> constant ? constant.getValue() : null;
+        if (!(value instanceof Number number)) return null;
+        ret.add(number.intValue());
+      }
+    boolean supplies = false;
+    boolean omits = false;
     for (Pair<CGNode, SSAAbstractInvokeInstruction> caller :
         getCallerInvokes(builder, this.getNode())) {
-      if (!(caller.snd instanceof PythonInvokeInstruction invoke)) return true;
-      if (invoke.firstStarredPosition() > 0
-          || invoke.getNumberOfPositionalParameters() > FLAGS_POSITION + 1
-          || invoke.getKeywords().contains(FLAGS_NAME)) return true;
+      if (suppliesFlags(caller.snd)) supplies = true;
+      else omits = true;
     }
-    return false;
+    // A call passes flags no points-to set holds a constant for.
+    if (supplies && ret.isEmpty()) return null;
+    if (omits || !supplies) ret.add(IMREAD_COLOR);
+    return ret;
+  }
+
+  /**
+   * Whether a call of {@code imread} may pass flags: by position, by name, or in arguments whose
+   * positions or names cannot be read, a starred argument or a {@code **} spread.
+   *
+   * @param call The call.
+   * @return {@code true} iff the call may pass them.
+   */
+  private static boolean suppliesFlags(SSAAbstractInvokeInstruction call) {
+    if (!(call instanceof PythonInvokeInstruction invoke)) return true;
+    return invoke.firstStarredPosition() > 0
+        || invoke.getNumberOfPositionalParameters() > FLAGS_POSITION + 1
+        || invoke.getKeywords().contains(FLAGS_NAME)
+        || invoke.getKeywords().contains(DOUBLE_STARRED_KEYWORD);
   }
 
   /**
@@ -197,11 +222,21 @@ public class OpenCvImage extends TensorGenerator {
     return shapes == null || shapes.isEmpty() ? null : shapes;
   }
 
-  /** {@code uint8} for {@code imread}, and the image argument's dtype otherwise. */
+  /**
+   * For {@code imread}, {@code uint8} where its flags are {@code IMREAD_COLOR} or {@code
+   * IMREAD_GRAYSCALE}, which read eight bits per channel, and unknown otherwise, since {@code
+   * IMREAD_UNCHANGED} and the flags that keep the file's depth may read {@code uint16} or {@code
+   * float32}. For {@code cvtColor} and {@code resize}, the image argument's dtype.
+   */
   @Override
   protected Set<DType> getDefaultDTypes(PropagationCallGraphBuilder builder) {
-    if (this.getNode().getMethod().getDeclaringClass().getReference().equals(OpenCvTypes.IMREAD))
+    if (this.getNode().getMethod().getDeclaringClass().getReference().equals(OpenCvTypes.IMREAD)) {
+      Set<Integer> flags = this.imreadFlags(builder);
+      if (flags == null) return EnumSet.of(DType.UNKNOWN);
+      for (int flag : flags)
+        if (flag != IMREAD_COLOR && flag != IMREAD_GRAYSCALE) return EnumSet.of(DType.UNKNOWN);
       return EnumSet.of(UINT8);
+    }
     OrdinalSet<InstanceKey> source = this.getArgumentPointsToSet(builder, SRC_POSITION, SRC_NAME);
     if (source == null || source.isEmpty()) return EnumSet.of(DType.UNKNOWN);
     Set<DType> dtypes = this.getDTypesOfValue(builder, source);

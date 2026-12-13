@@ -68,4 +68,35 @@ public class TestOpenCv extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_UNRESOLVED_4_FLOAT32)));
   }
+
+  /** Flags a {@code **} spread may pass leave the shape and the dtype unknown. */
+  @Test
+  public void testImreadSpread() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_opencv_imread_spread.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE)));
+  }
+
+  /**
+   * {@code IMREAD_UNCHANGED} keeps the file's channels and depth, so the shape and the dtype are
+   * unknown.
+   */
+  @Test
+  public void testImreadUnchanged() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_opencv_imread_unchanged.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE)));
+  }
+
+  /** A call with the default flags beside one with {@code IMREAD_GRAYSCALE} reads a color image. */
+  @Test
+  public void testImreadMixed() throws ClassHierarchyException, CancelException, IOException {
+    test("tf2_test_opencv_imread_mixed.py", "consume", 1, 1, Map.of(2, Set.of(COLOR_IMAGE)));
+  }
 }

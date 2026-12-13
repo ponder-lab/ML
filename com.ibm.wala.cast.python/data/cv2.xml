@@ -1,6 +1,6 @@
 <?xml version="1.0" ?>
 <!DOCTYPE summary-spec>
-<!-- cv2 model -->
+<!-- cv2 model. The ML engine replaces this module object with the one its `opencv.xml` declares, which keeps `imread`'s and `imwrite`'s bodies below and adds the image functions' results, so a change here belongs there too (wala/ML#1478). -->
 <summary-spec>
   <classloader name="PythonLoader">
     <class name="cv2" allocatable="true">

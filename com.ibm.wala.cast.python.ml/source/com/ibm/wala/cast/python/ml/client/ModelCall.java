@@ -587,12 +587,6 @@ public class ModelCall extends TensorGenerator {
   }
 
   /**
-   * The keyword name a {@code **} argument reaches a call under: the parser gives it no name, and
-   * the translator spells the missing one this way.
-   */
-  private static final String DOUBLE_STARRED_KEYWORD = "null";
-
-  /**
    * What the calls that build a subclass instance pass as its {@code outputs} (wala/ML#1128).
    *
    * @param outputs The union of the points-to sets of the {@code outputs} the calls pass.
