@@ -187,12 +187,16 @@ public class Split extends PassThroughUnaryTensorGenerator {
         if (packed == null) return super.getDefaultShapes(builder);
         // A list whose length is not known packs into an extent that is not known (wala/ML#1404).
         OptionalInt length = getSequenceLength(builder, asin);
+        Set<List<Dimension<?>>> own = HashSetFactory.make();
         for (List<Dimension<?>> shape : packed) {
           List<Dimension<?>> out = new ArrayList<>(shape.size() + 1);
           out.add(length.isPresent() ? new NumericDim(length.getAsInt()) : UnresolvedDim.INSTANCE);
           out.addAll(shape);
-          ret.add(out);
+          own.add(out);
         }
+        // A model's whole input packed here keeps the sizes its build contract declares where the
+        // elements' do not resolve (wala/ML#1358).
+        ret.addAll(this.refineByCallInputContract(builder, asin, own));
       } else {
         ShapeResult member = this.getShapeResultFromTensor(builder, asin, false);
         if (member.hasUnknown()) return super.getDefaultShapes(builder);

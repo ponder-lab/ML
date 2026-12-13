@@ -2188,6 +2188,97 @@ public abstract class TensorGenerator implements Cloneable {
   }
 
   /**
+   * The shapes an object has, refined by the explicit {@code model.build(input_shape=...)}
+   * contracts of the Keras {@code call}s whose input it is ({@link #contractOfCallInput}, {@link
+   * #refineByContract}).
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param asin The object.
+   * @param shapes Its shapes.
+   * @return The shapes, refined where a contract matches.
+   */
+  protected Set<List<Dimension<?>>> refineByCallInputContract(
+      PropagationCallGraphBuilder builder,
+      AllocationSiteInNode asin,
+      Set<List<Dimension<?>>> shapes) {
+    if (shapes.isEmpty()) return shapes;
+    Set<List<Dimension<?>>> contract = this.contractOfCallInput(builder, asin);
+    if (contract == null) return shapes;
+    LOGGER.fine(
+        () ->
+            "Refining " + describe(asin) + "'s " + shapes + " by the contracts " + contract + ".");
+    return refineByContract(shapes, contract);
+  }
+
+  /**
+   * The explicit {@code model.build(input_shape=...)} contracts (wala/ML#717) of the Keras {@code
+   * call}s whose input an object is: the copy {@code Layer.__call__} makes of the whole input
+   * structure, keyed by the call that applies the layer (wala/ML#1428). The copy passes as it is
+   * into any layer that {@code call} applies in turn, so the contract follows the input there too
+   * (wala/ML#1358).
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param asin The object.
+   * @return The contracts' shapes, or {@code null} when the object is no such copy or no contract
+   *     resolves.
+   */
+  private Set<List<Dimension<?>>> contractOfCallInput(
+      PropagationCallGraphBuilder builder, AllocationSiteInNode asin) {
+    if (!(asin instanceof CallInputKey copy) || copy.isLeaf() || !copy.getPath().isEmpty())
+      return null;
+    CGNode applier = copy.getNode();
+    CallGraph callGraph = builder.getCallGraph();
+    Set<List<Dimension<?>>> ret = null;
+    for (Iterator<CallSiteReference> sites = applier.iterateCallSites(); sites.hasNext(); ) {
+      CallSiteReference site = sites.next();
+      if (site.getProgramCounter() != copy.getSite().getProgramCounter()) continue;
+      for (CGNode body : callGraph.getPossibleTargets(applier, site)) {
+        if (body.getIR() == null || body.getIR().getNumberOfParameters() < 3) continue;
+        Set<List<Dimension<?>>> contract =
+            this.contractSeedForCallInput(builder, body, body.getIR().getParameter(2));
+        if (contract == null || contract.isEmpty()) continue;
+        if (ret == null) ret = HashSetFactory.make();
+        ret.addAll(contract);
+      }
+    }
+    return ret;
+  }
+
+  /**
+   * A call input's shapes with an explicit {@code model.build(input_shape=...)} contract's sizes in
+   * place of the sizes the analysis could not compute (wala/ML#1358). The contract ties a built
+   * layer's call inputs to the built shape (wala/ML#717), so a member of the contract's rank whose
+   * every axis is {@link UnresolvedDim} or the contract's own size, such as the {@code [Unresolved,
+   * Unresolved]} rows of a list a loop grows with {@code append}, has the contract's sizes. A
+   * {@link DynamicDim} axis is TensorFlow's static {@code None}, which the contract does not fix,
+   * and a member that differs from the contract elsewhere stays as it is.
+   *
+   * @param members The input's shapes.
+   * @param contract The declared contract shapes, or {@code null} when there is none.
+   * @return The shapes, refined where a contract shape matches.
+   */
+  private static Set<List<Dimension<?>>> refineByContract(
+      Set<List<Dimension<?>>> members, Set<List<Dimension<?>>> contract) {
+    if (contract == null || contract.isEmpty()) return members;
+    Set<List<Dimension<?>>> ret = HashSetFactory.make();
+    for (List<Dimension<?>> member : members) {
+      boolean refined = false;
+      for (List<Dimension<?>> declared : contract) {
+        if (declared.size() != member.size()) continue;
+        boolean matches = true;
+        for (int i = 0; i < member.size() && matches; i++)
+          matches = member.get(i) instanceof UnresolvedDim || member.get(i).equals(declared.get(i));
+        if (matches) {
+          ret.add(declared);
+          refined = true;
+        }
+      }
+      if (!refined) ret.add(member);
+    }
+    return ret;
+  }
+
+  /**
    * Resolves the input contract an explicitly invoked {@code model.build(input_shape=(...))}
    * declares for the given Keras {@code call} body (wala/ML#717). The Keras contract ties a built
    * layer's call inputs to the built shape, so when the runtime arguments do not resolve, the

@@ -542,6 +542,27 @@ public class TestModelCall extends AbstractTensorTest {
   }
 
   /**
+   * As {@link #testBuildContract()}, each input built from a list a loop grows with {@code append}:
+   * the inputs resolve to sizes the analysis does not compute (wala/ML#1358), and the declared
+   * contract supplies them, so the returned piece is still {@code (8, 100) int32} (wala/ML#717).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testBuildContractAppended()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_build_contract_appended.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_32, 8, 100))));
+  }
+
+  /**
    * Parameter {@code x} of {@code NeuralNet.call} receives tensors from <b>four</b> source-level
    * call sites of {@code neural_net}, with three distinct runtime shapes (all {@code float32},
    * verified by Python {@code assert} statements in {@code neural_network.py}):
