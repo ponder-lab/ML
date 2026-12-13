@@ -971,6 +971,76 @@ public class TestConstructors extends AbstractTensorTest {
   }
 
   /**
+   * An {@code np.array} of an ndarray's {@code shape}, a tuple of one Python int per axis, is as
+   * long as the array's rank (wala/ML#1478).
+   */
+  @Test
+  public void testNpArrayShapeTuple()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_np_array_shape_tuple.py", "consume", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
+
+  /**
+   * An {@code np.array} of a concatenation of ndarrays' {@code shape}s is as long as their ranks'
+   * sum: a {@code shape} forces the concatenation's rank as a literal of scalars does
+   * (wala/ML#1478).
+   */
+  @Test
+  public void testNpArrayShapeConcat()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_array_shape_concat.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 6))));
+  }
+
+  /**
+   * An image's metadata, an {@code np.array} of a concatenation of the shape tuples a helper is
+   * passed and of {@code tuple} calls on one-element lists, is a vector of unresolved length: a
+   * {@code tuple} of a literal, and a concatenation with one, force the rank as the literal does
+   * (wala/ML#1478).
+   */
+  @Test
+  public void testNpArrayImageMeta()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_array_image_meta.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_FLOAT32)));
+  }
+
+  /** Control: an {@code np.array} of a repetition, whose length is not counted (wala/ML#960). */
+  @Test
+  public void testNpArrayRepetition()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_array_repetition.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * Control: an {@code np.array} of a concatenation with a list of unknown length is a vector of
+   * unresolved length (wala/ML#907, wala/ML#1478).
+   */
+  @Test
+  public void testNpArrayConcatAppended()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_array_concat_appended.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_FLOAT32)));
+  }
+
+  /**
    * As {@link #testNpArrayExceptContinue()}, through a NumPy function built on {@code np.array}:
    * the dtype read of its argument, which its type feed declares from, threw on the exception's key
    * (wala/ML#1357). The read takes the exception as a member of unknown dtype.

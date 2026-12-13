@@ -4496,6 +4496,13 @@ public abstract class TensorGenerator implements Cloneable {
       }
     }
 
+    // An ndarray's `shape` is a sequence as long as the array's rank, which its points-to set
+    // does not show (wala/ML#1478).
+    if (partial == null) {
+      int receiver = arrayShapeReceiver(builder, node, valueNumber);
+      if (receiver > 0) return this.shapeResultOfArrayShape(builder, node, receiver, exact);
+    }
+
     // The value is untraceable (empty points-to set and no recoverable def/parameter chain). Floor
     // to ⊥ (not a tensor) rather than throwing: this preserves the behavior from when the throw was
     // caught upstream and treated as not-a-tensor, but removes the abort risk for any caller that
@@ -4569,7 +4576,9 @@ public abstract class TensorGenerator implements Cloneable {
     List<Set<Dimension<?>>> lengths = new ArrayList<>(2);
     for (int u = 0; u < 2; u++) {
       int operandVn = binop.getUse(u);
-      boolean literal = isSequenceLiteral(node, operandVn);
+      // An ndarray's `shape`, a `tuple` or `list` of a literal, and a concatenation of either force
+      // the rank as a literal of scalars does (wala/ML#1478).
+      boolean literal = isFlatSequence(builder, node, operandVn, 0);
       if (!literal && TensorGeneratorFactory.isTensorLibraryCallResult(node, operandVn, builder))
         return null;
       Set<List<Dimension<?>>> members =
@@ -4609,6 +4618,91 @@ public abstract class TensorGenerator implements Cloneable {
                 + finalRet
                 + " (wala/ML#907).");
     return ShapeResult.of(ret);
+  }
+
+  /**
+   * The array whose {@code shape} attribute defines a value, when the value is such a read and the
+   * receiver may only be ndarrays (wala/ML#1478). The attribute is a tuple of one Python int per
+   * axis, which the builder allocates for points-to clients only (wala/ML#1159), so a shape reader
+   * finds the read by its definition, not by its points-to set.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for PA lookup.
+   * @param node The {@link CGNode} whose IR defines {@code vn}.
+   * @param vn The value number.
+   * @return The receiver's value number, or {@code -1} when the value is no such read.
+   */
+  private static int arrayShapeReceiver(PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    if (vn <= 0 || node.getDU() == null) return -1;
+    if (!(node.getDU().getDef(vn) instanceof PythonPropertyRead read)) return -1;
+    SymbolTable st = node.getIR().getSymbolTable();
+    int member = read.getMemberRef();
+    if (!st.isStringConstant(member) || !"shape".equals(st.getStringValue(member))) return -1;
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    OrdinalSet<InstanceKey> receivers =
+        excludeClientOnlyKeys(
+            pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, read.getObjectRef())));
+    if (receivers == null || receivers.isEmpty()) return -1;
+    for (InstanceKey receiver : receivers)
+      if (!NumpyTypes.NDARRAY_TYPE.equals(receiver.concreteType().getReference())) return -1;
+    return read.getObjectRef();
+  }
+
+  /**
+   * The shape of an ndarray's {@code shape} attribute, a sequence as long as the array's rank (<a
+   * href="https://github.com/wala/ML/issues/1478">wala/ML#1478</a>). An array of unknown rank gives
+   * an unresolved length.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param node The {@link CGNode} whose IR holds the attribute read.
+   * @param receiver The array's value number.
+   * @param exact Whether the array is read exactly.
+   * @return The attribute's shapes.
+   */
+  private ShapeResult shapeResultOfArrayShape(
+      PropagationCallGraphBuilder builder, CGNode node, int receiver, boolean exact) {
+    ShapeResult array = this.getShapeResult(builder, node, receiver, exact);
+    Set<List<Dimension<?>>> ret = HashSetFactory.make();
+    for (List<Dimension<?>> member : array.members())
+      ret.add(List.of(new NumericDim(member.size())));
+    if (array.hasUnknown() || array.members().isEmpty()) ret.add(List.of(UnresolvedDim.INSTANCE));
+    return ShapeResult.of(ret);
+  }
+
+  /**
+   * Whether a value is a sequence whose elements the program fixes as a literal's are, so that a
+   * concatenation with it is flat (wala/ML#907, wala/ML#1478): a list or tuple literal, an
+   * ndarray's {@code shape}, a call of {@code tuple} or {@code list} on a literal, or a
+   * concatenation with one of these. Whether a literal's elements are scalars is the caller's check
+   * of its shapes.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param node The {@link CGNode} whose IR defines {@code vn}.
+   * @param vn The value number.
+   * @param depth The concatenations already followed, bounded.
+   * @return {@code true} iff the value is such a sequence.
+   */
+  private static boolean isFlatSequence(
+      PropagationCallGraphBuilder builder, CGNode node, int vn, int depth) {
+    if (vn <= 0 || depth > 8) return false;
+    if (isSequenceLiteral(node, vn) || arrayShapeReceiver(builder, node, vn) > 0) return true;
+    SSAInstruction def = node.getDU().getDef(vn);
+    if (def instanceof SSABinaryOpInstruction binop
+        && binop.getOperator() == IBinaryOpInstruction.Operator.ADD)
+      return isFlatSequence(builder, node, binop.getUse(0), depth + 1)
+          || isFlatSequence(builder, node, binop.getUse(1), depth + 1);
+    if (def instanceof PythonInvokeInstruction call
+        && call.getNumberOfPositionalParameters() == 2
+        && call.getNumberOfKeywordParameters() == 0
+        && isSequenceLiteral(node, call.getUse(1))) {
+      Set<CGNode> targets = builder.getCallGraph().getPossibleTargets(node, call.getCallSite());
+      if (targets.isEmpty()) return false;
+      for (CGNode target : targets) {
+        String type = target.getMethod().getDeclaringClass().getName().toString();
+        if (!type.equals("Lwala/builtin/tuple") && !type.equals("Lwala/builtin/list")) return false;
+      }
+      return true;
+    }
+    return false;
   }
 
   /**
