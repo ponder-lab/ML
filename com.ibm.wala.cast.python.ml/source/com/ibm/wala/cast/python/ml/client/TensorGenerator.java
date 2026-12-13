@@ -8667,6 +8667,46 @@ public abstract class TensorGenerator implements Cloneable {
               ret.add(shape);
             }
           }
+
+          // A list whose length is not known holds, besides its positioned elements, those it was
+          // appended or built with, which have no position (wala/ML#1358). Each is an element of
+          // the leading axis, whose extent is a count the analysis does not compute.
+          if (getSequenceLength(builder, asin).isEmpty()) {
+            for (String channel :
+                List.of(
+                    PythonSSAPropagationCallGraphBuilder.LIST_APPEND_CONTENTS_FIELD,
+                    PythonSSAPropagationCallGraphBuilder.LIST_OPERATION_CONTENTS_FIELD)) {
+              IField f =
+                  builder
+                      .getClassHierarchy()
+                      .resolveField(
+                          FieldReference.findOrCreate(Root, findOrCreateAsciiAtom(channel), Root));
+              if (f == null) continue;
+              PointerKey channelKey = builder.getPointerKeyForInstanceField(asin, f);
+              OrdinalSet<InstanceKey> channelPointsToSet =
+                  excludeClientOnlyKeys(pointerAnalysis.getPointsToSet(channelKey));
+              if (channelPointsToSet == null || channelPointsToSet.isEmpty()) continue;
+              Set<List<Dimension<?>>> shapesOfChannel =
+                  this.readElementShapes(builder, channelKey, channelPointsToSet, exact).toLegacy();
+              if (shapesOfChannel == null) {
+                if (exact) hasUnknown = true;
+                sawUnknown = true;
+                continue;
+              }
+              for (List<Dimension<?>> shapeList : shapesOfChannel) {
+                List<Dimension<?>> shape = new ArrayList<>();
+                shape.add(UnresolvedDim.INSTANCE);
+                shape.addAll(shapeList);
+                ret.add(shape);
+              }
+            }
+            // An element the list's recorded ones do not hold, such as one an `extend` adds, may
+            // have any shape.
+            if (ContainerMutations.of(builder).mayHoldUnrecordedElement(builder, asin)) {
+              if (exact) hasUnknown = true;
+              sawUnknown = true;
+            }
+          }
         } else if (reference.equals(TensorFlowTypes.D_TYPE)
             || NumpyTypes.SCALAR_TYPE_TO_DTYPE.containsKey(reference)) {
           // A dtype token names a dtype; it has no shape of its own. A NumPy scalar type is such a

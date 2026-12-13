@@ -157,6 +157,11 @@ public class NpArray extends TensorGenerator {
     int sourceVn = getArgumentValueNumber(0);
     LOGGER.fine(
         () -> "NpArray.getDefaultShapes: source=" + describe(source) + ", sourceVn=" + sourceVn);
+    // The windowed batcher's extents come from the program's text, so they hold where the list's
+    // own read gives its length as unresolved (wala/ML#1358).
+    ShapeResult viaComprehension = this.getComprehensionWindowShapeResult(builder);
+    if (viaComprehension != null) return viaComprehension;
+
     if (sourceVn > 0) {
       try {
         Set<List<Dimension<?>>> shapes = getShapes(builder, getNode(), sourceVn);
@@ -172,9 +177,6 @@ public class NpArray extends TensorGenerator {
             e);
       }
     }
-
-    ShapeResult viaComprehension = this.getComprehensionWindowShapeResult(builder);
-    if (viaComprehension != null) return viaComprehension;
 
     return ShapeResult.unknown();
   }
