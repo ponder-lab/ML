@@ -213,6 +213,22 @@ public class TestUnseenGuardValues extends AbstractTensorTest {
   }
 
   /**
+   * A nested function stores a flag in a field, reading it lexically from its enclosing function's
+   * parameter, which defaults to {@code False} and which a {@code **} spread of a parsed
+   * configuration may replace, so the guard on the field declines.
+   */
+  @Test
+  public void testFieldFromLexicalReadOfDoubleStarredArgument()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_double_star_closure_flag.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
+  }
+
+  /**
    * A field stores a flag defaulting to {@code False} that no call passes, so the guard on the
    * field is still decided, and the call it guards is not made.
    */
