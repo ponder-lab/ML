@@ -25,13 +25,13 @@ import org.junit.Test;
  * conversions.
  *
  * <p>The lookup now declines and the readers contribute nothing for such a key, so the query is
- * evaluated rather than floored. The values read here are the same before and after (unknown shape
- * either way, since the rows come from splitting strings of unknown count): what this test pins is
- * the census's count of query evaluations floored by a caught exception, 2 on the previous engine
- * and 0 now, with the values as the equivalence half. The runtime shapes are {@code (2, 3)} int64
- * and {@code (2, 2)} float64; neither array's shape is recovered. The float array's dtype reads
- * float64 as the int array's reads int64: the name {@code float} denotes the builtin, whose type
- * token the dtype reader maps to numpy's default.
+ * evaluated rather than floored. What this test pins is the census's count of query evaluations
+ * floored by a caught exception, 2 on the previous engine and 0 now, with the values as the
+ * equivalence half. The runtime shapes are {@code (2, 3)} int64 and {@code (2, 2)} float64. Each
+ * array reads as a matrix whose sizes are unresolved, since the rows come from splitting strings of
+ * unknown count, and each row's elements are Python numbers of unknown value (wala/ML#1478). The
+ * float array's dtype reads float64 as the int array's reads int64: the name {@code float} denotes
+ * the builtin, whose type token the dtype reader maps to numpy's default.
  */
 public class TestArrayBuiltinConversions extends AbstractTensorTest {
 
@@ -39,15 +39,15 @@ public class TestArrayBuiltinConversions extends AbstractTensorTest {
 
   private static final String FILE_PROPERTY = "wala.ml.callgraph.census.file";
 
-  private static final Set<TensorType> UNKNOWN_SHAPE_INT64 = Set.of(new TensorType(INT_64, null));
+  private static final Set<TensorType> MATRIX_INT64 = Set.of(TENSOR_UNRESOLVED_UNRESOLVED_INT64);
 
-  private static final Set<TensorType> UNKNOWN_SHAPE_FLOAT64 =
-      Set.of(new TensorType(FLOAT_64, null));
+  private static final Set<TensorType> MATRIX_FLOAT64 =
+      Set.of(TENSOR_UNRESOLVED_UNRESOLVED_FLOAT64);
 
   @Test
   public void testIntConversionsReadWithoutAFlooredQuery()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    String[] census = analyseWithCensus("consume_ints", UNKNOWN_SHAPE_INT64);
+    String[] census = analyseWithCensus("consume_ints", MATRIX_INT64);
     // The witness: on the previous engine this analysis floored 2 query evaluations by a caught
     // exception (the extractor's throw on the builtin token at each value reader); now none.
     assertEquals("query evaluations floored by a caught exception: " + census[7], "0", census[7]);
@@ -56,7 +56,7 @@ public class TestArrayBuiltinConversions extends AbstractTensorTest {
   @Test
   public void testFloatConversionsReadWithoutAFlooredQuery()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    String[] census = analyseWithCensus("consume_floats", UNKNOWN_SHAPE_FLOAT64);
+    String[] census = analyseWithCensus("consume_floats", MATRIX_FLOAT64);
     assertEquals("query evaluations floored by a caught exception: " + census[7], "0", census[7]);
   }
 

@@ -1885,7 +1885,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume2",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(INT_64, null))));
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_INT64)));
   }
 
   /**
@@ -1906,7 +1906,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(INT_64, null))));
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_INT64)));
   }
 
   /**
@@ -1925,7 +1925,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume2",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(FLOAT_64, null))));
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_FLOAT64)));
   }
 
   /**
@@ -2009,7 +2009,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume_unpacked",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(INT_64, null))));
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_INT64)));
   }
 
   /**
@@ -2042,7 +2042,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume_lexical_slice",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(INT_64, null))));
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_INT64)));
   }
 
   /**
@@ -2063,7 +2063,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume_sliced",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(INT_64, null))));
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_INT64)));
   }
 
   /**
@@ -2084,7 +2084,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume_listed",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(INT_64, null))));
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_INT64)));
   }
 
   /**
@@ -2105,7 +2105,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume_dynamic",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(INT_64, null))));
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_INT64)));
   }
 
   /** See {@link #testReaderChainProbeUnpacked()}. */
@@ -2117,7 +2117,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume_rearrayed",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(INT_64, null))));
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_INT64)));
   }
 
   /**
