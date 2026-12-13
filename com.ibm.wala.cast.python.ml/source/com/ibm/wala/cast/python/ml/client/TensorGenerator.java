@@ -4503,6 +4503,13 @@ public abstract class TensorGenerator implements Cloneable {
       if (receiver > 0) return this.shapeResultOfArrayShape(builder, node, receiver, exact);
     }
 
+    // A subscript of a value whose points-to set shows nothing, such as an array `numpy()` returns
+    // or a row of one, is a slice of it along its first axis (wala/ML#1478).
+    if (partial == null && def instanceof PythonPropertyRead element && element.isSubscript()) {
+      ShapeResult elements = this.shapeResultOfArrayElement(builder, node, element, exact);
+      if (elements != null) return elements;
+    }
+
     // The value is untraceable (empty points-to set and no recoverable def/parameter chain). Floor
     // to ⊥ (not a tensor) rather than throwing: this preserves the behavior from when the throw was
     // caught upstream and treated as not-a-tensor, but removes the abort risk for any caller that
@@ -4666,6 +4673,78 @@ public abstract class TensorGenerator implements Cloneable {
       ret.add(List.of(new NumericDim(member.size())));
     if (array.hasUnknown() || array.members().isEmpty()) ret.add(List.of(UnresolvedDim.INSTANCE));
     return ShapeResult.of(ret);
+  }
+
+  /**
+   * The shapes of a subscript, {@code a[i]}, of a value whose own points-to set shows nothing
+   * (wala/ML#1478): each of the receiver's shapes without its first axis, the element of a rank-1
+   * array being a scalar. A receiver with an allocation holds elements its points-to set shows, so
+   * only a receiver with none is read this way.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param node The {@link CGNode} whose IR holds the subscript.
+   * @param read The subscript.
+   * @param exact Whether the receiver is read exactly.
+   * @return The elements' shapes, or {@code null} when the receiver has an allocation or a shape of
+   *     rank 0, or none.
+   */
+  private ShapeResult shapeResultOfArrayElement(
+      PropagationCallGraphBuilder builder, CGNode node, PythonPropertyRead read, boolean exact) {
+    int receiver = read.getObjectRef();
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    OrdinalSet<InstanceKey> receivers =
+        pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, receiver));
+    if (receivers != null && !receivers.isEmpty()) return null;
+    ShapeResult array = this.getShapeResult(builder, node, receiver, exact);
+    Set<List<Dimension<?>>> ret = HashSetFactory.make();
+    for (List<Dimension<?>> member : array.members()) {
+      if (member.isEmpty()) return null;
+      ret.add(List.copyOf(member.subList(1, member.size())));
+    }
+    if (ret.isEmpty()) return null;
+    return new ShapeResult(ret, array.hasUnknown());
+  }
+
+  /**
+   * The shapes of the value a list or tuple literal stores at an index, read in the literal's frame
+   * (wala/ML#1478), for an element whose field no points-to set shows.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param literal The literal's allocation.
+   * @param index The element's index.
+   * @param exact Whether the element is read exactly.
+   * @return The element's shapes, or {@code null} when the literal is no program display, writes
+   *     the index more than once or not at all, or its value reads as nothing.
+   */
+  private Set<List<Dimension<?>>> storedElementShapes(
+      PropagationCallGraphBuilder builder, AllocationSiteInNode literal, int index, boolean exact) {
+    CGNode node = literal.getNode();
+    if (node.getMethod().isWalaSynthetic() || node.getIR() == null || node.getDU() == null)
+      return null;
+    SSANewInstruction allocation = newInstructionOrNull(node.getIR(), literal.getSite());
+    if (allocation == null) return null;
+    SymbolTable st = node.getIR().getSymbolTable();
+    int stored = -1;
+    for (Iterator<SSAInstruction> uses = node.getDU().getUses(allocation.getDef());
+        uses.hasNext(); ) {
+      if (!(uses.next() instanceof PythonPropertyWrite write)
+          || write.getObjectRef() != allocation.getDef()) continue;
+      int member = write.getMemberRef();
+      if (member <= 0 || !st.isConstant(member)) return null;
+      Long value = integralValue(st.getConstantValue(member));
+      if (value != null && value == index) {
+        if (stored > 0) return null;
+        stored = write.getValue();
+      }
+    }
+    if (stored <= 0) return null;
+    ShapeResult element;
+    try {
+      element = this.getShapeResult(builder, node, stored, exact);
+    } catch (IllegalArgumentException e) {
+      return null;
+    }
+    return element.members().isEmpty() ? null : element.members();
   }
 
   /**
@@ -8837,14 +8916,22 @@ public abstract class TensorGenerator implements Cloneable {
             // a scalar, whose value the points-to set does not carry because `shape` is
             // unmodeled. A list of such elements, `[t.shape[0], t.shape[1]]`, is then a vector as
             // long as the list.
-            Set<List<Dimension<?>>> shapesOfField =
-                (instanceFieldPointsToSet == null || instanceFieldPointsToSet.isEmpty())
-                        && (isStaticShapeElementWrite(builder, asin, fieldIndex)
-                            || pythonScalarElementDType(builder, asin, fieldIndex) != null)
-                    ? Set.of(emptyList())
-                    : this.readElementShapes(
-                            builder, pointerKeyForInstanceField, instanceFieldPointsToSet, exact)
-                        .toLegacy();
+            boolean emptyField =
+                instanceFieldPointsToSet == null || instanceFieldPointsToSet.isEmpty();
+            Set<List<Dimension<?>>> shapesOfField = null;
+            if (emptyField
+                && (isStaticShapeElementWrite(builder, asin, fieldIndex)
+                    || pythonScalarElementDType(builder, asin, fieldIndex) != null))
+              shapesOfField = Set.of(emptyList());
+            // An element no points-to set shows, such as one unpacked from an array `numpy()`
+            // returns, is read as the literal stores it, in the literal's frame (wala/ML#1478).
+            else if (emptyField)
+              shapesOfField = this.storedElementShapes(builder, asin, fieldIndex, exact);
+            if (shapesOfField == null)
+              shapesOfField =
+                  this.readElementShapes(
+                          builder, pointerKeyForInstanceField, instanceFieldPointsToSet, exact)
+                      .toLegacy();
 
             if (shapesOfField == null) {
               // An unresolvable element makes the union incomplete: mark the remainder and keep
