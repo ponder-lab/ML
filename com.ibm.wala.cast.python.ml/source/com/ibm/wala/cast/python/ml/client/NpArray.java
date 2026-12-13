@@ -169,7 +169,13 @@ public class NpArray extends TensorGenerator {
           // batcher is read only then.
           if (!hasUnresolvedLeadingAxis(shapes)) return ShapeResult.of(shapes);
           ShapeResult window = this.getComprehensionWindowShapeResult(builder);
-          return ShapeResult.of(window == null ? shapes : refineByWindow(shapes, window));
+          if (window == null) return ShapeResult.of(shapes);
+          Set<List<Dimension<?>>> refined = refineByWindow(shapes, window);
+          // An extent taken from the batcher is its resolvable subset, so the batcher's unknown
+          // remainder comes with it.
+          return refined.equals(shapes)
+              ? ShapeResult.of(shapes)
+              : new ShapeResult(refined, window.hasUnknown());
         }
       } catch (IllegalArgumentException e) {
         LOGGER.log(
