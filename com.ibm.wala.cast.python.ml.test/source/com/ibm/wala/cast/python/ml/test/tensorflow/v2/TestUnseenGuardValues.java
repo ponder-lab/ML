@@ -229,6 +229,17 @@ public class TestUnseenGuardValues extends AbstractTensorTest {
   }
 
   /**
+   * A nested function reads a flag defaulting to {@code False} lexically from its enclosing
+   * function, which no call passes it, so the guard on the flag is still decided, and the call it
+   * guards is not made.
+   */
+  @Test
+  public void testControlLexicalReadOfDefaultDecided()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    testUnreached("tf2_test_lexical_default_flag.py", "consume_never");
+  }
+
+  /**
    * A field stores a flag defaulting to {@code False} that no call passes, so the guard on the
    * field is still decided, and the call it guards is not made.
    */
