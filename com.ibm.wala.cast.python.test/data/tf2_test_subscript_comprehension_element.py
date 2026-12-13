@@ -9,7 +9,7 @@ def consume(t):
 
 
 def make():
-    outputs = [tf.ones((1, 3, 4)) * k for k in (1.0, 2.0)]
+    outputs = [tf.reshape(t, (1, 3, 4)) for t in (tf.ones((12,)), tf.zeros((12,)))]
     a, b = outputs
     return a, b
 
