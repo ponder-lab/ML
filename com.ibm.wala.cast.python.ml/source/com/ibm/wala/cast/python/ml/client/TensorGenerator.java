@@ -4782,6 +4782,45 @@ public abstract class TensorGenerator implements Cloneable {
   }
 
   /**
+   * Whether a field holds the key of a Python number of unknown value, which a value reader leaves
+   * out (wala/ML#1478).
+   *
+   * @param pointerAnalysis The pointer analysis.
+   * @param field The field's pointer key.
+   * @return {@code true} iff the field holds such a key.
+   */
+  private static boolean holdsPythonScalarNumber(
+      PointerAnalysis<InstanceKey> pointerAnalysis, PointerKey field) {
+    OrdinalSet<InstanceKey> pts = pointerAnalysis.getPointsToSet(field);
+    if (pts == null) return false;
+    for (InstanceKey ik : pts)
+      if (isPythonScalarKey(ik) && PythonTypes.isNumeric(ik.concreteType().getReference()))
+        return true;
+    return false;
+  }
+
+  /**
+   * Whether a field holds Python numbers alone: its points-to set, read without the client-only
+   * mask, is non-empty and holds only numeric constants and the keys of numbers of unknown value
+   * (wala/ML#1148, wala/ML#1478). A value reader leaves those keys out, so such an element, as one
+   * a {@code tuple} call copies from a list of a computed number, reads as nothing without this.
+   *
+   * @param pointerAnalysis The pointer analysis.
+   * @param field The field's pointer key.
+   * @return {@code true} iff the field holds such numbers only.
+   */
+  private static boolean holdsPythonNumbersOnly(
+      PointerAnalysis<InstanceKey> pointerAnalysis, PointerKey field) {
+    OrdinalSet<InstanceKey> pts = pointerAnalysis.getPointsToSet(field);
+    if (pts == null || pts.isEmpty()) return false;
+    for (InstanceKey ik : pts)
+      if (!(ik instanceof ConstantKey<?> constant && constant.getValue() instanceof Number)
+          && !(isPythonScalarKey(ik) && PythonTypes.isNumeric(ik.concreteType().getReference())))
+        return false;
+    return true;
+  }
+
+  /**
    * Whether a value is a sequence whose elements the program fixes as a literal's are, so that a
    * concatenation with it is flat (wala/ML#907, wala/ML#1478): a list or tuple literal, an
    * ndarray's {@code shape}, a call of {@code tuple} or {@code list} on a literal, or a
@@ -8955,7 +8994,8 @@ public abstract class TensorGenerator implements Cloneable {
             Set<List<Dimension<?>>> shapesOfField = null;
             if (emptyField
                 && (isStaticShapeElementWrite(builder, asin, fieldIndex)
-                    || pythonScalarElementDType(builder, asin, fieldIndex) != null))
+                    || pythonScalarElementDType(builder, asin, fieldIndex) != null
+                    || holdsPythonNumbersOnly(pointerAnalysis, pointerKeyForInstanceField)))
               shapesOfField = Set.of(emptyList());
             // An element no points-to set shows, such as one unpacked from an array `numpy()`
             // returns, is read as the literal stores it, in the literal's frame (wala/ML#1478).
@@ -9003,6 +9043,11 @@ public abstract class TensorGenerator implements Cloneable {
                           FieldReference.findOrCreate(Root, findOrCreateAsciiAtom(channel), Root));
               if (f == null) continue;
               PointerKey channelKey = builder.getPointerKeyForInstanceField(asin, f);
+              // A Python number of unknown value, which the mask below leaves out, is a scalar
+              // element, as one a `tuple` call copies from a list of a computed number is
+              // (wala/ML#1478).
+              if (holdsPythonScalarNumber(pointerAnalysis, channelKey))
+                ret.add(List.of(UnresolvedDim.INSTANCE));
               OrdinalSet<InstanceKey> channelPointsToSet =
                   excludeClientOnlyKeys(pointerAnalysis.getPointsToSet(channelKey));
               if (channelPointsToSet == null || channelPointsToSet.isEmpty()) continue;

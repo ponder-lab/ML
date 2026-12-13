@@ -1013,6 +1013,49 @@ public class TestConstructors extends AbstractTensorTest {
         Map.of(2, Set.of(TENSOR_UNRESOLVED_FLOAT32)));
   }
 
+  /**
+   * An {@code np.array} of a {@code tuple} copied from a one-element list of a number computed from
+   * an array's height is a vector: the copy holds the number, a Python float of unknown value,
+   * without a position, so the length is unresolved (wala/ML#1478).
+   */
+  @Test
+  public void testNpArrayCopiedNumber()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_array_copied_number.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_FLOAT32)));
+  }
+
+  /**
+   * An {@code np.array} of a one-element list of a number computed from an array's height is a
+   * vector of one element (wala/ML#1478).
+   */
+  @Test
+  public void testNpArrayListedNumber()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_array_listed_number.py", "consume", 1, 1, Map.of(2, Set.of(TENSOR_1_FLOAT32)));
+  }
+
+  /**
+   * An image's metadata built from the shape tuples a {@code dict} copy holds and from the scale
+   * factor a rescale computes from the image's height and width is a vector of unresolved length
+   * (wala/ML#1478).
+   */
+  @Test
+  public void testNpArrayImageMetaRescaled()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_array_image_meta_rescaled.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_FLOAT32)));
+  }
+
   /** Control: an {@code np.array} of a repetition, whose length is not counted (wala/ML#960). */
   @Test
   public void testNpArrayRepetition()
