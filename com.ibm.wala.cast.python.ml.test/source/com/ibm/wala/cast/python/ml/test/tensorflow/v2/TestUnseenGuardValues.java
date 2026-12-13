@@ -167,6 +167,89 @@ public class TestUnseenGuardValues extends AbstractTensorTest {
   }
 
   /**
+   * A flag defaulting to {@code False} reaches the guarded parameter through a {@code **} spread of
+   * a parsed configuration, which may name it, so the guard declines.
+   */
+  @Test
+  public void testDoubleStarredArgumentFromParsedConfig()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_double_star_default_flag.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
+  }
+
+  /**
+   * A field stores a flag defaulting to {@code False}, which a constructor passes on from a {@code
+   * **} spread of a parsed configuration, so the guard on the field declines.
+   */
+  @Test
+  public void testFieldFromDoubleStarredArgument()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_double_star_field_flag.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
+  }
+
+  /**
+   * A field stores a flag defaulting to {@code False}, which a comprehension reads lexically from a
+   * constructor given a {@code **} spread of a parsed configuration, so the guard on the field
+   * declines.
+   */
+  @Test
+  public void testFieldFromDoubleStarredArgumentInComprehension()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_double_star_comprehension_flag.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
+  }
+
+  /**
+   * A nested function stores a flag in a field, reading it lexically from its enclosing function's
+   * parameter, which defaults to {@code False} and which a {@code **} spread of a parsed
+   * configuration may replace, so the guard on the field declines.
+   */
+  @Test
+  public void testFieldFromLexicalReadOfDoubleStarredArgument()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_double_star_closure_flag.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
+  }
+
+  /**
+   * A nested function reads a flag defaulting to {@code False} lexically from its enclosing
+   * function, which no call passes it, so the guard on the flag is still decided, and the call it
+   * guards is not made.
+   */
+  @Test
+  public void testControlLexicalReadOfDefaultDecided()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    testUnreached("tf2_test_lexical_default_flag.py", "consume_never");
+  }
+
+  /**
+   * A field stores a flag defaulting to {@code False} that no call passes, so the guard on the
+   * field is still decided, and the call it guards is not made.
+   */
+  @Test
+  public void testControlFieldFromDefaultDecided()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    testUnreached("tf2_test_double_star_field_flag.py", "consume_never");
+  }
+
+  /**
    * A phi of two field reads whose every write is seen passes the guarded parameter a seen value,
    * so the guard is still decided, and the call it guards is not made (wala/ML#1256).
    */
