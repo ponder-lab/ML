@@ -6819,7 +6819,9 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
    * elements. TensorFlow Addons' optimizers are Keras optimizers (wala/ML#1050). TensorFlow
    * Datasets' `load` returns datasets of `tensorflow.xml` (wala/ML#1155). The `tf_sparse` library's
    * `SparseMatrix` is a class an `isinstance` test names (wala/ML#1053). `librosa.load`'s waveform
-   * is a `numpy/ndarray`, so it loads after numpy (wala/ML#1434).
+   * is a `numpy/ndarray`, so it loads after numpy (wala/ML#1434). The `pycocotools` `COCO` class's
+   * annotations are dictionaries of Python numbers a data loader builds its boxes from
+   * (wala/ML#1478).
    */
   private static final List<String> SUMMARIES =
       List.of(
@@ -6831,7 +6833,8 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
           "tensorflow_addons.xml",
           "tensorflow_datasets.xml",
           "tf_sparse.xml",
-          "librosa.xml");
+          "librosa.xml",
+          "pycocotools.xml");
 
   protected void addBypassLogic(IClassHierarchy cha, AnalysisOptions options) {
     super.addBypassLogic(cha, options);
