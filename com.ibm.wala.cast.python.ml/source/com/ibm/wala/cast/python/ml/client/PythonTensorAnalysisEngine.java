@@ -2450,6 +2450,26 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
                           + ".");
             }
 
+            // An integer subscript of a value a call of the program's own function returns, `w[0]`
+            // after `w = f()`, or of a component unpacked from one, `v[0]` after `u, v = f()`
+            // (wala/ML#1478): the def-chain walk stops at the call, which is not a model's `do`,
+            // so neither arm above seeds it. The factory types the subscript as an element of the
+            // returned value's producer; seed only on that resolution, under the same
+            // integer-index rule, so an element of a returned list stays unseeded.
+            if (!added
+                && isCallResultOrComponent(def, du, localPointerKeyNode)
+                && TensorGeneratorFactory.readsIntegerIndex(
+                    localPointerKeyNode, propertyRead.getMemberRef(), builder)
+                && readsTensorElement(src, builder)) {
+              sources.add(src);
+              added = true;
+              LOGGER.fine(
+                  () ->
+                      "Added dataflow source from an integer subscript of a returned value: "
+                          + describe(src)
+                          + ".");
+            }
+
             // A subscript adding an axis to an array read off another value, such as one a Keras
             // dataset loader's tuple unpacks to, `x_train[..., None]`, is seeded as one over an
             // elementwise result is below (wala/ML#400).
@@ -2916,6 +2936,22 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       LOGGER.log(Level.FINE, e, () -> "Not a tensor subscript: " + describe(src) + ".");
       return false;
     }
+  }
+
+  /**
+   * Whether a receiver is the result of a call, or a constant-index component of one, as {@code w =
+   * f()} or {@code u, v = f()} binds it (wala/ML#1478).
+   *
+   * @param def The receiver's definition.
+   * @param du The def-use of the receiver's node.
+   * @param node The receiver's node.
+   * @return {@code true} iff the receiver is such a result or component.
+   */
+  private static boolean isCallResultOrComponent(SSAInstruction def, DefUse du, CGNode node) {
+    if (def instanceof PythonInvokeInstruction) return true;
+    return def instanceof PythonPropertyRead component
+        && isConstantInteger(node, component.getMemberRef())
+        && du.getDef(component.getObjectRef()) instanceof PythonInvokeInstruction;
   }
 
   /**

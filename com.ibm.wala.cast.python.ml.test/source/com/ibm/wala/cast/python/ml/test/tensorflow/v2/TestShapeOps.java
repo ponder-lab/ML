@@ -951,6 +951,50 @@ public class TestShapeOps extends AbstractTensorTest {
   }
 
   /**
+   * A constant integer subscript of a tensor a function returns peels its leading axis: {@code
+   * make()[0]} over a {@code (3, 4) float32} result is {@code (4,) float32}. The receiver is the
+   * call's result, which no def-chain walk reaches a producer through (wala/ML#1478).
+   */
+  @Test
+  public void testSubscriptReturnedConstantIndex()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_subscript_returned.py", "consume", 1, 1, Map.of(2, Set.of(TENSOR_4_FLOAT32)));
+  }
+
+  /**
+   * A constant integer subscript of a tensor unpacked from the tuple a function returns peels its
+   * leading axis: {@code _, y = make()} then {@code y[0]} over a {@code (3, 4) float32} component
+   * is {@code (4,) float32} (wala/ML#1478).
+   */
+  @Test
+  public void testSubscriptUnpackedReturnConstantIndex()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_subscript_unpacked_return.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_4_FLOAT32)));
+  }
+
+  /**
+   * An element unpacked from a list a comprehension builds is the tensor the body produces, so a
+   * constant integer subscript of it peels its leading axis: {@code (1, 3, 4) float32} elements
+   * give {@code (3, 4) float32}. The list holds its elements without a position, so the read has no
+   * def chain to their producer (wala/ML#1478).
+   */
+  @Test
+  public void testSubscriptComprehensionElementConstantIndex()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_subscript_comprehension_element.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_3_4_FLOAT32)));
+  }
+
+  /**
    * The loop-index counterpart of {@link #testSubscriptUnpackedLocalConstantIndex()}: {@code gt[i]}
    * with {@code i} ranging over {@code range(2)} is {@code (4,) int32}.
    *
