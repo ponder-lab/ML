@@ -5390,12 +5390,11 @@ public abstract class TensorGenerator implements Cloneable {
       return false;
     }
     // A comprehension reads its enclosing frame's locals lexically, so the value is what each
-    // definer frame holds; a read with no definer this resolves may take any.
+    // definer frame holds. A read no frame writes, such as one of a builtin like `list`, holds what
+    // its set holds.
     if (def instanceof AstLexicalRead) {
-      Set<Pair<CGNode, Integer>> definers = lexicalDefiners(builder, node, vn);
-      if (definers.isEmpty()) return true;
-      for (Pair<CGNode, Integer> definer : definers)
-        if (definer.snd <= 0 || mayTakeUnseenValue(builder, definer.fst, definer.snd, visited))
+      for (Pair<CGNode, Integer> definer : lexicalDefiners(builder, node, vn))
+        if (definer.snd > 0 && mayTakeUnseenValue(builder, definer.fst, definer.snd, visited))
           return true;
       return false;
     }
@@ -5464,7 +5463,8 @@ public abstract class TensorGenerator implements Cloneable {
    * Decides whether a write of a field on one of the given objects stores a value that may take a
    * value no points-to set holds ({@link #mayTakeUnseenValue}), such as a parameter's default that
    * a {@code **} argument may replace. Unlike {@link #hasUnseenWrite}, which asks only whether the
-   * stored value's set is empty, this follows the stored value back to what defines it.
+   * stored value's set is empty, this follows a stored value that is a parameter or a lexical read
+   * back to its callers or its definer frames.
    *
    * @param builder The builder.
    * @param objects The objects whose field is read.
@@ -5482,7 +5482,11 @@ public abstract class TensorGenerator implements Cloneable {
         propertyWriteIndex(builder).byAttribute().getOrDefault(field, List.of()))
       for (InstanceKey object : pointsToSet(pa, write.node(), write.object()))
         if (objects.contains(object)) {
-          if (mayTakeUnseenValue(builder, write.node(), write.value(), visited)) return true;
+          // Only a parameter or a lexical read is followed: any other stored value's set stands
+          // for what it holds unless it is empty, which hasUnseenWrite already answers.
+          SSAInstruction def = write.node().getDU().getDef(write.value());
+          if ((def == null || def instanceof AstLexicalRead)
+              && mayTakeUnseenValue(builder, write.node(), write.value(), visited)) return true;
           break;
         }
     return false;
