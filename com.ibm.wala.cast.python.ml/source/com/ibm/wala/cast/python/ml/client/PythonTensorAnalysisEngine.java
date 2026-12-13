@@ -1554,16 +1554,39 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
    * methods' contexts are governed by {@code targetedCfaDepth} &mdash; a ⊤ elsewhere cannot be
    * resolved by deepening it.
    *
+   * <p>The framework is matched by name, so the program's own code ({@link #isProgramCode}) is left
+   * out of that match: a program whose path contains the framework's name, such as a package {@code
+   * tensorflow_tts}, would otherwise give every one of its functions targeted context
+   * (wala/ML#1476). A program method gets it only as a model's method.
+   *
    * @param method The method whose context routing is being decided.
    * @param modelClass The resolved {@code tf.keras.Model} class, or {@code null} when absent.
    * @return {@code true} if {@code method} is routed through the targeted k-CFA selector.
    */
   private boolean receivesTargetedContext(IMethod method, IClass modelClass) {
     String declaringClass = method.getDeclaringClass().getName().toString();
-    return declaringClass.contains(targetFramework)
+    return declaringClass.contains(targetFramework) && !isProgramCode(declaringClass)
         || declaringClass.startsWith(NUMPY_SUMMARY_CLASS_PREFIX)
         || isModelSubclassMethod(method, modelClass)
         || isUserModelForwardMethod(declaringClass);
+  }
+
+  /**
+   * The prefixes of the names of the program's own code: a script's functions and classes, and the
+   * trampolines of its classes' methods (wala/ML#1476).
+   */
+  private static final List<String> PROGRAM_CODE_PREFIXES = List.of("Lscript ", "L$script ");
+
+  /**
+   * Whether a class name is one of the program's own code, rather than a summary's or a builtin's
+   * (wala/ML#1476).
+   *
+   * @param className The class name.
+   * @return {@code true} iff {@code className} names program code.
+   */
+  private static boolean isProgramCode(String className) {
+    for (String prefix : PROGRAM_CODE_PREFIXES) if (className.startsWith(prefix)) return true;
+    return false;
   }
 
   /**

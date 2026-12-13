@@ -4,6 +4,7 @@ import static java.util.Collections.emptyList;
 
 import com.ibm.wala.cast.ipa.callgraph.CAstCallGraphUtil;
 import com.ibm.wala.cast.python.client.PythonAnalysisEngine;
+import com.ibm.wala.cast.python.ipa.callgraph.ForwardingCallStringSelector;
 import com.ibm.wala.cast.python.ml.analysis.TensorTypeAnalysis;
 import com.ibm.wala.cast.python.ml.analysis.TensorVariable;
 import com.ibm.wala.cast.python.ml.client.PythonTensorAnalysisEngine;
@@ -72,6 +73,26 @@ public abstract class TestPythonMLCallGraphShape extends TestJythonCallGraphShap
     }
     engine.setModuleFiles(modules);
     return engine;
+  }
+
+  /**
+   * The lengths of the call strings of the nodes of the functions or methods a class declares, in
+   * the call graph of a script at the default depth.
+   *
+   * @param script The script module file name to analyze.
+   * @param className The declaring class's name, such as {@code Lscript a.py/f}.
+   * @return The nodes' call-string lengths, {@code 0} for a node whose context has none.
+   */
+  protected Set<Integer> callStringLengths(String script, String className)
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    PythonTensorAnalysisEngine engine = makeEngine(emptyList(), script);
+    SSAPropagationCallGraphBuilder builder = engine.defaultCallGraphBuilder();
+    CallGraph CG = builder.makeCallGraph(builder.getOptions());
+    Set<Integer> lengths = HashSetFactory.make();
+    for (CGNode node : CG)
+      if (node.getMethod().getDeclaringClass().getName().toString().equals(className))
+        lengths.add(ForwardingCallStringSelector.callStringLength(node));
+    return lengths;
   }
 
   @Override
