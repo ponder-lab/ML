@@ -1,0 +1,92 @@
+<?xml version="1.0" ?>
+<!DOCTYPE summary-spec>
+<!-- The images the `cv2` module of OpenCV (https://docs.opencv.org/4.x/) reads and converts, as ndarrays: `imread`, `cvtColor` and `resize` (wala/ML#1478). This file replaces the module object `cv2.xml` declares, keeping its `imread` and `imwrite`, which read and write the module's `files` field for a mod-ref query (wala/ML#1080), and adds the image functions' results and the constants that select their shapes. The shapes and dtypes are `OpenCvImage`'s. -->
+<summary-spec>
+  <classloader name="PythonLoader">
+    <class name="cv2" allocatable="true">
+      <method name="import" static="true" descriptor="()Lcv2;">
+        <new def="x" class="Lcv2"/>
+        <new def="imread" class="Lcv2/functions/imread"/>
+        <putfield class="LRoot" field="module" fieldType="LRoot" ref="imread" value="x"/>
+        <putfield class="LRoot" field="imread" fieldType="LRoot" ref="x" value="imread"/>
+        <new def="imwrite" class="Lcv2/functions/imwrite"/>
+        <putfield class="LRoot" field="module" fieldType="LRoot" ref="imwrite" value="x"/>
+        <putfield class="LRoot" field="imwrite" fieldType="LRoot" ref="x" value="imwrite"/>
+        <new def="cvtColor" class="Lcv2/functions/cvtColor"/>
+        <putfield class="LRoot" field="cvtColor" fieldType="LRoot" ref="x" value="cvtColor"/>
+        <new def="resize" class="Lcv2/functions/resize"/>
+        <putfield class="LRoot" field="resize" fieldType="LRoot" ref="x" value="resize"/>
+        <!-- https://docs.opencv.org/4.x/d8/d6a/group__imgcodecs__flags.html: the flags that select how many channels `imread` reads. -->
+        <constant name="unchanged" type="int" value="-1"/>
+        <putfield class="LRoot" field="IMREAD_UNCHANGED" fieldType="LRoot" ref="x" value="unchanged"/>
+        <constant name="grayscale" type="int" value="0"/>
+        <putfield class="LRoot" field="IMREAD_GRAYSCALE" fieldType="LRoot" ref="x" value="grayscale"/>
+        <constant name="color" type="int" value="1"/>
+        <putfield class="LRoot" field="IMREAD_COLOR" fieldType="LRoot" ref="x" value="color"/>
+        <!-- https://docs.opencv.org/4.x/d8/d01/group__imgproc__color__conversions.html: the conversions that swap the order of three channels, which keep an image's shape. -->
+        <constant name="swap" type="int" value="4"/>
+        <putfield class="LRoot" field="COLOR_BGR2RGB" fieldType="LRoot" ref="x" value="swap"/>
+        <putfield class="LRoot" field="COLOR_RGB2BGR" fieldType="LRoot" ref="x" value="swap"/>
+        <return value="x"/>
+      </method>
+    </class>
+    <package name="cv2/functions">
+      <!-- https://docs.opencv.org/4.x/d4/da8/group__imgcodecs.html: `imread(filename, flags=IMREAD_COLOR)` reads an image, an ndarray of `uint8`, of the module's file system. -->
+      <class name="imread" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="3" paramNames="self filename flags">
+          <getfield class="LRoot" field="module" fieldType="LRoot" ref="self" def="module"/>
+          <getfield class="LRoot" field="files" fieldType="LRoot" ref="module" def="current"/>
+          <new def="ret" class="Lnumpy/ndarray"/>
+          <new def="astype_fn" class="Lnumpy/ndarray/astype"/>
+          <putfield class="LRoot" field="astype" fieldType="LRoot" ref="ret" value="astype_fn"/>
+          <new def="tolist_fn" class="Lnumpy/ndarray/tolist"/>
+          <putfield class="LRoot" field="tolist" fieldType="LRoot" ref="ret" value="tolist_fn"/>
+          <new def="reshape_fn" class="Lnumpy/ndarray/reshape"/>
+          <putfield class="LRoot" field="reshape" fieldType="LRoot" ref="ret" value="reshape_fn"/>
+          <new def="transpose_fn" class="Lnumpy/ndarray/transpose"/>
+          <putfield class="LRoot" field="transpose" fieldType="LRoot" ref="ret" value="transpose_fn"/>
+          <return value="ret"/>
+        </method>
+      </class>
+      <class name="imwrite" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self filename img params">
+          <getfield class="LRoot" field="module" fieldType="LRoot" ref="self" def="module"/>
+          <new def="next" class="Lobject"/>
+          <putfield class="LRoot" field="files" fieldType="LRoot" ref="module" value="next"/>
+          <getfield class="LRoot" field="result" fieldType="LRoot" ref="self" def="result"/>
+          <return value="result"/>
+        </method>
+      </class>
+      <!-- https://docs.opencv.org/4.x/d8/d01/group__imgproc__color__conversions.html: `cvtColor(src, code, dst=None, dstCn=0)` converts an image's color space into a new ndarray of its depth. -->
+      <class name="cvtColor" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="5" paramNames="self src code dst dstCn">
+          <new def="ret" class="Lnumpy/ndarray"/>
+          <new def="astype_fn" class="Lnumpy/ndarray/astype"/>
+          <putfield class="LRoot" field="astype" fieldType="LRoot" ref="ret" value="astype_fn"/>
+          <new def="tolist_fn" class="Lnumpy/ndarray/tolist"/>
+          <putfield class="LRoot" field="tolist" fieldType="LRoot" ref="ret" value="tolist_fn"/>
+          <new def="reshape_fn" class="Lnumpy/ndarray/reshape"/>
+          <putfield class="LRoot" field="reshape" fieldType="LRoot" ref="ret" value="reshape_fn"/>
+          <new def="transpose_fn" class="Lnumpy/ndarray/transpose"/>
+          <putfield class="LRoot" field="transpose" fieldType="LRoot" ref="ret" value="transpose_fn"/>
+          <return value="ret"/>
+        </method>
+      </class>
+      <!-- https://docs.opencv.org/4.x/da/d54/group__imgproc__transform.html: `resize(src, dsize, dst=None, fx=0, fy=0, interpolation=INTER_LINEAR)` resizes an image into a new ndarray of its depth and channels. -->
+      <class name="resize" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="7" paramNames="self src dsize dst fx fy interpolation">
+          <new def="ret" class="Lnumpy/ndarray"/>
+          <new def="astype_fn" class="Lnumpy/ndarray/astype"/>
+          <putfield class="LRoot" field="astype" fieldType="LRoot" ref="ret" value="astype_fn"/>
+          <new def="tolist_fn" class="Lnumpy/ndarray/tolist"/>
+          <putfield class="LRoot" field="tolist" fieldType="LRoot" ref="ret" value="tolist_fn"/>
+          <new def="reshape_fn" class="Lnumpy/ndarray/reshape"/>
+          <putfield class="LRoot" field="reshape" fieldType="LRoot" ref="ret" value="reshape_fn"/>
+          <new def="transpose_fn" class="Lnumpy/ndarray/transpose"/>
+          <putfield class="LRoot" field="transpose" fieldType="LRoot" ref="ret" value="transpose_fn"/>
+          <return value="ret"/>
+        </method>
+      </class>
+    </package>
+  </classloader>
+</summary-spec>

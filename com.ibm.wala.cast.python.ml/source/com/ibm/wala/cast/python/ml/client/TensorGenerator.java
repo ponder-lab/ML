@@ -199,6 +199,12 @@ public abstract class TensorGenerator implements Cloneable {
   private static final Logger LOGGER = Logger.getLogger(TensorGenerator.class.getName());
 
   /**
+   * The keyword name a {@code **} argument reaches a call under: the parser gives it no name, and
+   * the translator spells the missing one this way.
+   */
+  protected static final String DOUBLE_STARRED_KEYWORD = "null";
+
+  /**
    * A shape-resolution query key (wala/ML#716): the queried value plus the resolution mode.
    * Exact-mode results poison to ⊤ whenever any points-to member fails to resolve, so they cannot
    * share engine state entries with the default partial-union results. Equality and the hash code

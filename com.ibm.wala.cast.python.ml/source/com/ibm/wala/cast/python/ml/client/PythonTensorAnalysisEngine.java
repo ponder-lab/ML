@@ -6821,7 +6821,8 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
    * `SparseMatrix` is a class an `isinstance` test names (wala/ML#1053). `librosa.load`'s waveform
    * is a `numpy/ndarray`, so it loads after numpy (wala/ML#1434). The `pycocotools` `COCO` class's
    * annotations are dictionaries of Python numbers a data loader builds its boxes from
-   * (wala/ML#1478).
+   * (wala/ML#1478). OpenCV's `cv2` images are `numpy/ndarray`s, so `opencv.xml` loads after numpy,
+   * and after the base engine's `cv2.xml`, whose module object it replaces (wala/ML#1478).
    */
   private static final List<String> SUMMARIES =
       List.of(
@@ -6834,7 +6835,8 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
           "tensorflow_datasets.xml",
           "tf_sparse.xml",
           "librosa.xml",
-          "pycocotools.xml");
+          "pycocotools.xml",
+          "opencv.xml");
 
   protected void addBypassLogic(IClassHierarchy cha, AnalysisOptions options) {
     super.addBypassLogic(cha, options);

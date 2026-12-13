@@ -310,6 +310,7 @@ import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuild
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.FunctionResultKey;
 import com.ibm.wala.cast.python.ml.types.LibrosaTypes;
 import com.ibm.wala.cast.python.ml.types.NumpyTypes;
+import com.ibm.wala.cast.python.ml.types.OpenCvTypes;
 import com.ibm.wala.cast.python.ml.types.ScipyTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
@@ -665,6 +666,13 @@ public class TensorGeneratorFactory {
     // dispatch routes.
     if (isType(type, LibrosaTypes.WAVEFORM.getDeclaringClass()))
       return anchor.makeGenerator(LibrosaWaveform::new, LibrosaWaveform::new);
+
+    // The images OpenCV's `cv2` reads and converts (wala/ML#1478), registered here so one entry
+    // serves both dispatch routes.
+    if (isType(type, OpenCvTypes.IMREAD)
+        || isType(type, OpenCvTypes.CVT_COLOR)
+        || isType(type, OpenCvTypes.RESIZE))
+      return anchor.makeGenerator(OpenCvImage::new, OpenCvImage::new);
 
     // The step an optimizer passes to its learning-rate schedule (wala/ML#1050). Registered here so
     // one entry serves both dispatch routes.
