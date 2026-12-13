@@ -1013,6 +1013,17 @@ public class TestConstructors extends AbstractTensorTest {
         Map.of(2, Set.of(TENSOR_UNRESOLVED_FLOAT32)));
   }
 
+  /**
+   * A slice of an ndarray's {@code shape} is a tuple of Python ints, not a tensor: only an array
+   * built of the {@code shape} or a concatenation with it reads its length, so a function the slice
+   * is passed to has no tensor parameter (wala/ML#1478).
+   */
+  @Test
+  public void testArrayShapeSliceParameter()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_array_shape_slice_parameter.py", "consume", 0, 0, Map.of());
+  }
+
   /** Control: an {@code np.array} of a repetition, whose length is not counted (wala/ML#960). */
   @Test
   public void testNpArrayRepetition()

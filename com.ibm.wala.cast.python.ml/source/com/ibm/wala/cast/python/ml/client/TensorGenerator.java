@@ -4496,13 +4496,6 @@ public abstract class TensorGenerator implements Cloneable {
       }
     }
 
-    // An ndarray's `shape` is a sequence as long as the array's rank, which its points-to set
-    // does not show (wala/ML#1478).
-    if (partial == null) {
-      int receiver = arrayShapeReceiver(builder, node, valueNumber);
-      if (receiver > 0) return this.shapeResultOfArrayShape(builder, node, receiver, exact);
-    }
-
     // The value is untraceable (empty points-to set and no recoverable def/parameter chain). Floor
     // to ⊥ (not a tensor) rather than throwing: this preserves the behavior from when the throw was
     // caught upstream and treated as not-a-tensor, but removes the abort risk for any caller that
@@ -4582,7 +4575,7 @@ public abstract class TensorGenerator implements Cloneable {
       if (!literal && TensorGeneratorFactory.isTensorLibraryCallResult(node, operandVn, builder))
         return null;
       Set<List<Dimension<?>>> members =
-          this.getShapeResult(builder, node, operandVn, exact).members();
+          this.getSequenceShapeResult(builder, node, operandVn, exact).members();
       Set<Dimension<?>> operandLengths = null;
       if (!members.isEmpty()) {
         // A resolved operand of any rank but 1 is not a flat sequence: a literal one is not the
@@ -4618,6 +4611,47 @@ public abstract class TensorGenerator implements Cloneable {
                 + finalRet
                 + " (wala/ML#907).");
     return ShapeResult.of(ret);
+  }
+
+  /**
+   * The shapes of a value read as a sequence an array is built of or a concatenation joins
+   * (wala/ML#1478): an ndarray's {@code shape} is as long as the array's rank, and any other value
+   * is read as {@link #getShapeResult(PropagationCallGraphBuilder, CGNode, int, boolean)} reads it.
+   * The {@code shape} is a tuple of Python ints, not a tensor, so only these readers read its
+   * length; the general read gives it no shape, and a slice of it or a parameter it is passed to is
+   * typed as no tensor. A parameter every caller passes such a {@code shape} is read as those, as
+   * the argument of {@code np.array} is where its summary allocates the array.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param node The {@link CGNode} whose IR defines {@code vn}.
+   * @param vn The value number.
+   * @param exact Whether the value is read exactly.
+   * @return The value's shapes as a sequence.
+   */
+  protected ShapeResult getSequenceShapeResult(
+      PropagationCallGraphBuilder builder, CGNode node, int vn, boolean exact) {
+    int receiver = arrayShapeReceiver(builder, node, vn);
+    if (receiver > 0) return this.shapeResultOfArrayShape(builder, node, receiver, exact);
+    int position = vn > 0 && node.getIR() != null ? parameterPosition(node, vn) : Integer.MIN_VALUE;
+    if (position >= 0) {
+      List<Pair<CGNode, SSAAbstractInvokeInstruction>> callers = getCallerInvokes(builder, node);
+      Set<List<Dimension<?>>> members = HashSetFactory.make();
+      boolean unknown = false;
+      boolean allShapes = !callers.isEmpty();
+      for (Pair<CGNode, SSAAbstractInvokeInstruction> caller : callers) {
+        int argument = callerArgumentValueNumber(caller.snd, position);
+        int array = argument > 0 ? arrayShapeReceiver(builder, caller.fst, argument) : -1;
+        if (array <= 0) {
+          allShapes = false;
+          break;
+        }
+        ShapeResult shape = this.shapeResultOfArrayShape(builder, caller.fst, array, exact);
+        members.addAll(shape.members());
+        unknown |= shape.hasUnknown();
+      }
+      if (allShapes) return new ShapeResult(members, unknown);
+    }
+    return this.getShapeResult(builder, node, vn, exact);
   }
 
   /**
