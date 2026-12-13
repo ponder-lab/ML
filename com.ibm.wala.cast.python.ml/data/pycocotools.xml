@@ -1,0 +1,139 @@
+<?xml version="1.0" ?>
+<!DOCTYPE summary-spec>
+<!-- The `pycocotools` library (https://github.com/cocodataset/cocoapi): the `COCO` class a data loader reads an annotation file with, as far as the values it returns (wala/ML#1478). The values follow the COCO format (https://cocodataset.org/#format-data): an annotation's `bbox` is a list of four floats, `area` a float, and its ids and `iscrowd` ints; an image's `width` and `height` are ints. A value the format makes a string, such as an image's `file_name`, or a structure the loader does not read as numbers, such as a segmentation, is an object of unknown type. -->
+<summary-spec>
+  <classloader name="PythonLoader">
+    <!-- `import pycocotools` and `from pycocotools.coco import COCO` resolve to this module object, whose `coco` field is the module that defines `COCO`. -->
+    <class name="pycocotools" allocatable="true">
+      <method name="import" static="true" descriptor="()Lpycocotools;">
+        <new def="x" class="Lpycocotools"/>
+        <new def="coco" class="Lpycocotools/coco"/>
+        <new def="coco_class" class="Lpycocotools/coco/COCO"/>
+        <putfield class="LRoot" field="COCO" fieldType="LRoot" ref="coco" value="coco_class"/>
+        <putfield class="LRoot" field="coco" fieldType="LRoot" ref="x" value="coco"/>
+        <return value="x"/>
+      </method>
+    </class>
+    <package name="pycocotools">
+      <!-- The `pycocotools.coco` module. -->
+      <class name="coco" allocatable="true"></class>
+    </package>
+    <package name="pycocotools/coco">
+      <!-- `COCO(annotation_file=None)`: loads an annotation file and indexes it. Its methods are objects whose `do` returns what the method does; the instance's `anns`, `imgs` and `cats` are dictionaries from ids to the dictionaries the `load` methods return, so a read by a key the analysis cannot read gives the dictionary. -->
+      <class name="COCO" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="2" paramNames="self annotation_file">
+          <new def="ret" class="Lpycocotools/coco/COCO/instance"/>
+          <!-- One annotation, image and category stand for each of them. -->
+          <new def="ann" class="Ldict"/>
+          <new def="bbox" class="Llist" positions="exact"/>
+          <new def="coordinate" class="Lfloat"/>
+          <putfield class="LRoot" field="0" fieldType="LRoot" ref="bbox" value="coordinate"/>
+          <putfield class="LRoot" field="1" fieldType="LRoot" ref="bbox" value="coordinate"/>
+          <putfield class="LRoot" field="2" fieldType="LRoot" ref="bbox" value="coordinate"/>
+          <putfield class="LRoot" field="3" fieldType="LRoot" ref="bbox" value="coordinate"/>
+          <putfield class="LRoot" field="bbox" fieldType="LRoot" ref="ann" value="bbox"/>
+          <new def="area" class="Lfloat"/>
+          <putfield class="LRoot" field="area" fieldType="LRoot" ref="ann" value="area"/>
+          <new def="number" class="Lint"/>
+          <putfield class="LRoot" field="id" fieldType="LRoot" ref="ann" value="number"/>
+          <putfield class="LRoot" field="image_id" fieldType="LRoot" ref="ann" value="number"/>
+          <putfield class="LRoot" field="category_id" fieldType="LRoot" ref="ann" value="number"/>
+          <putfield class="LRoot" field="iscrowd" fieldType="LRoot" ref="ann" value="number"/>
+          <new def="segmentation" class="Lobject"/>
+          <putfield class="LRoot" field="segmentation" fieldType="LRoot" ref="ann" value="segmentation"/>
+          <new def="img" class="Ldict"/>
+          <putfield class="LRoot" field="id" fieldType="LRoot" ref="img" value="number"/>
+          <putfield class="LRoot" field="width" fieldType="LRoot" ref="img" value="number"/>
+          <putfield class="LRoot" field="height" fieldType="LRoot" ref="img" value="number"/>
+          <new def="text" class="Lobject"/>
+          <putfield class="LRoot" field="file_name" fieldType="LRoot" ref="img" value="text"/>
+          <new def="cat" class="Ldict"/>
+          <putfield class="LRoot" field="id" fieldType="LRoot" ref="cat" value="number"/>
+          <putfield class="LRoot" field="name" fieldType="LRoot" ref="cat" value="text"/>
+          <putfield class="LRoot" field="supercategory" fieldType="LRoot" ref="cat" value="text"/>
+          <!-- The indexes, dictionaries from ids to the dictionaries. -->
+          <new def="anns" class="Ldict"/>
+          <putfield class="LRoot" field="__list_operation_contents__" fieldType="LRoot" ref="anns" value="ann"/>
+          <putfield class="LRoot" field="anns" fieldType="LRoot" ref="ret" value="anns"/>
+          <new def="imgs" class="Ldict"/>
+          <putfield class="LRoot" field="__list_operation_contents__" fieldType="LRoot" ref="imgs" value="img"/>
+          <putfield class="LRoot" field="imgs" fieldType="LRoot" ref="ret" value="imgs"/>
+          <new def="cats" class="Ldict"/>
+          <putfield class="LRoot" field="__list_operation_contents__" fieldType="LRoot" ref="cats" value="cat"/>
+          <putfield class="LRoot" field="cats" fieldType="LRoot" ref="ret" value="cats"/>
+          <!-- The methods. Each `load` method returns a list of its dictionaries, and each `get` method a list of ids; a list's length is the number of ids asked for or found, which the analysis does not know, so its elements have no position. -->
+          <new def="load_anns" class="Lpycocotools/coco/COCO/loadAnns"/>
+          <putfield class="LRoot" field="anns" fieldType="LRoot" ref="load_anns" value="ann"/>
+          <putfield class="LRoot" field="loadAnns" fieldType="LRoot" ref="ret" value="load_anns"/>
+          <new def="load_imgs" class="Lpycocotools/coco/COCO/loadImgs"/>
+          <putfield class="LRoot" field="anns" fieldType="LRoot" ref="load_imgs" value="img"/>
+          <putfield class="LRoot" field="loadImgs" fieldType="LRoot" ref="ret" value="load_imgs"/>
+          <new def="load_cats" class="Lpycocotools/coco/COCO/loadCats"/>
+          <putfield class="LRoot" field="anns" fieldType="LRoot" ref="load_cats" value="cat"/>
+          <putfield class="LRoot" field="loadCats" fieldType="LRoot" ref="ret" value="load_cats"/>
+          <new def="get_ann_ids" class="Lpycocotools/coco/COCO/getAnnIds"/>
+          <putfield class="LRoot" field="getAnnIds" fieldType="LRoot" ref="ret" value="get_ann_ids"/>
+          <new def="get_img_ids" class="Lpycocotools/coco/COCO/getImgIds"/>
+          <putfield class="LRoot" field="getImgIds" fieldType="LRoot" ref="ret" value="get_img_ids"/>
+          <new def="get_cat_ids" class="Lpycocotools/coco/COCO/getCatIds"/>
+          <putfield class="LRoot" field="getCatIds" fieldType="LRoot" ref="ret" value="get_cat_ids"/>
+          <return value="ret"/>
+        </method>
+      </class>
+    </package>
+    <package name="pycocotools/coco/COCO">
+      <!-- The instance `COCO(...)` returns. -->
+      <class name="instance" allocatable="true"></class>
+      <!-- `loadAnns(ids=[])`, `loadImgs(ids=[])` and `loadCats(ids=[])`: a list of the dictionaries the method object holds. -->
+      <class name="loadAnns" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="2" paramNames="self ids">
+          <getfield class="LRoot" field="anns" fieldType="LRoot" ref="self" def="element"/>
+          <new def="ret" class="Llist"/>
+          <putfield class="LRoot" field="__list_append_contents__" fieldType="LRoot" ref="ret" value="element"/>
+          <return value="ret"/>
+        </method>
+      </class>
+      <class name="loadImgs" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="2" paramNames="self ids">
+          <getfield class="LRoot" field="anns" fieldType="LRoot" ref="self" def="element"/>
+          <new def="ret" class="Llist"/>
+          <putfield class="LRoot" field="__list_append_contents__" fieldType="LRoot" ref="ret" value="element"/>
+          <return value="ret"/>
+        </method>
+      </class>
+      <class name="loadCats" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="2" paramNames="self ids">
+          <getfield class="LRoot" field="anns" fieldType="LRoot" ref="self" def="element"/>
+          <new def="ret" class="Llist"/>
+          <putfield class="LRoot" field="__list_append_contents__" fieldType="LRoot" ref="ret" value="element"/>
+          <return value="ret"/>
+        </method>
+      </class>
+      <!-- `getAnnIds(imgIds=[], catIds=[], areaRng=[], iscrowd=None)`, `getImgIds(imgIds=[], catIds=[])` and `getCatIds(catNms=[], supNms=[], catIds=[])`: a list of ints. -->
+      <class name="getAnnIds" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="5" paramNames="self imgIds catIds areaRng iscrowd">
+          <new def="id" class="Lint"/>
+          <new def="ret" class="Llist"/>
+          <putfield class="LRoot" field="__list_append_contents__" fieldType="LRoot" ref="ret" value="id"/>
+          <return value="ret"/>
+        </method>
+      </class>
+      <class name="getImgIds" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="3" paramNames="self imgIds catIds">
+          <new def="id" class="Lint"/>
+          <new def="ret" class="Llist"/>
+          <putfield class="LRoot" field="__list_append_contents__" fieldType="LRoot" ref="ret" value="id"/>
+          <return value="ret"/>
+        </method>
+      </class>
+      <class name="getCatIds" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self catNms supNms catIds">
+          <new def="id" class="Lint"/>
+          <new def="ret" class="Llist"/>
+          <putfield class="LRoot" field="__list_append_contents__" fieldType="LRoot" ref="ret" value="id"/>
+          <return value="ret"/>
+        </method>
+      </class>
+    </package>
+  </classloader>
+</summary-spec>
