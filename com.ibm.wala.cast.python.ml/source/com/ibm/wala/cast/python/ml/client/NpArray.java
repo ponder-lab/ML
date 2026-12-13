@@ -39,6 +39,7 @@ import com.ibm.wala.ssa.SSAReturnInstruction;
 import com.ibm.wala.ssa.SymbolTable;
 import com.ibm.wala.types.FieldReference;
 import com.ibm.wala.types.TypeReference;
+import com.ibm.wala.util.collections.HashSetFactory;
 import com.ibm.wala.util.collections.Pair;
 import com.ibm.wala.util.intset.OrdinalSet;
 import java.util.ArrayList;
@@ -157,18 +158,18 @@ public class NpArray extends TensorGenerator {
     int sourceVn = getArgumentValueNumber(0);
     LOGGER.fine(
         () -> "NpArray.getDefaultShapes: source=" + describe(source) + ", sourceVn=" + sourceVn);
-    // The windowed batcher's extents come from the program's text, so they hold where the list's
-    // own read gives its length as unresolved (wala/ML#1358).
-    ShapeResult viaComprehension = this.getComprehensionWindowShapeResult(builder);
-    if (viaComprehension != null) return viaComprehension;
-
     if (sourceVn > 0) {
       try {
         Set<List<Dimension<?>>> shapes = getShapes(builder, getNode(), sourceVn);
         LOGGER.fine(
             () -> "NpArray.getDefaultShapes: shapes from sourceVn=" + sourceVn + " -> " + shapes);
         if (shapes != null && !shapes.isEmpty()) {
-          return ShapeResult.of(shapes);
+          // The windowed batcher's extents come from the program's text, so they hold where the
+          // list's own read gives its length or its elements' as unresolved (wala/ML#1358). The
+          // batcher is read only then.
+          if (!hasUnresolvedLeadingAxis(shapes)) return ShapeResult.of(shapes);
+          ShapeResult window = this.getComprehensionWindowShapeResult(builder);
+          return ShapeResult.of(window == null ? shapes : refineByWindow(shapes, window));
         }
       } catch (IllegalArgumentException e) {
         LOGGER.log(
@@ -178,7 +179,53 @@ public class NpArray extends TensorGenerator {
       }
     }
 
+    ShapeResult viaComprehension = this.getComprehensionWindowShapeResult(builder);
+    if (viaComprehension != null) return viaComprehension;
+
     return ShapeResult.unknown();
+  }
+
+  /**
+   * Whether a shape of rank 2 or more has an {@link UnresolvedDim} among its first two axes, the
+   * ones the windowed batcher's extents may supply ({@link #refineByWindow}).
+   *
+   * @param shapes The shapes.
+   * @return {@code true} iff one of them has.
+   */
+  private static boolean hasUnresolvedLeadingAxis(Set<List<Dimension<?>>> shapes) {
+    for (List<Dimension<?>> shape : shapes)
+      if (shape.size() >= 2
+          && (shape.get(0) instanceof UnresolvedDim || shape.get(1) instanceof UnresolvedDim))
+        return true;
+    return false;
+  }
+
+  /**
+   * The list's shapes with the windowed batcher's extents in place of the axes the list's read left
+   * {@link UnresolvedDim} (wala/ML#1358): the batcher's leading axis is the comprehension's arity
+   * and its second the window's length (wala/ML#851). A shape of rank less than 2 stays as it is.
+   *
+   * @param shapes The list's shapes.
+   * @param window The batcher's result, whose members are {@code [arity, window]}.
+   * @return The shapes, refined.
+   */
+  private static Set<List<Dimension<?>>> refineByWindow(
+      Set<List<Dimension<?>>> shapes, ShapeResult window) {
+    Set<List<Dimension<?>>> ret = HashSetFactory.make();
+    for (List<Dimension<?>> shape : shapes) {
+      if (shape.size() < 2) {
+        ret.add(shape);
+        continue;
+      }
+      for (List<Dimension<?>> extents : window.members()) {
+        List<Dimension<?>> refined = new ArrayList<>(shape);
+        for (int i = 0; i < 2; i++)
+          if (refined.get(i) instanceof UnresolvedDim && !(extents.get(i) instanceof UnresolvedDim))
+            refined.set(i, extents.get(i));
+        ret.add(refined);
+      }
+    }
+    return ret;
   }
 
   /**

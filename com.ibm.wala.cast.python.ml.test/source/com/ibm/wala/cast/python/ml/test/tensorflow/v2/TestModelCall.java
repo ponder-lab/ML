@@ -563,6 +563,29 @@ public class TestModelCall extends AbstractTensorTest {
   }
 
   /**
+   * As {@link #testBuildContractAppended()}, the contract declaring the batch axis {@code None}: a
+   * declared {@code None} fixes no size, so the batch axis stays unresolved, and the declared
+   * sequence length is supplied (wala/ML#1358).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testBuildContractAppendedNone()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_build_contract_appended_none.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(new TensorType(INT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(100))))));
+  }
+
+  /**
    * Parameter {@code x} of {@code NeuralNet.call} receives tensors from <b>four</b> source-level
    * call sites of {@code neural_net}, with three distinct runtime shapes (all {@code float32},
    * verified by Python {@code assert} statements in {@code neural_network.py}):

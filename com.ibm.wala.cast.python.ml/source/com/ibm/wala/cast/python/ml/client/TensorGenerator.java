@@ -2249,9 +2249,10 @@ public abstract class TensorGenerator implements Cloneable {
    * place of the sizes the analysis could not compute (wala/ML#1358). The contract ties a built
    * layer's call inputs to the built shape (wala/ML#717), so a member of the contract's rank whose
    * every axis is {@link UnresolvedDim} or the contract's own size, such as the {@code [Unresolved,
-   * Unresolved]} rows of a list a loop grows with {@code append}, has the contract's sizes. A
-   * {@link DynamicDim} axis is TensorFlow's static {@code None}, which the contract does not fix,
-   * and a member that differs from the contract elsewhere stays as it is.
+   * Unresolved]} rows of a list a loop grows with {@code append}, has the contract's sizes, axis by
+   * axis. A {@link DynamicDim} axis is TensorFlow's static {@code None}, which the contract does
+   * not fix, a declared {@code None} leaves an unresolved axis as it is, and a member that differs
+   * from the contract elsewhere stays as it is.
    *
    * @param members The input's shapes.
    * @param contract The declared contract shapes, or {@code null} when there is none.
@@ -2268,10 +2269,17 @@ public abstract class TensorGenerator implements Cloneable {
         boolean matches = true;
         for (int i = 0; i < member.size() && matches; i++)
           matches = member.get(i) instanceof UnresolvedDim || member.get(i).equals(declared.get(i));
-        if (matches) {
-          ret.add(declared);
-          refined = true;
-        }
+        if (!matches) continue;
+        // Axis by axis: a declared `None` is no evidence that the input's own axis is TensorFlow's
+        // static `None`, so only a declared size replaces an unresolved one.
+        List<Dimension<?>> merged = new ArrayList<>(member.size());
+        for (int i = 0; i < member.size(); i++)
+          merged.add(
+              member.get(i) instanceof UnresolvedDim && declared.get(i) instanceof NumericDim
+                  ? declared.get(i)
+                  : member.get(i));
+        ret.add(merged);
+        refined = true;
       }
       if (!refined) ret.add(member);
     }
