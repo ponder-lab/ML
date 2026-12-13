@@ -126,4 +126,29 @@ public class TestTensorNumpyMethod extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
   }
+
+  /** Control: a row indexed by {@code None} gains an axis, so no element is read (wala/ML#1478). */
+  @Test
+  public void testRowNone() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_numpy_row_none.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * Control: an index that is a tuple-valued variable selects along several axes, so no element is
+   * read (wala/ML#1478).
+   */
+  @Test
+  public void testTupleIndex() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_numpy_tuple_index.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
 }

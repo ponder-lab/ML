@@ -4505,7 +4505,7 @@ public abstract class TensorGenerator implements Cloneable {
 
     // A subscript of a value whose points-to set shows nothing, such as an array `numpy()` returns
     // or a row of one, is a slice of it along its first axis (wala/ML#1478).
-    if (partial == null && def instanceof PythonPropertyRead element && element.isSubscript()) {
+    if (partial == null && def instanceof PythonPropertyRead element) {
       ShapeResult elements = this.shapeResultOfArrayElement(builder, node, element, exact);
       if (elements != null) return elements;
     }
@@ -4676,10 +4676,12 @@ public abstract class TensorGenerator implements Cloneable {
   }
 
   /**
-   * The shapes of a subscript, {@code a[i]}, of a value whose own points-to set shows nothing
-   * (wala/ML#1478): each of the receiver's shapes without its first axis, the element of a rank-1
-   * array being a scalar. A receiver with an allocation holds elements its points-to set shows, so
-   * only a receiver with none is read this way.
+   * The shapes of an element read, {@code a[i]} or a target of {@code h, w = a}, of a value whose
+   * own points-to set shows nothing (wala/ML#1478): each of the receiver's shapes without its first
+   * axis, the element of a rank-1 array being a scalar. A receiver with an allocation holds
+   * elements its points-to set shows, so only a receiver with none is read this way, and only an
+   * integer index ({@link #isIntegerIndex}) selects an element: {@code None}, an ellipsis, a tuple,
+   * an array or a mask indexes otherwise.
    *
    * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
    * @param node The {@link CGNode} whose IR holds the subscript.
@@ -4690,6 +4692,7 @@ public abstract class TensorGenerator implements Cloneable {
    */
   private ShapeResult shapeResultOfArrayElement(
       PropagationCallGraphBuilder builder, CGNode node, PythonPropertyRead read, boolean exact) {
+    if (!isIntegerIndex(builder, node, read.getMemberRef())) return null;
     int receiver = read.getObjectRef();
     PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
     OrdinalSet<InstanceKey> receivers =
@@ -4707,7 +4710,8 @@ public abstract class TensorGenerator implements Cloneable {
 
   /**
    * The shapes of the value a list or tuple literal stores at an index, read in the literal's frame
-   * (wala/ML#1478), for an element whose field no points-to set shows.
+   * (wala/ML#1478), for an element whose field no points-to set shows and that an integer index
+   * selects, as an unpacked value is ({@link #shapeResultOfArrayElement}).
    *
    * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
    * @param literal The literal's allocation.
@@ -4738,13 +4742,43 @@ public abstract class TensorGenerator implements Cloneable {
       }
     }
     if (stored <= 0) return null;
+    // Only an element an integer index selects, as an unpacked value is, is read this way; another
+    // subscript's reading is not consulted here (wala/ML#1478).
+    if (!(node.getDU().getDef(stored) instanceof PythonPropertyRead selection)
+        || !isIntegerIndex(builder, node, selection.getMemberRef())) return null;
     ShapeResult element;
     try {
       element = this.getShapeResult(builder, node, stored, exact);
     } catch (IllegalArgumentException e) {
       return null;
     }
-    return element.members().isEmpty() ? null : element.members();
+    // A partial element falls back to the field's read, which marks the union's remainder.
+    return element.members().isEmpty() || element.hasUnknown() ? null : element.members();
+  }
+
+  /**
+   * Whether an index is an integer: an integer constant, or a value whose points-to set holds only
+   * integer constants and the key of a Python {@code int} of unknown value, as a {@code range}
+   * loop's index does (wala/ML#1478). A {@code bool} is no index here.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for PA lookup.
+   * @param node The {@link CGNode} whose IR holds the index.
+   * @param vn The index's value number.
+   * @return {@code true} iff the index is an integer.
+   */
+  private static boolean isIntegerIndex(PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    if (vn <= 0) return false;
+    SymbolTable st = node.getIR().getSymbolTable();
+    if (st.isConstant(vn)) return integralValue(st.getConstantValue(vn)) != null;
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    OrdinalSet<InstanceKey> pts =
+        pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, vn));
+    if (pts == null || pts.isEmpty()) return false;
+    for (InstanceKey ik : pts)
+      if (!(ik instanceof ConstantKey<?> constant && integralValue(constant.getValue()) != null)
+          && !(isPythonScalarKey(ik)
+              && PythonTypes.PYTHON_INT.equals(ik.concreteType().getReference()))) return false;
+    return true;
   }
 
   /**
