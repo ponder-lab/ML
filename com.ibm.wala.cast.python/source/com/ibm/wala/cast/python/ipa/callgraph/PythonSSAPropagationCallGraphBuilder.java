@@ -5366,6 +5366,15 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     }
 
     /**
+     * The path into the input at which this key converts or copies, empty for the input itself.
+     *
+     * @return The path.
+     */
+    public List<Object> getPath() {
+      return path;
+    }
+
+    /**
      * Whether this key converts an object rather than copying a structure.
      *
      * @return {@code true} iff a converted object.

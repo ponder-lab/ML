@@ -925,7 +925,8 @@ public class TestConstructors extends AbstractTensorTest {
    * resolver, so the analysis failed (wala/ML#1357). The result's dtype is the {@code "float32"}
    * argument's.
    *
-   * <p>TODO: wala/ML#1358, expecting {@code [Unresolved, 10] of float32}.
+   * <p>TODO: wala/ML#1477, expecting {@code [Unresolved, 10] of float32}: the appended value is
+   * scaled by {@code np.abs(data).max()}, whose summaries are missing.
    */
   @Test
   public void testNpArrayExceptContinue()
@@ -936,6 +937,37 @@ public class TestConstructors extends AbstractTensorTest {
         1,
         1,
         Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * An {@code np.array} of a list a loop grows with {@code append}, each element of shape {@code
+   * (10,)}: the result's leading axis is the number appended, a count the analysis does not
+   * compute, and its trailing axis is the elements' (wala/ML#1358).
+   */
+  @Test
+  public void testNpArrayAppended()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_array_appended.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_10_FLOAT32)));
+  }
+
+  /**
+   * As {@link #testNpArrayAppended()}, each element appended a list display of four numbers, so the
+   * result is {@code (n, 4)} (wala/ML#1358).
+   */
+  @Test
+  public void testNpArrayAppendedRows()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_array_appended_rows.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_4_FLOAT32)));
   }
 
   /**

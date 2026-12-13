@@ -2188,6 +2188,105 @@ public abstract class TensorGenerator implements Cloneable {
   }
 
   /**
+   * The shapes an object has, refined by the explicit {@code model.build(input_shape=...)}
+   * contracts of the Keras {@code call}s whose input it is ({@link #contractOfCallInput}, {@link
+   * #refineByContract}).
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param asin The object.
+   * @param shapes Its shapes.
+   * @return The shapes, refined where a contract matches.
+   */
+  protected Set<List<Dimension<?>>> refineByCallInputContract(
+      PropagationCallGraphBuilder builder,
+      AllocationSiteInNode asin,
+      Set<List<Dimension<?>>> shapes) {
+    if (shapes.isEmpty()) return shapes;
+    Set<List<Dimension<?>>> contract = this.contractOfCallInput(builder, asin);
+    if (contract == null) return shapes;
+    LOGGER.fine(
+        () ->
+            "Refining " + describe(asin) + "'s " + shapes + " by the contracts " + contract + ".");
+    return refineByContract(shapes, contract);
+  }
+
+  /**
+   * The explicit {@code model.build(input_shape=...)} contracts (wala/ML#717) of the Keras {@code
+   * call}s whose input an object is: the copy {@code Layer.__call__} makes of the whole input
+   * structure, keyed by the call that applies the layer (wala/ML#1428). The copy passes as it is
+   * into any layer that {@code call} applies in turn, so the contract follows the input there too
+   * (wala/ML#1358).
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param asin The object.
+   * @return The contracts' shapes, or {@code null} when the object is no such copy or no contract
+   *     resolves.
+   */
+  private Set<List<Dimension<?>>> contractOfCallInput(
+      PropagationCallGraphBuilder builder, AllocationSiteInNode asin) {
+    if (!(asin instanceof CallInputKey copy) || copy.isLeaf() || !copy.getPath().isEmpty())
+      return null;
+    CGNode applier = copy.getNode();
+    CallGraph callGraph = builder.getCallGraph();
+    Set<List<Dimension<?>>> ret = null;
+    for (Iterator<CallSiteReference> sites = applier.iterateCallSites(); sites.hasNext(); ) {
+      CallSiteReference site = sites.next();
+      if (site.getProgramCounter() != copy.getSite().getProgramCounter()) continue;
+      for (CGNode body : callGraph.getPossibleTargets(applier, site)) {
+        if (body.getIR() == null || body.getIR().getNumberOfParameters() < 3) continue;
+        Set<List<Dimension<?>>> contract =
+            this.contractSeedForCallInput(builder, body, body.getIR().getParameter(2));
+        if (contract == null || contract.isEmpty()) continue;
+        if (ret == null) ret = HashSetFactory.make();
+        ret.addAll(contract);
+      }
+    }
+    return ret;
+  }
+
+  /**
+   * A call input's shapes with an explicit {@code model.build(input_shape=...)} contract's sizes in
+   * place of the sizes the analysis could not compute (wala/ML#1358). The contract ties a built
+   * layer's call inputs to the built shape (wala/ML#717), so a member of the contract's rank whose
+   * every axis is {@link UnresolvedDim} or the contract's own size, such as the {@code [Unresolved,
+   * Unresolved]} rows of a list a loop grows with {@code append}, has the contract's sizes, axis by
+   * axis. A {@link DynamicDim} axis is TensorFlow's static {@code None}, which the contract does
+   * not fix, a declared {@code None} leaves an unresolved axis as it is, and a member that differs
+   * from the contract elsewhere stays as it is.
+   *
+   * @param members The input's shapes.
+   * @param contract The declared contract shapes, or {@code null} when there is none.
+   * @return The shapes, refined where a contract shape matches.
+   */
+  private static Set<List<Dimension<?>>> refineByContract(
+      Set<List<Dimension<?>>> members, Set<List<Dimension<?>>> contract) {
+    if (contract == null || contract.isEmpty()) return members;
+    Set<List<Dimension<?>>> ret = HashSetFactory.make();
+    for (List<Dimension<?>> member : members) {
+      boolean refined = false;
+      for (List<Dimension<?>> declared : contract) {
+        if (declared.size() != member.size()) continue;
+        boolean matches = true;
+        for (int i = 0; i < member.size() && matches; i++)
+          matches = member.get(i) instanceof UnresolvedDim || member.get(i).equals(declared.get(i));
+        if (!matches) continue;
+        // Axis by axis: a declared `None` is no evidence that the input's own axis is TensorFlow's
+        // static `None`, so only a declared size replaces an unresolved one.
+        List<Dimension<?>> merged = new ArrayList<>(member.size());
+        for (int i = 0; i < member.size(); i++)
+          merged.add(
+              member.get(i) instanceof UnresolvedDim && declared.get(i) instanceof NumericDim
+                  ? declared.get(i)
+                  : member.get(i));
+        ret.add(merged);
+        refined = true;
+      }
+      if (!refined) ret.add(member);
+    }
+    return ret;
+  }
+
+  /**
    * Resolves the input contract an explicitly invoked {@code model.build(input_shape=(...))}
    * declares for the given Keras {@code call} body (wala/ML#717). The Keras contract ties a built
    * layer's call inputs to the built shape, so when the runtime arguments do not resolve, the
@@ -8736,6 +8835,46 @@ public abstract class TensorGenerator implements Cloneable {
               shape.addAll(shapeList);
 
               ret.add(shape);
+            }
+          }
+
+          // A list whose length is not known holds, besides its positioned elements, those it was
+          // appended or built with, which have no position (wala/ML#1358). Each is an element of
+          // the leading axis, whose extent is a count the analysis does not compute.
+          if (getSequenceLength(builder, asin).isEmpty()) {
+            for (String channel :
+                List.of(
+                    PythonSSAPropagationCallGraphBuilder.LIST_APPEND_CONTENTS_FIELD,
+                    PythonSSAPropagationCallGraphBuilder.LIST_OPERATION_CONTENTS_FIELD)) {
+              IField f =
+                  builder
+                      .getClassHierarchy()
+                      .resolveField(
+                          FieldReference.findOrCreate(Root, findOrCreateAsciiAtom(channel), Root));
+              if (f == null) continue;
+              PointerKey channelKey = builder.getPointerKeyForInstanceField(asin, f);
+              OrdinalSet<InstanceKey> channelPointsToSet =
+                  excludeClientOnlyKeys(pointerAnalysis.getPointsToSet(channelKey));
+              if (channelPointsToSet == null || channelPointsToSet.isEmpty()) continue;
+              Set<List<Dimension<?>>> shapesOfChannel =
+                  this.readElementShapes(builder, channelKey, channelPointsToSet, exact).toLegacy();
+              if (shapesOfChannel == null) {
+                if (exact) hasUnknown = true;
+                sawUnknown = true;
+                continue;
+              }
+              for (List<Dimension<?>> shapeList : shapesOfChannel) {
+                List<Dimension<?>> shape = new ArrayList<>();
+                shape.add(UnresolvedDim.INSTANCE);
+                shape.addAll(shapeList);
+                ret.add(shape);
+              }
+            }
+            // An element the list's recorded ones do not hold, such as one an `extend` adds, may
+            // have any shape.
+            if (ContainerMutations.of(builder).mayHoldUnrecordedElement(builder, asin)) {
+              if (exact) hasUnknown = true;
+              sawUnknown = true;
             }
           }
         } else if (reference.equals(TensorFlowTypes.D_TYPE)

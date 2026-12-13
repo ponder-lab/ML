@@ -2197,11 +2197,12 @@ public class TestNetworkFixtures extends AbstractTensorTest {
    * The windowed batcher with an {@code if} clause on its comprehension (wala/ML#917): the filter
    * admits one of the two sampled files, so the runtime batch is {@code (1, 2049)} and the slice
    * pair {@code (1, 2048)}, not the sample's {@code k}. The arity arm cannot count what a filter
-   * admits, so it declines and every shape reads unknown rank; before the filters reached the IR
-   * the arm read the unfiltered {@code (2, 2049)} and {@code (2, 2048)} here, a concrete extent the
-   * program does not have. The unfiltered fixture ({@link #testWindowedBatchRaw}, {@link
-   * #testWindowedBatchSlicePair}) is the control that keeps the arm composing where no filter is
-   * present.
+   * admits, so it declines, and each batch reads as the comprehension's list does: a leading axis
+   * the analysis does not count over windows of a length it does not compute (wala/ML#1358). Before
+   * the filters reached the IR the arm read the unfiltered {@code (2, 2049)} and {@code (2, 2048)}
+   * here, a concrete extent the program does not have. The unfiltered fixture ({@link
+   * #testWindowedBatchRaw}, {@link #testWindowedBatchSlicePair}) is the control that keeps the arm
+   * composing where no filter is present.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -2211,18 +2212,19 @@ public class TestNetworkFixtures extends AbstractTensorTest {
   @Test
   public void testWindowedBatchFilteredDeclines()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    Set<TensorType> top = Set.of(new TensorType(UNKNOWN, null));
-    test("tf2_test_windowed_batch_filtered.py", "consume_raw", 1, 1, Map.of(2, top));
-    test("tf2_test_windowed_batch_filtered.py", "consume_x", 1, 1, Map.of(2, top));
-    test("tf2_test_windowed_batch_filtered.py", "consume_y", 1, 1, Map.of(2, top));
+    Set<TensorType> unresolved =
+        Set.of(new TensorType(UNKNOWN, asList(UnresolvedDim.INSTANCE, UnresolvedDim.INSTANCE)));
+    test("tf2_test_windowed_batch_filtered.py", "consume_raw", 1, 1, Map.of(2, unresolved));
+    test("tf2_test_windowed_batch_filtered.py", "consume_x", 1, 1, Map.of(2, unresolved));
+    test("tf2_test_windowed_batch_filtered.py", "consume_y", 1, 1, Map.of(2, unresolved));
   }
 
   /**
    * The argparse-default chase's resolve arms over the decline fixture (wala/ML#852): the plain
    * literal default is the positive control that proves this carrier surfaces the chase (an
    * unresolved pin beside it is a measurement, not the no-inference floor), and an uncontested
-   * {@code dest=} is argparse's authoritative destination, matched directly. The window axis stays
-   * unresolved throughout, since the elements are literal lists this walk does not fold.
+   * {@code dest=} is argparse's authoritative destination, matched directly. The window axis is the
+   * length of each literal list of three elements, which the list's own read keeps (wala/ML#1358).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -2237,16 +2239,14 @@ public class TestNetworkFixtures extends AbstractTensorTest {
         "consume_control",
         1,
         1,
-        Map.of(
-            2, Set.of(new TensorType(INT_64, asList(new NumericDim(2), UnresolvedDim.INSTANCE)))));
+        Map.of(2, Set.of(new TensorType(INT_64, asList(new NumericDim(2), new NumericDim(3))))));
 
     test(
         "tf2_test_argparse_declines.py",
         "consume_dest_direct",
         1,
         1,
-        Map.of(
-            2, Set.of(new TensorType(INT_64, asList(new NumericDim(7), UnresolvedDim.INSTANCE)))));
+        Map.of(2, Set.of(new TensorType(INT_64, asList(new NumericDim(7), new NumericDim(3))))));
 
     // A short option alone: the destination is the option name with the dash stripped.
     test(
@@ -2254,8 +2254,7 @@ public class TestNetworkFixtures extends AbstractTensorTest {
         "consume_short_option",
         1,
         1,
-        Map.of(
-            2, Set.of(new TensorType(INT_64, asList(new NumericDim(9), UnresolvedDim.INSTANCE)))));
+        Map.of(2, Set.of(new TensorType(INT_64, asList(new NumericDim(9), new NumericDim(3))))));
 
     // Literal slice bounds subtract to the window whatever the sliced data is.
     test(
@@ -2271,8 +2270,33 @@ public class TestNetworkFixtures extends AbstractTensorTest {
         "consume_positional_k",
         1,
         1,
+        Map.of(2, Set.of(new TensorType(INT_64, asList(new NumericDim(2), new NumericDim(3))))));
+  }
+
+  /**
+   * A batcher over a random sample, each element an array of rank 2 (wala/ML#851): the arity comes
+   * from the sample's {@code k}, which the list's own read leaves unresolved, and the element's
+   * axes from the elements the list's read keeps (wala/ML#1358), so the batch is {@code (2, 16,
+   * 5)}.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testWindowedBatchRank3()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_windowed_batch_rank3.py",
+        "consume",
+        1,
+        1,
         Map.of(
-            2, Set.of(new TensorType(INT_64, asList(new NumericDim(2), UnresolvedDim.INSTANCE)))));
+            2,
+            Set.of(
+                new TensorType(
+                    FLOAT_64, asList(new NumericDim(2), new NumericDim(16), new NumericDim(5))))));
   }
 
   /**
@@ -2281,7 +2305,7 @@ public class TestNetworkFixtures extends AbstractTensorTest {
    * one destination with disagreeing defaults, and a {@code dest=} retarget beside a derived twin.
    * Each runtime value is a real integer fed through the driver's argv, so the honest static answer
    * is unknown, and a resolution here would be an invented number: the chase must decline, leaving
-   * the batch at the ⊤ the arity-and-window arm yields nothing for.
+   * the batch's leading axis unresolved over the three-element windows (wala/ML#1358).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -2291,16 +2315,27 @@ public class TestNetworkFixtures extends AbstractTensorTest {
   @Test
   public void testArgparseDeclines()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    Set<TensorType> top = Set.of(new TensorType(INT_64, null));
-    test("tf2_test_argparse_declines.py", "consume_none_default", 1, 1, Map.of(2, top));
-    test("tf2_test_argparse_declines.py", "consume_no_default", 1, 1, Map.of(2, top));
-    test("tf2_test_argparse_declines.py", "consume_string_default", 1, 1, Map.of(2, top));
-    test("tf2_test_argparse_declines.py", "consume_twins", 1, 1, Map.of(2, top));
-    test("tf2_test_argparse_declines.py", "consume_retargeted", 1, 1, Map.of(2, top));
+    Set<TensorType> unresolvedBatch =
+        Set.of(new TensorType(INT_64, asList(UnresolvedDim.INSTANCE, new NumericDim(3))));
+    test("tf2_test_argparse_declines.py", "consume_none_default", 1, 1, Map.of(2, unresolvedBatch));
+    test("tf2_test_argparse_declines.py", "consume_no_default", 1, 1, Map.of(2, unresolvedBatch));
+    test(
+        "tf2_test_argparse_declines.py",
+        "consume_string_default",
+        1,
+        1,
+        Map.of(2, unresolvedBatch));
+    test("tf2_test_argparse_declines.py", "consume_twins", 1, 1, Map.of(2, unresolvedBatch));
+    test("tf2_test_argparse_declines.py", "consume_retargeted", 1, 1, Map.of(2, unresolvedBatch));
 
     // A non-literal option string cannot match any read by name, so the attribute it creates at
     // runtime has no candidate.
-    test("tf2_test_argparse_declines.py", "consume_dynamic_option", 1, 1, Map.of(2, top));
+    test(
+        "tf2_test_argparse_declines.py",
+        "consume_dynamic_option",
+        1,
+        1,
+        Map.of(2, unresolvedBatch));
   }
 
   /**
