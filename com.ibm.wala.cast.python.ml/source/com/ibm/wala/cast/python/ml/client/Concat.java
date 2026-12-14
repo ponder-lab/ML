@@ -461,9 +461,10 @@ public class Concat extends TensorGenerator {
    * call runs only over elements that agree on those dims, as {@link #computeConcatenatedShape}
    * reads the elements of a list it knows one by one, so each group of agreeing shapes gives one
    * output shape, and the result is their union, up to {@link #MAX_COMPOSITION_COMBINATIONS} groups
-   * (wala/ML#1478). Shapes of different ranks still make the result unknown: a list a loop appends
-   * to may hold a rank the loop goes on to raise, as a loop-carried value read at a bounded depth
-   * does, so the ranks read are no complete set.
+   * (wala/ML#1478). Shapes of different ranks still make the result unknown, and so do several
+   * groups unless an exact read of the values leaves no remainder: a list a loop appends to may
+   * hold a rank or an extent the loop goes on to raise, as a loop-carried value read at a bounded
+   * depth does, so the shapes read are then no complete set.
    *
    * @param builder The propagation call graph builder.
    * @param listAsin The list allocation whose appended contents to read.
@@ -503,6 +504,15 @@ public class Concat extends TensorGenerator {
       groups.merge(key, shape.get(normalizedAxis) instanceof DynamicDim, Boolean::logicalOr);
     }
     if (groups.size() > MAX_COMPOSITION_COMBINATIONS) return ShapeResult.unknown();
+    // Several groups are read as the result only when an exact read of the appended values leaves
+    // no remainder, as {@link #computeConcatenatedShape} enumerates an element's several shapes: a
+    // default-mode read gives a loop-carried value's resolvable subset, which omits the extents the
+    // loop goes on to build, and grouping that subset would assert them absent. On the null-engine
+    // path (wala/ML#753) the remainder is not marked, so there the groups stay unknown.
+    if (groups.size() > 1
+        && (WorklistTypeResolver.active(builder) == null
+            || this.getShapeResultOfValue(builder, contentsPts, true).hasUnknown()))
+      return ShapeResult.unknown();
 
     // The concatenation axis sums the appended elements' axis sizes over an unknown element
     // count: a sum involving any `None` axis is itself `None` at run time; otherwise it is a
