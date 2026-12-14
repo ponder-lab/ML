@@ -18,6 +18,7 @@ import com.ibm.wala.classLoader.IField;
 import com.ibm.wala.classLoader.IMethod;
 import com.ibm.wala.core.util.strings.Atom;
 import com.ibm.wala.ipa.callgraph.CGNode;
+import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointerKey;
@@ -30,11 +31,13 @@ import com.ibm.wala.ssa.SSANewInstruction;
 import com.ibm.wala.ssa.SSAReturnInstruction;
 import com.ibm.wala.ssa.SymbolTable;
 import com.ibm.wala.types.FieldReference;
+import com.ibm.wala.types.MethodReference;
 import com.ibm.wala.types.TypeReference;
 import com.ibm.wala.util.collections.Pair;
 import com.ibm.wala.util.intset.OrdinalSet;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
@@ -153,7 +156,7 @@ public class ListComprehensionElement extends TensorGenerator {
     if (!holdsElementAlone(pythonBuilder, node, iterable, index)) return null;
 
     List<Pair<Comprehension, ValueBinding>> bindings = new ArrayList<>();
-    for (CGNode function : elementFunctions(builder, node, comprehension.getUse(0))) {
+    for (CGNode function : elementFunctions(builder, node, comprehension)) {
       Comprehension element = recognizeElement(builder, function);
       if (element == null) return null;
       ValueBinding binding =
@@ -255,29 +258,40 @@ public class ListComprehensionElement extends TensorGenerator {
   }
 
   /**
-   * The element functions a comprehension calls: the nodes of the code bodies its function value
-   * may be.
+   * The element functions a comprehension calls in its node's context: the nodes of the code bodies
+   * its function value may be that the trampolines its call reaches call. A function's other nodes,
+   * for other contexts of the enclosing function, compute other contexts' elements.
    *
    * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
    * @param node The node holding the comprehension.
-   * @param function The value number of the comprehension's function.
+   * @param comprehension The comprehension's call.
    * @return The functions' nodes; empty when the function value is no code body or none is reached.
    */
   private static List<CGNode> elementFunctions(
-      PropagationCallGraphBuilder builder, CGNode node, int function) {
+      PropagationCallGraphBuilder builder, CGNode node, PythonInvokeInstruction comprehension) {
     PointerKey key =
-        builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, function);
+        builder
+            .getPointerAnalysis()
+            .getHeapModel()
+            .getPointerKeyForLocal(node, comprehension.getUse(0));
     OrdinalSet<InstanceKey> functions =
         excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(key));
     List<CGNode> ret = new ArrayList<>();
     if (functions == null) return ret;
+    Set<MethodReference> bodies = new HashSet<>();
     for (InstanceKey object : functions) {
       IClass type = object.concreteType();
       IMethod body = type == null ? null : type.getMethod(AstMethodReference.fnSelector);
       if (body == null) return List.of();
-      for (CGNode target : builder.getCallGraph().getNodes(body.getReference()))
-        if (!ret.contains(target)) ret.add(target);
+      bodies.add(body.getReference());
     }
+    CallGraph cg = builder.getCallGraph();
+    for (CGNode trampoline : cg.getPossibleTargets(node, comprehension.getCallSite()))
+      for (Iterator<CGNode> callees = cg.getSuccNodes(trampoline); callees.hasNext(); ) {
+        CGNode callee = callees.next();
+        if (bodies.contains(callee.getMethod().getReference()) && !ret.contains(callee))
+          ret.add(callee);
+      }
     return ret;
   }
 
@@ -313,6 +327,23 @@ public class ListComprehensionElement extends TensorGenerator {
         || DictComprehensionComponent.storesIntoHeap(builder, function, du, dependents, null))
       return null;
     return new Comprehension(function, -1, parameter, returned, -1, dependents);
+  }
+
+  /**
+   * Whether every binding this read relies on applied, so its reading is its re-derivation's: an
+   * analysis is running, and its resolver declined none of them. A read whose binding was declined
+   * reads its fallback, which the engine does not pin, so the read's ordinary dataflow stands, per
+   * calling context as before.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @return {@code true} iff every binding applied.
+   */
+  boolean appliesBindings(PropagationCallGraphBuilder builder) {
+    WorklistTypeResolver engine = WorklistTypeResolver.active(builder);
+    if (engine == null) return false;
+    for (Pair<Comprehension, ValueBinding> pair : this.bindings)
+      if (engine.isBindingDeclined(pair.snd)) return false;
+    return true;
   }
 
   /**

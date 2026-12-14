@@ -65,4 +65,40 @@ public class TestComprehensionElements extends AbstractTensorTest {
                 new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(3))),
                 new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(7))))));
   }
+
+  /**
+   * A read whose re-derivation declines, since the comprehension's body reads its loop variable
+   * through {@code tf.identity}, keeps each calling context's own elements: the call with {@code
+   * (2,)} and {@code (3,)} reads those, not the other call's.
+   */
+  @Test
+  public void testDeclinedFirstContext()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_comprehension_element_contexts.py",
+        "consume_first",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_32, asList(new NumericDim(2))),
+                new TensorType(FLOAT_32, asList(new NumericDim(3))))));
+  }
+
+  /** The other calling context of {@link #testDeclinedFirstContext} keeps its own elements. */
+  @Test
+  public void testDeclinedSecondContext()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_comprehension_element_contexts.py",
+        "consume_second",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_32, asList(new NumericDim(5))),
+                new TensorType(FLOAT_32, asList(new NumericDim(6))))));
+  }
 }
