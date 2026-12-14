@@ -47,6 +47,14 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    ignore:
+      # CI installs `requirements.txt` under Python 3.10, the interpreter
+      # the Python fixtures target for TensorFlow 2.9.3. Black 26.12
+      # requires Python 3.11 or newer, so it cannot install there. Drop
+      # this once CI moves past 3.10 or runs Black under its own
+      # interpreter.
+      - dependency-name: "black"
+        versions: [">=26.12"]
 
   # GitHub Actions versions in `.github/workflows/*.yml`. Previously
   # untracked. Security-relevant for action supply-chain; weekly
