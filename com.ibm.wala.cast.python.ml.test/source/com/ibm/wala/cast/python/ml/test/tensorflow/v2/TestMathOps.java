@@ -1852,6 +1852,22 @@ public class TestMathOps extends AbstractTensorTest {
   }
 
   /**
+   * A concatenation of a list appended to with a tensor whose non-axis extent a loop doubles,
+   * {@code (6, 8192)} at run time, is unknown: a bounded read of the loop gives only the first
+   * extents, so grouping the appended shapes by them would leave the true one out (wala/ML#1478).
+   */
+  @Test
+  public void testConcatAppendedLoopGrownExtent()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_concat_appended_loop_grown.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
    * {@code tf.concat([t1, t2], axis=-1)} with {@code (2, 3)} inputs. Exercises the negative-axis
    * normalization in {@link com.ibm.wala.cast.python.ml.client.Concat#computeConcatenatedShape}:
    * {@code axis = -1} resolves to {@code rank - 1 = 1} for rank-2 inputs, producing the same {@code

@@ -1884,6 +1884,68 @@ public class TensorGeneratorFactory {
   }
 
   /**
+   * The generator of a constant-index read of a list or tuple whose value points only to tensors or
+   * arrays a model's function allocates (wala/ML#1478): the join of the allocations' own
+   * generators, as producer delegation reads a generic allocation. A container whose elements have
+   * no position, as a comprehension's list and a list that is appended to hold them, gives the read
+   * no def chain to a producer, though the pointer analysis carries the elements to it. It is read
+   * this way only where the dispatch finds no generator ({@link #tryGetGenerator}), so a tuple a
+   * structured result is keeps the generator that reads it by position, and only as a read of a
+   * list or tuple, so a subscript of a tensor keeps its own.
+   *
+   * @param source The read's value.
+   * @param builder The propagation call graph builder.
+   * @return The generator, or {@code null} when the value is no constant-index read, the container
+   *     may be no list or tuple, or the value may hold anything but such an allocation.
+   */
+  private static TensorGenerator heldElementGenerator(
+      PointsToSetVariable source, PropagationCallGraphBuilder builder) {
+    if (!(source.getPointerKey() instanceof LocalPointerKey lpk)
+        || !(lpk.getNode().getDU().getDef(lpk.getValueNumber()) instanceof PythonPropertyRead read))
+      return null;
+    CGNode node = lpk.getNode();
+    SymbolTable symbols = node.getIR().getSymbolTable();
+    if (!symbols.isConstant(read.getMemberRef())
+        || !(symbols.getConstantValue(read.getMemberRef()) instanceof Integer
+            || symbols.getConstantValue(read.getMemberRef()) instanceof Long)) return null;
+    int objRef = read.getObjectRef();
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    OrdinalSet<InstanceKey> containers =
+        excludeClientOnlyKeys(
+            pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, objRef)));
+    if (containers == null || containers.isEmpty()) return null;
+    for (InstanceKey container : containers) {
+      TypeReference type = container.concreteType().getReference();
+      if (!type.equals(PythonTypes.list) && !type.equals(PythonTypes.tuple)) return null;
+    }
+    OrdinalSet<InstanceKey> held = excludeClientOnlyKeys(pa.getPointsToSet(source.getPointerKey()));
+    if (held == null || held.isEmpty()) return null;
+    List<TensorGenerator> parts = new ArrayList<>();
+    for (InstanceKey ik : held) {
+      AllocationSiteInNode asin;
+      try {
+        asin = getAllocationSiteInNode(ik);
+      } catch (IllegalArgumentException e) {
+        return null;
+      }
+      if (asin == null) return null;
+      TypeReference type = asin.concreteType().getReference();
+      if (!type.equals(TensorFlowTypes.TENSOR_TYPE) && !type.equals(NumpyTypes.NDARRAY_TYPE))
+        return null;
+      TensorGenerator part;
+      try {
+        part = TensorGenerator.createManualGenerator(asin.getNode(), asin, builder);
+      } catch (IllegalArgumentException e) {
+        LOGGER.log(Level.FINE, e, () -> "No producer for a held element: " + describe(source));
+        return null;
+      }
+      if (part == null) return null;
+      parts.add(part);
+    }
+    return parts.size() == 1 ? parts.get(0) : new CreatorJoin(source, parts);
+  }
+
+  /**
    * The generator of a field read whose every member is an element a dataset iterator allocates or
    * one of the element's components (wala/ML#997): the join of the allocations' own generators,
    * each typing its member as a loop variable bound to it is. An element of a dataset whose element
@@ -3530,7 +3592,10 @@ public class TensorGeneratorFactory {
     } catch (IllegalArgumentException e) {
       LOGGER.log(
           Level.FINE, e, () -> "tryGetGenerator: swallowed IAE for source=" + describe(source));
-      return null;
+      // An element of a list or tuple that holds it with no position, as a comprehension's list
+      // holds what its body produces, `a, b = [tf.concat(...) for o in outputs]`, is read by the
+      // allocations it points to (wala/ML#1478).
+      return heldElementGenerator(source, builder);
     }
   }
 
@@ -4850,6 +4915,15 @@ public class TensorGeneratorFactory {
             containerGenerator instanceof DatasetTupleElementGenerator selected
                 ? selected.getPath()
                 : List.of();
+        // A named tuple's component read by its name, `tf.math.top_k(x, k).indices`, is the
+        // component at the position the name stands for, as the destructuring read is
+        // (wala/ML#480).
+        if (propertyIndex == null
+            && propertyName != null
+            && effectiveGenerator instanceof TupleElementProvider named) {
+          Integer position = named.fieldIndex(propertyName);
+          if (position != null) propertyIndex = position;
+        }
         Object selector = propertyIndex != null ? (Object) propertyIndex : (Object) propertyName;
         if (effectiveGenerator instanceof TupleElementProvider tep
             && selector != null

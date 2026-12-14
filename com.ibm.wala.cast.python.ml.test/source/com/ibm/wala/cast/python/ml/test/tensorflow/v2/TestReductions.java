@@ -15,7 +15,6 @@ import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_3_FLOAT32;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_3_INT32;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_3_INT64;
-import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_INT32_UNKNOWN_SHAPE;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_UNKNOWN_SHAPE_FLOAT32;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_UNKNOWN_SHAPE_INT64;
 import static java.util.Arrays.asList;
@@ -640,15 +639,11 @@ public class TestReductions extends AbstractTensorTest {
    * Tier-5 generator (wala/ML#449): {@code tf.math.top_k(input, k)}. Returns a {@code (values,
    * indices)} 2-tuple. The dedicated {@link com.ibm.wala.cast.python.ml.client.TopK} generator
    * implements {@link com.ibm.wala.cast.python.ml.client.TupleElementProvider} with per-index dtype
-   * precision ({@code values} inherits input dtype; {@code indices} is fixed at {@code int32}), but
-   * the wrap-on-property-read dispatch in {@link
-   * com.ibm.wala.cast.python.ml.client.TensorGeneratorFactory} doesn't fire for NamedTuple-style
-   * attribute access ({@code result.values} / {@code result.indices}). Until <a
-   * href="https://github.com/wala/ML/issues/480">wala/ML#480</a> is fixed, both destructured
-   * elements receive the aggregate union of per-element types.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/480; once it lands, narrow the assertion to {@code
-   * Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)} (precise {@code values} dtype).
+   * precision ({@code values} inherits input dtype; {@code indices} is fixed at {@code int32}), and
+   * a named field read off the result, {@code result.values}, is the component at the position the
+   * name stands for, as a destructuring read is (<a
+   * href="https://github.com/wala/ML/issues/480">wala/ML#480</a>), so it is the {@code (2,)} values
+   * of the input's dtype.
    *
    * @throws ClassHierarchyException if the class hierarchy cannot be built.
    * @throws IllegalArgumentException if the input fixture is malformed.
@@ -658,21 +653,12 @@ public class TestReductions extends AbstractTensorTest {
   @Test
   public void testTopKValues()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    test(
-        "tf2_test_top_k.py",
-        "f_values",
-        1,
-        1,
-        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32, TENSOR_INT32_UNKNOWN_SHAPE)));
+    test("tf2_test_top_k.py", "f_values", 1, 1, Map.of(2, Set.of(TENSOR_2_FLOAT32)));
   }
 
   /**
    * Counterpart of {@link #testTopKValues()} for the {@code indices} element of {@code
-   * tf.math.top_k}'s tuple result. Same wala/ML#480-driven imprecision: the assertion captures the
-   * observed aggregate union with a TODO to narrow once the per-index dispatch is fixed.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/480; once it lands, narrow the assertion to {@code
-   * Set.of(TENSOR_INT32_UNKNOWN_SHAPE)} (precise {@code indices} dtype).
+   * tf.math.top_k}'s tuple result: the {@code (2,)} indices, of {@code int32} (wala/ML#480).
    *
    * @throws ClassHierarchyException if the class hierarchy cannot be built.
    * @throws IllegalArgumentException if the input fixture is malformed.
@@ -682,12 +668,7 @@ public class TestReductions extends AbstractTensorTest {
   @Test
   public void testTopKIndices()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    test(
-        "tf2_test_top_k.py",
-        "f_indices",
-        1,
-        1,
-        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32, TENSOR_INT32_UNKNOWN_SHAPE)));
+    test("tf2_test_top_k.py", "f_indices", 1, 1, Map.of(2, Set.of(TENSOR_2_INT32)));
   }
 
   /**

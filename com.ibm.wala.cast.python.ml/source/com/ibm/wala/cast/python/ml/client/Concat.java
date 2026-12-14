@@ -35,8 +35,10 @@ import com.ibm.wala.util.intset.OrdinalSet;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.logging.Logger;
 
@@ -449,17 +451,27 @@ public class Concat extends TensorGenerator {
   }
 
   /**
-   * Computes the concatenated shape for an append-populated list: every appended value's shape must
-   * share the rank; the output keeps the (agreeing) non-axis dims and the axis dim degrades, since
-   * the element count (and each element's axis extent) is not statically known — to {@link
-   * DynamicDim} when an element's axis is itself {@code None}-evidenced, else to {@link
-   * UnresolvedDim} (wala/ML#721).
+   * Computes the concatenated shape for an append-populated list: the output keeps the elements'
+   * rank and non-axis dims, and the axis dim degrades, since the element count (and each element's
+   * axis extent) is not statically known — to {@link DynamicDim} when an element's axis is itself
+   * {@code None}-evidenced, else to {@link UnresolvedDim} (wala/ML#721).
+   *
+   * <p>The appended values may have shapes of one rank that disagree on a non-axis dim, as the
+   * elements a {@code zip} transposes into one list do when the analysis joins its positions. A
+   * call runs only over elements that agree on those dims, as {@link #computeConcatenatedShape}
+   * reads the elements of a list it knows one by one, so each group of agreeing shapes gives one
+   * output shape, and the result is their union, up to {@link #MAX_COMPOSITION_COMBINATIONS} groups
+   * (wala/ML#1478). Shapes of different ranks still make the result unknown, and so do several
+   * groups unless an exact read of the values leaves no remainder: a list a loop appends to may
+   * hold a rank or an extent the loop goes on to raise, as a loop-carried value read at a bounded
+   * depth does, so the shapes read are then no complete set.
    *
    * @param builder The propagation call graph builder.
    * @param listAsin The list allocation whose appended contents to read.
    * @param axis The resolved concatenation axis.
-   * @return The resolution result: the single output shape, ⊥ while the appended values are still
-   *     unresolved, or the unknown element when they are settled-unknown or disagree.
+   * @return The resolution result: an output shape per group of agreeing appended shapes, ⊥ while
+   *     the appended values are still unresolved, or the unknown element when they are
+   *     settled-unknown, disagree on the rank, or form more groups than the cap.
    */
   private ShapeResult computeAppendedShape(
       PropagationCallGraphBuilder builder, AllocationSiteInNode listAsin, int axis) {
@@ -474,32 +486,45 @@ public class Concat extends TensorGenerator {
     if (contents.members().isEmpty()) return ShapeResult.unknown();
     Set<List<Dimension<?>>> shapes = this.promoteElementShapes(contents.members());
 
-    List<Dimension<?>> template = null;
+    int rank = -1;
     for (List<Dimension<?>> shape : shapes) {
-      if (template == null) template = shape;
-      else if (shape.size() != template.size())
-        return ShapeResult.unknown(); // rank mismatch — can't concat soundly
+      if (rank < 0) rank = shape.size();
+      else if (shape.size() != rank) return ShapeResult.unknown(); // rank mismatch
     }
-
-    int rank = template.size();
     int rankAxis = this.concatenationAxis(axis, rank);
     int normalizedAxis = rankAxis < 0 ? rankAxis + rank : rankAxis;
     if (normalizedAxis < 0 || normalizedAxis >= rank) return ShapeResult.unknown();
 
-    List<Dimension<?>> outShape = new ArrayList<>(template);
-    for (List<Dimension<?>> shape : shapes)
-      for (int d = 0; d < rank; d++)
-        if (d != normalizedAxis && !shape.get(d).equals(outShape.get(d)))
-          return ShapeResult.unknown(); // non-axis dim disagreement — can't pick a sound template
+    // The shapes grouped by their non-axis dims, the axis position left open, each group with
+    // whether any of its shapes has a `None`-evidenced axis.
+    Map<List<Dimension<?>>, Boolean> groups = new LinkedHashMap<>();
+    for (List<Dimension<?>> shape : shapes) {
+      List<Dimension<?>> key = new ArrayList<>(shape);
+      key.set(normalizedAxis, null);
+      groups.merge(key, shape.get(normalizedAxis) instanceof DynamicDim, Boolean::logicalOr);
+    }
+    if (groups.size() > MAX_COMPOSITION_COMBINATIONS) return ShapeResult.unknown();
+    // Several groups are read as the result only when an exact read of the appended values leaves
+    // no remainder, as {@link #computeConcatenatedShape} enumerates an element's several shapes: a
+    // default-mode read gives a loop-carried value's resolvable subset, which omits the extents the
+    // loop goes on to build, and grouping that subset would assert them absent. On the null-engine
+    // path (wala/ML#753) the remainder is not marked, so there the groups stay unknown.
+    if (groups.size() > 1
+        && (WorklistTypeResolver.active(builder) == null
+            || this.getShapeResultOfValue(builder, contentsPts, true).hasUnknown()))
+      return ShapeResult.unknown();
 
     // The concatenation axis sums the appended elements' axis sizes over an unknown element
     // count: a sum involving any `None` axis is itself `None` at run time; otherwise it is a
     // fixed value (the loop's trip count times fixed extents) the analysis could not compute
     // (wala/ML#721).
-    boolean anyDynamicAxis =
-        shapes.stream().anyMatch(shape -> shape.get(normalizedAxis) instanceof DynamicDim);
-    outShape.set(normalizedAxis, anyDynamicAxis ? DynamicDim.INSTANCE : UnresolvedDim.INSTANCE);
-    return ShapeResult.of(Collections.singleton(outShape));
+    Set<List<Dimension<?>>> ret = HashSetFactory.make();
+    for (Map.Entry<List<Dimension<?>>, Boolean> group : groups.entrySet()) {
+      List<Dimension<?>> outShape = new ArrayList<>(group.getKey());
+      outShape.set(normalizedAxis, group.getValue() ? DynamicDim.INSTANCE : UnresolvedDim.INSTANCE);
+      ret.add(outShape);
+    }
+    return ShapeResult.of(ret);
   }
 
   /**
