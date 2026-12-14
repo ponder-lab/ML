@@ -107,15 +107,47 @@ public class BuiltinFunctions {
   }
 
   /**
-   * Builds the summary for {@code zip}: a freshly-allocated list holding one tuple whose field
-   * {@code j} is an element of {@code zip}'s argument {@code j}. Iterating the result and unpacking
-   * each element (the {@code for a, b in zip(xs, ys)} idiom) then recovers the input lists' element
-   * values. Up to four arguments are wired; an unbound argument's element read has an empty
-   * points-to set and contributes nothing. A starred argument, {@code zip(*rows)}, is unpacked into
-   * these formals at the call, as a program function's is, so each row is an argument; a row whose
-   * index is not known binds every formal, so each field then holds the elements of every such row.
-   * Without this, {@code zip} returned an <em>empty</em> list and every value flowing through it
-   * unraveled (wala/ML#618; the same starvation shape as {@code range}, wala/ML#599).
+   * The positions the containers {@code zip}, {@code list} and {@code tuple} return hold one by one
+   * (wala/ML#1486). Each holds its element at a position below this in the numbered field there,
+   * which a constant subscript below it reads alone, and holds every element in the order-free
+   * contents, which iteration and any other subscript read.
+   */
+  public static final int POSITIONS = 4;
+
+  /**
+   * Whether an allocation in a builtin's summary is a container whose positions below {@link
+   * #POSITIONS} are exact (wala/ML#1486): the list {@code zip} returns, or the copy {@code list} or
+   * {@code tuple} returns. A constant subscript below them reads the numbered field alone.
+   *
+   * @param builtin The type of the builtin whose summary allocates.
+   * @param site The allocation's site.
+   * @return {@code true} iff the allocation is such a container.
+   */
+  public static boolean holdsExactPositions(TypeReference builtin, NewSiteReference site) {
+    return site.getProgramCounter() == 0
+        && (builtin.equals(builtinFunction("zip"))
+            || builtin.equals(builtinFunction("list"))
+            || builtin.equals(builtinFunction("tuple")));
+  }
+
+  /**
+   * Builds the summary for {@code zip}: a freshly-allocated list whose tuple at position {@code k}
+   * holds, in field {@code j}, the element of {@code zip}'s argument {@code j} at position {@code
+   * k}, for each position below {@link #POSITIONS} (wala/ML#1486). An argument that is a list or a
+   * tuple gives its element there, read by a constant subscript; any other gives every element it
+   * yields, as {@link #copyElements} reads them. The list also holds, in its order-free contents, a
+   * tuple whose field {@code j} is any element of argument {@code j}, which iteration and a later
+   * position read. Iterating the result and unpacking each element (the {@code for a, b in zip(xs,
+   * ys)} idiom) then recovers the input lists' element values. Up to four arguments are wired; an
+   * unbound argument's element read has an empty points-to set and contributes nothing. A starred
+   * argument, {@code zip(*rows)}, is unpacked into these formals at the call, as a program
+   * function's is, so each row is an argument; a row whose index is not known binds every formal,
+   * so each field then holds the elements of every such row at the field's position. Without this,
+   * {@code zip} returned an <em>empty</em> list and every value flowing through it unraveled
+   * (wala/ML#618; the same starvation shape as {@code range}, wala/ML#599).
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1486; {@code range}'s summary holds its element at
+   * position 0 alone, so a tuple at a later position holds nothing in a field over a {@code range}.
    *
    * @param cls The builtin function class whose summary this is.
    * @param name The builtin's name ({@code zip}).
@@ -130,7 +162,7 @@ public class BuiltinFunctions {
     int container = 11;
     int tuple = 12;
     int nullKey = 13;
-    int containerKey = 14;
+    int contentsKey = 14;
     int v = 15;
     int idx = 0;
 
@@ -140,23 +172,64 @@ public class BuiltinFunctions {
         factory.NewInstruction(idx++, tuple, NewSiteReference.make(1, PythonTypes.tuple)));
     x.addConstant(nullKey, new ConstantValue(null));
 
+    // The constant keys 0 through 3, for the tuples' fields and the list's positions alike.
+    int[] keys = new int[Math.max(POSITIONS, 4)];
+    for (int i = 0; i < keys.length; i++) {
+      keys[i] = v++;
+      x.addConstant(keys[i], new ConstantValue(i));
+    }
+
     for (int arg = 2; arg <= 5; arg++) {
       int elementKey = v++;
       int element = v++;
-      int fieldKey = v++;
       x.addStatement(factory.EachElementGetInstruction(idx++, elementKey, arg, nullKey));
       x.addStatement(factory.PropertyRead(idx++, element, arg, elementKey));
-      x.addConstant(fieldKey, new ConstantValue(arg - 2));
-      x.addStatement(factory.PropertyWrite(idx++, tuple, fieldKey, element));
+      x.addStatement(factory.PropertyWrite(idx++, tuple, keys[arg - 2], element));
       // The iteration protocol (wala/ML#1010): an argument whose class declares `__iter__` and
       // `__next__` contributes what `next(iter(arg))` yields, beside the sequence read above, which
       // the builder leaves empty for such an argument.
-      idx = protocolElement(x, factory, idx, arg, tuple, fieldKey, v);
+      idx = protocolElement(x, factory, idx, arg, tuple, keys[arg - 2], v);
       v += 8;
     }
 
-    x.addConstant(containerKey, new ConstantValue(0));
-    x.addStatement(factory.PropertyWrite(idx++, container, containerKey, tuple));
+    // Each argument's lists and tuples, read by position below, and the elements its other kinds
+    // yield, which every position holds.
+    int[][] sequences = new int[4][];
+    int[] others = new int[4];
+    for (int arg = 2; arg <= 5; arg++) {
+      sequences[arg - 2] = new int[] {v++, v++};
+      x.addStatement(
+          factory.CheckCastInstruction(idx++, sequences[arg - 2][0], arg, PythonTypes.list, true));
+      x.addStatement(
+          factory.CheckCastInstruction(idx++, sequences[arg - 2][1], arg, PythonTypes.tuple, true));
+      int holder = v++;
+      x.addStatement(
+          factory.NewInstruction(idx++, holder, NewSiteReference.make(arg, PythonTypes.object)));
+      idx = otherElements(x, factory, idx, arg, holder, keys[0], nullKey, v);
+      v += OTHER_ELEMENTS_VALUES;
+      others[arg - 2] = v++;
+      x.addStatement(factory.PropertyRead(idx++, others[arg - 2], holder, keys[0]));
+    }
+
+    for (int k = 0; k < POSITIONS; k++) {
+      int position = v++;
+      x.addStatement(
+          factory.NewInstruction(idx++, position, NewSiteReference.make(6 + k, PythonTypes.tuple)));
+      for (int arg = 2; arg <= 5; arg++) {
+        for (int sequence : sequences[arg - 2]) {
+          int element = v++;
+          x.addStatement(factory.PropertyRead(idx++, element, sequence, keys[k]));
+          x.addStatement(factory.PropertyWrite(idx++, position, keys[arg - 2], element));
+        }
+        x.addStatement(factory.PropertyWrite(idx++, position, keys[arg - 2], others[arg - 2]));
+      }
+      x.addStatement(factory.PropertyWrite(idx++, container, keys[k], position));
+    }
+
+    x.addConstant(
+        contentsKey,
+        new ConstantValue(PythonSSAPropagationCallGraphBuilder.LIST_APPEND_CONTENTS_FIELD));
+    x.addStatement(factory.PropertyWrite(idx++, container, contentsKey, tuple));
     x.addStatement(factory.ReturnInstruction(idx++, container, false));
 
     return new PythonSummarizedFunction(ref, x, cls);
@@ -282,6 +355,11 @@ public class BuiltinFunctions {
    * tf.concat(list(t), axis)} keeps its elements' dtype, rank and other extents. A call with no
    * argument reads nothing and returns an empty container, as before.
    *
+   * <p>The copy also holds its element at each position below {@link #POSITIONS} in the numbered
+   * field there, read by {@link #copyPositions}, so {@code list(zip(xs, ys))[1]} is the tuple
+   * {@code zip} holds at position 1 alone (wala/ML#1486). The contents stay, so the copy's length
+   * is still unknown to a reader that counts it.
+   *
    * @param cls The builtin function class whose summary this is.
    * @param name The builtin's name ({@code list} or {@code tuple}).
    * @param containerType The type of the returned container.
@@ -293,7 +371,56 @@ public class BuiltinFunctions {
         name,
         containerType,
         (x, factory, idx, elements, contentsKey, result) ->
-            x.addStatement(factory.ReturnInstruction(idx, elements, false)));
+            x.addStatement(
+                factory.ReturnInstruction(
+                    copyPositions(x, factory, idx, elements, ELEMENTS_FREE_VALUE),
+                    elements,
+                    false)));
+  }
+
+  /**
+   * Adds to a summary the copy of the first argument's element at each position below {@link
+   * #POSITIONS} into the given container's numbered field there (wala/ML#1486). A list or a tuple
+   * gives its element at the position, read by a constant subscript; any other argument gives every
+   * element it yields, as {@link #otherElements} reads them, since the summary reads no positions
+   * of it.
+   *
+   * @param x The summary.
+   * @param factory The instruction factory.
+   * @param idx The next instruction index.
+   * @param container The value number of the container the elements are written into.
+   * @param firstValue The first of the free value numbers this uses.
+   * @return The next instruction index.
+   */
+  private static int copyPositions(
+      PythonSummary x, AstInstructionFactory factory, int idx, int container, int firstValue) {
+    int v = firstValue;
+    int nullKey = v++;
+    x.addConstant(nullKey, new ConstantValue(null));
+    int[] keys = new int[POSITIONS];
+    for (int k = 0; k < POSITIONS; k++) {
+      keys[k] = v++;
+      x.addConstant(keys[k], new ConstantValue(k));
+    }
+    int[] sequences = {v++, v++};
+    x.addStatement(factory.CheckCastInstruction(idx++, sequences[0], 2, PythonTypes.list, true));
+    x.addStatement(factory.CheckCastInstruction(idx++, sequences[1], 2, PythonTypes.tuple, true));
+    int holder = v++;
+    x.addStatement(
+        factory.NewInstruction(idx++, holder, NewSiteReference.make(1, PythonTypes.object)));
+    idx = otherElements(x, factory, idx, 2, holder, keys[0], nullKey, v);
+    v += OTHER_ELEMENTS_VALUES;
+    int others = v++;
+    x.addStatement(factory.PropertyRead(idx++, others, holder, keys[0]));
+    for (int k = 0; k < POSITIONS; k++) {
+      for (int sequence : sequences) {
+        int element = v++;
+        x.addStatement(factory.PropertyRead(idx++, element, sequence, keys[k]));
+        x.addStatement(factory.PropertyWrite(idx++, container, keys[k], element));
+      }
+      x.addStatement(factory.PropertyWrite(idx++, container, keys[k], others));
+    }
+    return idx;
   }
 
   /**
@@ -346,6 +473,12 @@ public class BuiltinFunctions {
           x.addStatement(factory.ReturnInstruction(idx + 1, result, false));
         });
   }
+
+  /**
+   * The first value number {@link #elementsSummary} leaves free for its tail, after the twenty-five
+   * {@link #copyElements} uses from {@code 14}.
+   */
+  private static final int ELEMENTS_FREE_VALUE = 39;
 
   /** The statements that end a summary built by {@link #elementsSummary}, its return included. */
   @FunctionalInterface
@@ -439,8 +572,8 @@ public class BuiltinFunctions {
         contentsKey,
         new ConstantValue(PythonSSAPropagationCallGraphBuilder.LIST_APPEND_CONTENTS_FIELD));
 
-    // A sequence's elements, read the way `reversed` reads them.
-    for (TypeReference kind : List.of(PythonTypes.list, PythonTypes.tuple, PythonTypes.set)) {
+    // A list's or tuple's elements, read the way `reversed` reads them.
+    for (TypeReference kind : List.of(PythonTypes.list, PythonTypes.tuple)) {
       int sequence = v++;
       int elementKey = v++;
       int element = v++;
@@ -449,12 +582,51 @@ public class BuiltinFunctions {
       x.addStatement(factory.PropertyRead(idx++, element, sequence, elementKey));
       x.addStatement(factory.PropertyWrite(idx++, container, contentsKey, element));
     }
+    return otherElements(x, factory, idx, 2, container, contentsKey, nullKey, v);
+  }
+
+  /** The free value numbers {@link #otherElements} uses. */
+  private static final int OTHER_ELEMENTS_VALUES = 18;
+
+  /**
+   * Adds to a summary the reads of the elements an argument that is no list or tuple yields when
+   * iterated, each written into the given field of the given object, as {@link #copyElements} reads
+   * them. Such an argument's elements have no positions the summary reads.
+   *
+   * @param x The summary.
+   * @param factory The instruction factory.
+   * @param idx The next instruction index.
+   * @param arg The argument's value number.
+   * @param target The value number of the object the elements are written into.
+   * @param fieldKey The value number of the constant key of the field they are written under.
+   * @param nullKey The value number of the constant {@code null}.
+   * @param firstValue The first of {@link #OTHER_ELEMENTS_VALUES} free value numbers.
+   * @return The next instruction index.
+   */
+  private static int otherElements(
+      PythonSummary x,
+      AstInstructionFactory factory,
+      int idx,
+      int arg,
+      int target,
+      int fieldKey,
+      int nullKey,
+      int firstValue) {
+    int v = firstValue;
+    // A set's elements, read the way `reversed` reads them.
+    int set = v++;
+    int elementKey = v++;
+    int element = v++;
+    x.addStatement(factory.CheckCastInstruction(idx++, set, arg, PythonTypes.set, true));
+    x.addStatement(factory.EachElementGetInstruction(idx++, elementKey, set, nullKey));
+    x.addStatement(factory.PropertyRead(idx++, element, set, elementKey));
+    x.addStatement(factory.PropertyWrite(idx++, target, fieldKey, element));
     // A dict's keys, which are what iterating it yields.
     int dictionary = v++;
     int dictionaryKey = v++;
-    x.addStatement(factory.CheckCastInstruction(idx++, dictionary, 2, PythonTypes.dict, true));
+    x.addStatement(factory.CheckCastInstruction(idx++, dictionary, arg, PythonTypes.dict, true));
     x.addStatement(factory.EachElementGetInstruction(idx++, dictionaryKey, dictionary, nullKey));
-    x.addStatement(factory.PropertyWrite(idx++, container, contentsKey, dictionaryKey));
+    x.addStatement(factory.PropertyWrite(idx++, target, fieldKey, dictionaryKey));
     // A generator's yields, read the way `next` reads them. A generator function's object is a
     // code body, and a generator expression's an iterator; no other argument is read, so a
     // dataset or any other object contributes no read of the field.
@@ -463,12 +635,12 @@ public class BuiltinFunctions {
     for (TypeReference kind : List.of(PythonTypes.CodeBody, PythonTypes.iterator)) {
       int generator = v++;
       int yielded = v++;
-      x.addStatement(factory.CheckCastInstruction(idx++, generator, 2, kind, true));
+      x.addStatement(factory.CheckCastInstruction(idx++, generator, arg, kind, true));
       x.addStatement(factory.PropertyRead(idx++, yielded, generator, generatorKey));
-      x.addStatement(factory.PropertyWrite(idx++, container, contentsKey, yielded));
+      x.addStatement(factory.PropertyWrite(idx++, target, fieldKey, yielded));
     }
     // The iteration protocol (wala/ML#1010); see `zipSummary`.
-    return protocolElement(x, factory, idx, 2, container, contentsKey, v);
+    return protocolElement(x, factory, idx, arg, target, fieldKey, v);
   }
 
   /**

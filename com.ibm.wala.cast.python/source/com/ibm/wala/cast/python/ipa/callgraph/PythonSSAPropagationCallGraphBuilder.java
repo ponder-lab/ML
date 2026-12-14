@@ -670,7 +670,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * <p>It also holds a starred tuple literal's exact prefix, by the literal's node and allocation
    * site, the shortest of the layouts its starred elements may give it (wala/ML#989). That is
    * recorded while the literal's own node is visited, before the literal can reach a read
-   * elsewhere.
+   * elsewhere. It holds, as well, the containers the summaries of {@code zip}, {@code list} and
+   * {@code tuple} return, whose positions below {@link BuiltinFunctions#POSITIONS} are exact
+   * (wala/ML#1486).
    */
   private final Map<Pair<CGNode, Integer>, Integer> exactListOperationPrefixes =
       HashMapFactory.make();
@@ -1818,6 +1820,15 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
      */
     @Override
     public void visitNew(SSANewInstruction instruction) {
+      // The container `zip`, `list` or `tuple` returns holds its leading positions one by one
+      // (wala/ML#1486), recorded before the container can reach a read.
+      if (BuiltinFunctions.holdsExactPositions(
+          node.getMethod().getDeclaringClass().getReference(), instruction.getNewSite()))
+        getBuilder()
+            .exactListOperationPrefixes
+            .put(
+                Pair.make(node, instruction.getNewSite().getProgramCounter()),
+                BuiltinFunctions.POSITIONS);
       Integer resultTypes =
           getBuilder().functionResultTypes.get(node.getMethod().getDeclaringClass().getReference());
       if (resultTypes != null) {
