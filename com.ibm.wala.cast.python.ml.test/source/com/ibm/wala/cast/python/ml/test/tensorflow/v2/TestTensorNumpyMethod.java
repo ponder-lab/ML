@@ -87,4 +87,68 @@ public class TestTensorNumpyMethod extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(CROP)));
   }
+
+  /**
+   * A height and a width unpacked from a row of the array {@code numpy()} returns are scalars, so a
+   * constant built of them is a vector of four (wala/ML#1478).
+   */
+  @Test
+  public void testRowUnpack() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_numpy_row_unpack.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 4))));
+  }
+
+  /** Boxes divided by such a constant keep their rank (wala/ML#1478). */
+  @Test
+  public void testRowScale() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_numpy_row_scale.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3, 4))));
+  }
+
+  /**
+   * Control: a constant built of values an unmodeled call returns has an unknown shape, since each
+   * value may be a sequence (wala/ML#1478).
+   */
+  @Test
+  public void testRowUnknown() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_numpy_row_unknown.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /** Control: a row indexed by {@code None} gains an axis, so no element is read (wala/ML#1478). */
+  @Test
+  public void testRowNone() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_numpy_row_none.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * Control: an index that is a tuple-valued variable selects along several axes, so no element is
+   * read (wala/ML#1478).
+   */
+  @Test
+  public void testTupleIndex() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_numpy_tuple_index.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
 }

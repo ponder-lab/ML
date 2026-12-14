@@ -4703,6 +4703,79 @@ public abstract class TensorGenerator implements Cloneable {
   }
 
   /**
+   * The shapes of the value a list or tuple literal stores at an index, read in the literal's frame
+   * (wala/ML#1478), for an element whose field no points-to set shows and that an integer index
+   * selects, as an unpacked value is ({@link #isIntegerIndex}).
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param literal The literal's allocation.
+   * @param index The element's index.
+   * @param exact Whether the element is read exactly.
+   * @return The element's shapes, or {@code null} when the literal is no program display, writes
+   *     the index more than once or not at all, or its value reads as nothing.
+   */
+  private Set<List<Dimension<?>>> storedElementShapes(
+      PropagationCallGraphBuilder builder, AllocationSiteInNode literal, int index, boolean exact) {
+    CGNode node = literal.getNode();
+    if (node.getMethod().isWalaSynthetic() || node.getIR() == null || node.getDU() == null)
+      return null;
+    SSANewInstruction allocation = newInstructionOrNull(node.getIR(), literal.getSite());
+    if (allocation == null) return null;
+    SymbolTable st = node.getIR().getSymbolTable();
+    int stored = -1;
+    for (Iterator<SSAInstruction> uses = node.getDU().getUses(allocation.getDef());
+        uses.hasNext(); ) {
+      if (!(uses.next() instanceof PythonPropertyWrite write)
+          || write.getObjectRef() != allocation.getDef()) continue;
+      int member = write.getMemberRef();
+      if (member <= 0 || !st.isConstant(member)) return null;
+      Long value = integralValue(st.getConstantValue(member));
+      if (value != null && value == index) {
+        if (stored > 0) return null;
+        stored = write.getValue();
+      }
+    }
+    if (stored <= 0) return null;
+    // Only an element an integer index selects, as an unpacked value is, is read this way; another
+    // subscript's reading is not consulted here (wala/ML#1478).
+    if (!(node.getDU().getDef(stored) instanceof PythonPropertyRead selection)
+        || !isIntegerIndex(builder, node, selection.getMemberRef())) return null;
+    ShapeResult element;
+    try {
+      element = this.getShapeResult(builder, node, stored, exact);
+    } catch (IllegalArgumentException e) {
+      return null;
+    }
+    // A partial element falls back to the field's read, which marks the union's remainder.
+    return element.members().isEmpty() || element.hasUnknown() ? null : element.members();
+  }
+
+  /**
+   * Whether an index is an integer: an integer constant, or a value whose points-to set holds only
+   * integer constants and the key of a Python {@code int} of unknown value, as a {@code range}
+   * loop's index does (wala/ML#1478). A {@code bool} is no index here.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for PA lookup.
+   * @param node The {@link CGNode} whose IR holds the index.
+   * @param vn The index's value number.
+   * @return {@code true} iff the index is an integer.
+   */
+  private static boolean isIntegerIndex(PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    if (vn <= 0) return false;
+    SymbolTable st = node.getIR().getSymbolTable();
+    if (st.isConstant(vn)) return integralValue(st.getConstantValue(vn)) != null;
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    OrdinalSet<InstanceKey> pts =
+        pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, vn));
+    if (pts == null || pts.isEmpty()) return false;
+    for (InstanceKey ik : pts)
+      if (!(ik instanceof ConstantKey<?> constant && integralValue(constant.getValue()) != null)
+          && !(isPythonScalarKey(ik)
+              && PythonTypes.PYTHON_INT.equals(ik.concreteType().getReference()))) return false;
+    return true;
+  }
+
+  /**
    * Whether a value is a sequence whose elements the program fixes as a literal's are, so that a
    * concatenation with it is flat (wala/ML#907, wala/ML#1478): a list or tuple literal, an
    * ndarray's {@code shape}, a call of {@code tuple} or {@code list} on a literal, or a
@@ -8942,14 +9015,22 @@ public abstract class TensorGenerator implements Cloneable {
             // a scalar, whose value the points-to set does not carry because `shape` is
             // unmodeled. A list of such elements, `[t.shape[0], t.shape[1]]`, is then a vector as
             // long as the list.
-            Set<List<Dimension<?>>> shapesOfField =
-                (instanceFieldPointsToSet == null || instanceFieldPointsToSet.isEmpty())
-                        && (isStaticShapeElementWrite(builder, asin, fieldIndex)
-                            || pythonScalarElementDType(builder, asin, fieldIndex) != null)
-                    ? Set.of(emptyList())
-                    : this.readElementShapes(
-                            builder, pointerKeyForInstanceField, instanceFieldPointsToSet, exact)
-                        .toLegacy();
+            boolean emptyField =
+                instanceFieldPointsToSet == null || instanceFieldPointsToSet.isEmpty();
+            Set<List<Dimension<?>>> shapesOfField = null;
+            if (emptyField
+                && (isStaticShapeElementWrite(builder, asin, fieldIndex)
+                    || pythonScalarElementDType(builder, asin, fieldIndex) != null))
+              shapesOfField = Set.of(emptyList());
+            // An element no points-to set shows, such as one unpacked from an array `numpy()`
+            // returns, is read as the literal stores it, in the literal's frame (wala/ML#1478).
+            else if (emptyField)
+              shapesOfField = this.storedElementShapes(builder, asin, fieldIndex, exact);
+            if (shapesOfField == null)
+              shapesOfField =
+                  this.readElementShapes(
+                          builder, pointerKeyForInstanceField, instanceFieldPointsToSet, exact)
+                      .toLegacy();
 
             if (shapesOfField == null) {
               // An unresolvable element makes the union incomplete: mark the remainder and keep
