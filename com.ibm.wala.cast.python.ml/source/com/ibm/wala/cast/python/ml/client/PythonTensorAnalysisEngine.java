@@ -4432,9 +4432,9 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       String name = names == null || names.length == 0 ? null : names[0];
       List<String> keywords = call.getKeywords();
       if (name != null && keywords.contains(name)) arg = call.getUse(name);
-      // The front end tags a `**` argument as the keyword "null" (`String.valueOf` of the parser's
-      // absent keyword name).
-      else if (starred >= 0 || keywords.contains("null")) return false;
+      // A `**` argument may supply the parameter.
+      else if (starred >= 0 || keywords.contains(TensorGenerator.DOUBLE_STARRED_KEYWORD))
+        return false;
       else return defaultIsNone(builder, callee, p);
     }
     if (!isWrittenNone(builder, caller, arg, noneParams, noneStores, dominators)) return false;

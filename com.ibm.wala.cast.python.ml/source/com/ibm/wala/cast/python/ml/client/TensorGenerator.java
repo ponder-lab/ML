@@ -5515,10 +5515,10 @@ public abstract class TensorGenerator implements Cloneable {
           int argument = callerArgumentValueNumber(call, position);
           if (argument == AMBIGUOUS_ARGUMENT) argument = keywordArgument(node, vn, call);
           if (argument == AMBIGUOUS_ARGUMENT) return true;
-          // A `**` argument is the keyword the front end names "null".
+          // A `**` argument may supply the parameter.
           if (argument == 0
               && call instanceof PythonInvokeInstruction pyCall
-              && pyCall.getKeywords().contains("null")) return true;
+              && pyCall.getKeywords().contains(DOUBLE_STARRED_KEYWORD)) return true;
           if (argument > 0 && mayTakeUnseenValue(builder, caller, argument, visited)) return true;
         }
     }
