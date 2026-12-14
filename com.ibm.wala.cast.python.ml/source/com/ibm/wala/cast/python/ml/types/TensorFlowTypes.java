@@ -888,6 +888,36 @@ public class TensorFlowTypes extends PythonTypes {
   private static final String OPTIMIZER_ITERATIONS_SIGNATURE =
       "tf.keras.optimizers.Optimizer.iterations";
 
+  /**
+   * The tensors a {@code tf.lite.Interpreter} keeps, allocated when it is constructed
+   * (wala/ML#1489).
+   *
+   * @see <a href="https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/lite/Interpreter">
+   *     tf.lite.Interpreter</a>
+   */
+  public static final TypeReference INTERPRETER_TENSORS =
+      TypeReference.findOrCreate(
+          PythonTypes.pythonLoader,
+          TypeName.string2TypeName("Ltensorflow/lite/python/interpreter/Interpreter/buffer"));
+
+  /**
+   * The method {@code tf.lite.Interpreter.get_tensor}, which returns a copy of a tensor the
+   * interpreter keeps (wala/ML#1489).
+   */
+  public static final TypeReference INTERPRETER_GET_TENSOR =
+      TypeReference.findOrCreate(
+          PythonTypes.pythonLoader,
+          TypeName.string2TypeName("Ltensorflow/lite/python/interpreter/Interpreter/get_tensor"));
+
+  /**
+   * The {@code shape} of a tensor's details, as {@code tf.lite.Interpreter.get_input_details}
+   * returns them (wala/ML#1489).
+   */
+  public static final TypeReference INTERPRETER_DETAILS_SHAPE =
+      TypeReference.findOrCreate(
+          PythonTypes.pythonLoader,
+          TypeName.string2TypeName("Ltensorflow/lite/python/interpreter/Interpreter/shape"));
+
   /** https://www.tensorflow.org/api_docs/python/tf/constant. */
   public static final MethodReference CONSTANT =
       MethodReference.findOrCreate(

@@ -6865,7 +6865,9 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
    * is a `numpy/ndarray`, so it loads after numpy (wala/ML#1434). The `pycocotools` `COCO` class's
    * annotations are dictionaries of Python numbers a data loader builds its boxes from
    * (wala/ML#1478). OpenCV's `cv2` images are `numpy/ndarray`s, so `opencv.xml` loads after numpy,
-   * and after the base engine's `cv2.xml`, whose module object it replaces (wala/ML#1478).
+   * and after the base engine's `cv2.xml`, whose module object it replaces (wala/ML#1478). The
+   * `tflite_runtime` package's `Interpreter` is `tensorflow.xml`'s `tf.lite.Interpreter`, so it
+   * loads after tensorflow (wala/ML#1489).
    */
   private static final List<String> SUMMARIES =
       List.of(
@@ -6879,7 +6881,8 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
           "tf_sparse.xml",
           "librosa.xml",
           "pycocotools.xml",
-          "opencv.xml");
+          "opencv.xml",
+          "tflite_runtime.xml");
 
   protected void addBypassLogic(IClassHierarchy cha, AnalysisOptions options) {
     super.addBypassLogic(cha, options);

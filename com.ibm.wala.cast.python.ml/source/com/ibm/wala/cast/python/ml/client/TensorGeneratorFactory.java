@@ -674,6 +674,16 @@ public class TensorGeneratorFactory {
         || isType(type, OpenCvTypes.RESIZE))
       return anchor.makeGenerator(OpenCvImage::new, OpenCvImage::new);
 
+    // The arrays a `tf.lite.Interpreter` gives a program (wala/ML#1489), registered here so one
+    // entry serves both dispatch routes.
+    if (isType(type, TensorFlowTypes.INTERPRETER_TENSORS)
+        || isType(type, TensorFlowTypes.INTERPRETER_GET_TENSOR))
+      return anchor.makeGenerator(
+          s -> new InterpreterArray(s, false), n -> new InterpreterArray(n, false));
+    if (isType(type, TensorFlowTypes.INTERPRETER_DETAILS_SHAPE))
+      return anchor.makeGenerator(
+          s -> new InterpreterArray(s, true), n -> new InterpreterArray(n, true));
+
     // The step an optimizer passes to its learning-rate schedule (wala/ML#1050). Registered here so
     // one entry serves both dispatch routes.
     if (isType(type, TensorFlowTypes.LEARNING_RATE_STEP.getDeclaringClass()))

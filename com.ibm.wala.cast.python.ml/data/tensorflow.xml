@@ -411,6 +411,11 @@
         <putfield class="LRoot" field="KeyValueTensorInitializer" fieldType="LRoot" ref="lookup" value="KeyValueTensorInitializer"/>
         <new def="TextFileInitializer" class="Ltensorflow/functions/TextFileInitializer"/>
         <putfield class="LRoot" field="TextFileInitializer" fieldType="LRoot" ref="lookup" value="TextFileInitializer"/>
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/lite. The interpreter that runs a TensorFlow Lite model (wala/ML#1489). -->
+        <new def="lite" class="Lobject"/>
+        <putfield class="LRoot" field="lite" fieldType="LRoot" ref="x" value="lite"/>
+        <new def="Interpreter" class="Ltensorflow/functions/Interpreter"/>
+        <putfield class="LRoot" field="Interpreter" fieldType="LRoot" ref="lite" value="Interpreter"/>
         <new def="examples" class="Lobject"/>
         <putfield class="LRoot" field="examples" fieldType="LRoot" ref="x" value="examples"/>
         <new def="tutorials" class="Lobject"/>
@@ -2453,6 +2458,223 @@
         <method name="do" descriptor="()LRoot;" numArgs="3" paramNames="self keys name">
           <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
           <return value="res"/>
+        </method>
+      </class>
+    </package>
+    <package name="tensorflow/functions">
+      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/lite/Interpreter, also `tflite_runtime.interpreter.Interpreter` (wala/ML#1489). The interpreter keeps the model's tensors in its `tensors` field, one ndarray standing for the tensor at every index, which the constructor allocates, so the state a program changes through the interpreter is allocated where the interpreter is, not where it is used. Each method is an object holding the interpreter as its `receiver`, the class-per-method shape `tf.TensorArray`'s methods use. The methods that change the tensors (`allocate_tensors`, `invoke`, `reset_all_variables`, `resize_tensor_input` and `set_tensor`) store the interpreter's `tensors` field again, so a mod-ref query sees them write the interpreter's state; `set_tensor` copies its `value` in, so the value is not kept. `tensor` returns a function whose call returns the tensors themselves, the array a store into the interpreter's input goes through. `get_signature_list` and `get_signature_runner` are not modeled. -->
+      <class name="Interpreter" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="7" paramNames="self model_path model_content experimental_delegates num_threads experimental_op_resolver_type experimental_preserve_all_tensors">
+          <new def="ret" class="Ltensorflow/lite/python/interpreter/Interpreter"/>
+          <new def="buffer_fn" class="Ltensorflow/lite/python/interpreter/Interpreter/buffer"/>
+          <call class="Ltensorflow/lite/python/interpreter/Interpreter/buffer" name="do" type="virtual" def="tensors" descriptor="()LRoot;" arg0="buffer_fn" numArgs="1"/>
+          <putfield class="LRoot" field="tensors" fieldType="LRoot" ref="ret" value="tensors"/>
+          <new def="allocate_tensors_fn" class="Ltensorflow/lite/python/interpreter/Interpreter/allocate_tensors"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="allocate_tensors_fn" value="ret"/>
+          <putfield class="LRoot" field="allocate_tensors" fieldType="LRoot" ref="ret" value="allocate_tensors_fn"/>
+          <new def="get_input_details_fn" class="Ltensorflow/lite/python/interpreter/Interpreter/get_input_details"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="get_input_details_fn" value="ret"/>
+          <putfield class="LRoot" field="get_input_details" fieldType="LRoot" ref="ret" value="get_input_details_fn"/>
+          <new def="get_output_details_fn" class="Ltensorflow/lite/python/interpreter/Interpreter/get_output_details"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="get_output_details_fn" value="ret"/>
+          <putfield class="LRoot" field="get_output_details" fieldType="LRoot" ref="ret" value="get_output_details_fn"/>
+          <new def="get_tensor_details_fn" class="Ltensorflow/lite/python/interpreter/Interpreter/get_tensor_details"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="get_tensor_details_fn" value="ret"/>
+          <putfield class="LRoot" field="get_tensor_details" fieldType="LRoot" ref="ret" value="get_tensor_details_fn"/>
+          <new def="get_tensor_fn" class="Ltensorflow/lite/python/interpreter/Interpreter/get_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="get_tensor_fn" value="ret"/>
+          <putfield class="LRoot" field="get_tensor" fieldType="LRoot" ref="ret" value="get_tensor_fn"/>
+          <new def="invoke_fn" class="Ltensorflow/lite/python/interpreter/Interpreter/invoke"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="invoke_fn" value="ret"/>
+          <putfield class="LRoot" field="invoke" fieldType="LRoot" ref="ret" value="invoke_fn"/>
+          <new def="reset_all_variables_fn" class="Ltensorflow/lite/python/interpreter/Interpreter/reset_all_variables"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="reset_all_variables_fn" value="ret"/>
+          <putfield class="LRoot" field="reset_all_variables" fieldType="LRoot" ref="ret" value="reset_all_variables_fn"/>
+          <new def="resize_tensor_input_fn" class="Ltensorflow/lite/python/interpreter/Interpreter/resize_tensor_input"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="resize_tensor_input_fn" value="ret"/>
+          <putfield class="LRoot" field="resize_tensor_input" fieldType="LRoot" ref="ret" value="resize_tensor_input_fn"/>
+          <new def="set_tensor_fn" class="Ltensorflow/lite/python/interpreter/Interpreter/set_tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="set_tensor_fn" value="ret"/>
+          <putfield class="LRoot" field="set_tensor" fieldType="LRoot" ref="ret" value="set_tensor_fn"/>
+          <new def="tensor_fn" class="Ltensorflow/lite/python/interpreter/Interpreter/tensor"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="tensor_fn" value="ret"/>
+          <putfield class="LRoot" field="tensor" fieldType="LRoot" ref="ret" value="tensor_fn"/>
+          <return value="ret"/>
+        </method>
+      </class>
+    </package>
+    <package name="tensorflow/lite/python/interpreter">
+      <!-- Allocation-only class for a `tf.lite.Interpreter` instance; its methods are in the package below. -->
+      <class name="Interpreter" allocatable="true"></class>
+    </package>
+    <package name="tensorflow/lite/python/interpreter/Interpreter">
+      <!-- The interpreter's tensors, an ndarray whose shape and dtype the model file fixes; see `InterpreterArray`. Its own class, so its generator is dispatched from the constructor's call of it. -->
+      <class name="buffer" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="1" paramNames="self">
+          <new def="ret" class="Lnumpy/ndarray"/>
+          <new def="astype_fn" class="Lnumpy/ndarray/astype"/>
+          <putfield class="LRoot" field="astype" fieldType="LRoot" ref="ret" value="astype_fn"/>
+          <new def="tolist_fn" class="Lnumpy/ndarray/tolist"/>
+          <putfield class="LRoot" field="tolist" fieldType="LRoot" ref="ret" value="tolist_fn"/>
+          <new def="reshape_fn" class="Lnumpy/ndarray/reshape"/>
+          <putfield class="LRoot" field="reshape" fieldType="LRoot" ref="ret" value="reshape_fn"/>
+          <new def="transpose_fn" class="Lnumpy/ndarray/transpose"/>
+          <putfield class="LRoot" field="transpose" fieldType="LRoot" ref="ret" value="transpose_fn"/>
+          <return value="ret"/>
+        </method>
+      </class>
+      <!-- The `shape` of a tensor's details, an `int32` ndarray of one axis per axis of the tensor; see `InterpreterArray`. -->
+      <class name="shape" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="1" paramNames="self">
+          <new def="ret" class="Lnumpy/ndarray"/>
+          <new def="astype_fn" class="Lnumpy/ndarray/astype"/>
+          <putfield class="LRoot" field="astype" fieldType="LRoot" ref="ret" value="astype_fn"/>
+          <new def="tolist_fn" class="Lnumpy/ndarray/tolist"/>
+          <putfield class="LRoot" field="tolist" fieldType="LRoot" ref="ret" value="tolist_fn"/>
+          <new def="reshape_fn" class="Lnumpy/ndarray/reshape"/>
+          <putfield class="LRoot" field="reshape" fieldType="LRoot" ref="ret" value="reshape_fn"/>
+          <new def="transpose_fn" class="Lnumpy/ndarray/transpose"/>
+          <putfield class="LRoot" field="transpose" fieldType="LRoot" ref="ret" value="transpose_fn"/>
+          <return value="ret"/>
+        </method>
+      </class>
+      <!-- `allocate_tensors()`, `invoke()` and `reset_all_variables()` change the interpreter's tensors. -->
+      <class name="allocate_tensors" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="1" paramNames="self">
+          <getfield class="LRoot" field="receiver" fieldType="LRoot" ref="self" def="interpreter"/>
+          <getfield class="LRoot" field="tensors" fieldType="LRoot" ref="interpreter" def="tensors"/>
+          <putfield class="LRoot" field="tensors" fieldType="LRoot" ref="interpreter" value="tensors"/>
+          <getfield class="LRoot" field="result" fieldType="LRoot" ref="self" def="result"/>
+          <return value="result"/>
+        </method>
+      </class>
+      <class name="invoke" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="1" paramNames="self">
+          <getfield class="LRoot" field="receiver" fieldType="LRoot" ref="self" def="interpreter"/>
+          <getfield class="LRoot" field="tensors" fieldType="LRoot" ref="interpreter" def="tensors"/>
+          <putfield class="LRoot" field="tensors" fieldType="LRoot" ref="interpreter" value="tensors"/>
+          <getfield class="LRoot" field="result" fieldType="LRoot" ref="self" def="result"/>
+          <return value="result"/>
+        </method>
+      </class>
+      <class name="reset_all_variables" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="1" paramNames="self">
+          <getfield class="LRoot" field="receiver" fieldType="LRoot" ref="self" def="interpreter"/>
+          <getfield class="LRoot" field="tensors" fieldType="LRoot" ref="interpreter" def="tensors"/>
+          <putfield class="LRoot" field="tensors" fieldType="LRoot" ref="interpreter" value="tensors"/>
+          <getfield class="LRoot" field="result" fieldType="LRoot" ref="self" def="result"/>
+          <return value="result"/>
+        </method>
+      </class>
+      <!-- `resize_tensor_input(input_index, tensor_size, strict=False)` changes the interpreter's tensors. -->
+      <class name="resize_tensor_input" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self input_index tensor_size strict">
+          <getfield class="LRoot" field="receiver" fieldType="LRoot" ref="self" def="interpreter"/>
+          <getfield class="LRoot" field="tensors" fieldType="LRoot" ref="interpreter" def="tensors"/>
+          <putfield class="LRoot" field="tensors" fieldType="LRoot" ref="interpreter" value="tensors"/>
+          <getfield class="LRoot" field="result" fieldType="LRoot" ref="self" def="result"/>
+          <return value="result"/>
+        </method>
+      </class>
+      <!-- `set_tensor(tensor_index, value)` copies `value` into the interpreter's tensors. -->
+      <class name="set_tensor" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="3" paramNames="self tensor_index value">
+          <getfield class="LRoot" field="receiver" fieldType="LRoot" ref="self" def="interpreter"/>
+          <getfield class="LRoot" field="tensors" fieldType="LRoot" ref="interpreter" def="tensors"/>
+          <putfield class="LRoot" field="tensors" fieldType="LRoot" ref="interpreter" value="tensors"/>
+          <getfield class="LRoot" field="result" fieldType="LRoot" ref="self" def="result"/>
+          <return value="result"/>
+        </method>
+      </class>
+      <!-- `get_tensor(tensor_index)` reads the interpreter's tensors and returns a copy of one, a fresh ndarray; see `InterpreterArray`. -->
+      <class name="get_tensor" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="2" paramNames="self tensor_index">
+          <getfield class="LRoot" field="receiver" fieldType="LRoot" ref="self" def="interpreter"/>
+          <getfield class="LRoot" field="tensors" fieldType="LRoot" ref="interpreter" def="tensors"/>
+          <new def="ret" class="Lnumpy/ndarray"/>
+          <new def="astype_fn" class="Lnumpy/ndarray/astype"/>
+          <putfield class="LRoot" field="astype" fieldType="LRoot" ref="ret" value="astype_fn"/>
+          <new def="tolist_fn" class="Lnumpy/ndarray/tolist"/>
+          <putfield class="LRoot" field="tolist" fieldType="LRoot" ref="ret" value="tolist_fn"/>
+          <new def="reshape_fn" class="Lnumpy/ndarray/reshape"/>
+          <putfield class="LRoot" field="reshape" fieldType="LRoot" ref="ret" value="reshape_fn"/>
+          <new def="transpose_fn" class="Lnumpy/ndarray/transpose"/>
+          <putfield class="LRoot" field="transpose" fieldType="LRoot" ref="ret" value="transpose_fn"/>
+          <return value="ret"/>
+        </method>
+      </class>
+      <!-- `tensor(tensor_index)` returns a function, holding the interpreter as its `receiver`, whose call returns the interpreter's tensors. -->
+      <class name="tensor" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="2" paramNames="self tensor_index">
+          <getfield class="LRoot" field="receiver" fieldType="LRoot" ref="self" def="interpreter"/>
+          <new def="ret" class="Ltensorflow/lite/python/interpreter/Interpreter/tensor_view"/>
+          <putfield class="LRoot" field="receiver" fieldType="LRoot" ref="ret" value="interpreter"/>
+          <return value="ret"/>
+        </method>
+      </class>
+      <class name="tensor_view" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="1" paramNames="self">
+          <getfield class="LRoot" field="receiver" fieldType="LRoot" ref="self" def="interpreter"/>
+          <getfield class="LRoot" field="tensors" fieldType="LRoot" ref="interpreter" def="tensors"/>
+          <return value="tensors"/>
+        </method>
+      </class>
+      <!-- `get_input_details()`, `get_output_details()` and `get_tensor_details()` return a list of a dictionary per tensor, holding the tensor's `name`, its `index`, an int, its `shape`, an ndarray, and its `dtype`, a NumPy type. The number of tensors is the model's, so the list's elements have no position. -->
+      <class name="get_input_details" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="1" paramNames="self">
+          <getfield class="LRoot" field="receiver" fieldType="LRoot" ref="self" def="interpreter"/>
+          <getfield class="LRoot" field="tensors" fieldType="LRoot" ref="interpreter" def="tensors"/>
+          <new def="details" class="Ldict"/>
+          <new def="name" class="Lobject"/>
+          <putfield class="LRoot" field="name" fieldType="LRoot" ref="details" value="name"/>
+          <new def="index" class="Lint"/>
+          <putfield class="LRoot" field="index" fieldType="LRoot" ref="details" value="index"/>
+          <new def="shape_fn" class="Ltensorflow/lite/python/interpreter/Interpreter/shape"/>
+          <call class="Ltensorflow/lite/python/interpreter/Interpreter/shape" name="do" type="virtual" def="shape" descriptor="()LRoot;" arg0="shape_fn" numArgs="1"/>
+          <putfield class="LRoot" field="shape" fieldType="LRoot" ref="details" value="shape"/>
+          <new def="dtype" class="Lobject"/>
+          <putfield class="LRoot" field="dtype" fieldType="LRoot" ref="details" value="dtype"/>
+          <new def="ret" class="Llist"/>
+          <putfield class="LRoot" field="__list_append_contents__" fieldType="LRoot" ref="ret" value="details"/>
+          <return value="ret"/>
+        </method>
+      </class>
+      <class name="get_output_details" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="1" paramNames="self">
+          <getfield class="LRoot" field="receiver" fieldType="LRoot" ref="self" def="interpreter"/>
+          <getfield class="LRoot" field="tensors" fieldType="LRoot" ref="interpreter" def="tensors"/>
+          <new def="details" class="Ldict"/>
+          <new def="name" class="Lobject"/>
+          <putfield class="LRoot" field="name" fieldType="LRoot" ref="details" value="name"/>
+          <new def="index" class="Lint"/>
+          <putfield class="LRoot" field="index" fieldType="LRoot" ref="details" value="index"/>
+          <new def="shape_fn" class="Ltensorflow/lite/python/interpreter/Interpreter/shape"/>
+          <call class="Ltensorflow/lite/python/interpreter/Interpreter/shape" name="do" type="virtual" def="shape" descriptor="()LRoot;" arg0="shape_fn" numArgs="1"/>
+          <putfield class="LRoot" field="shape" fieldType="LRoot" ref="details" value="shape"/>
+          <new def="dtype" class="Lobject"/>
+          <putfield class="LRoot" field="dtype" fieldType="LRoot" ref="details" value="dtype"/>
+          <new def="ret" class="Llist"/>
+          <putfield class="LRoot" field="__list_append_contents__" fieldType="LRoot" ref="ret" value="details"/>
+          <return value="ret"/>
+        </method>
+      </class>
+      <class name="get_tensor_details" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="1" paramNames="self">
+          <getfield class="LRoot" field="receiver" fieldType="LRoot" ref="self" def="interpreter"/>
+          <getfield class="LRoot" field="tensors" fieldType="LRoot" ref="interpreter" def="tensors"/>
+          <new def="details" class="Ldict"/>
+          <new def="name" class="Lobject"/>
+          <putfield class="LRoot" field="name" fieldType="LRoot" ref="details" value="name"/>
+          <new def="index" class="Lint"/>
+          <putfield class="LRoot" field="index" fieldType="LRoot" ref="details" value="index"/>
+          <new def="shape_fn" class="Ltensorflow/lite/python/interpreter/Interpreter/shape"/>
+          <call class="Ltensorflow/lite/python/interpreter/Interpreter/shape" name="do" type="virtual" def="shape" descriptor="()LRoot;" arg0="shape_fn" numArgs="1"/>
+          <putfield class="LRoot" field="shape" fieldType="LRoot" ref="details" value="shape"/>
+          <new def="dtype" class="Lobject"/>
+          <putfield class="LRoot" field="dtype" fieldType="LRoot" ref="details" value="dtype"/>
+          <new def="ret" class="Llist"/>
+          <putfield class="LRoot" field="__list_append_contents__" fieldType="LRoot" ref="ret" value="details"/>
+          <return value="ret"/>
         </method>
       </class>
     </package>

@@ -1,0 +1,22 @@
+<?xml version="1.0" ?>
+<!DOCTYPE summary-spec>
+<!-- The `tflite_runtime` package (https://www.tensorflow.org/lite/guide/python), the TensorFlow Lite interpreter without the rest of TensorFlow. Its `Interpreter` is `tf.lite.Interpreter`, modeled in `tensorflow.xml`, so this file loads after it (wala/ML#1489). -->
+<summary-spec>
+  <classloader name="PythonLoader">
+    <!-- `import tflite_runtime` and `from tflite_runtime.interpreter import Interpreter` resolve to this module object, whose `interpreter` field is the module that defines `Interpreter`. -->
+    <class name="tflite_runtime" allocatable="true">
+      <method name="import" static="true" descriptor="()Ltflite_runtime;">
+        <new def="x" class="Ltflite_runtime"/>
+        <new def="interpreter" class="Ltflite_runtime/interpreter"/>
+        <new def="Interpreter" class="Ltensorflow/functions/Interpreter"/>
+        <putfield class="LRoot" field="Interpreter" fieldType="LRoot" ref="interpreter" value="Interpreter"/>
+        <putfield class="LRoot" field="interpreter" fieldType="LRoot" ref="x" value="interpreter"/>
+        <return value="x"/>
+      </method>
+    </class>
+    <package name="tflite_runtime">
+      <!-- The `tflite_runtime.interpreter` module. -->
+      <class name="interpreter" allocatable="true"></class>
+    </package>
+  </classloader>
+</summary-spec>
