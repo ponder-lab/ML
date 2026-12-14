@@ -2450,10 +2450,11 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
                           + ".");
             }
 
-            // An integer subscript of a value a call of the program's own function returns, `w[0]`
-            // after `w = f()`, or of a component unpacked from one, `v[0]` after `u, v = f()`
-            // (wala/ML#1478): the def-chain walk stops at the call, which is not a model's `do`,
-            // so neither arm above seeds it. The factory types the subscript as an element of the
+            // An integer subscript of a value a call returns, `w[0]` after `w = f()`, or of a
+            // component unpacked from one, `v[0]` after `u, v = f()` (wala/ML#1478): the def-chain
+            // walk stops at a call that is not a model's `do`, as a call of the program's own
+            // function is, so neither arm above seeds it. The factory types the subscript as an
+            // element of the
             // returned value's producer; seed only on that resolution, under the same
             // integer-index rule, so an element of a returned list stays unseeded.
             if (!added
