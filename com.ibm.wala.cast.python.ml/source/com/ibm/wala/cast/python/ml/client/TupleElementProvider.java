@@ -90,6 +90,18 @@ interface TupleElementProvider {
   }
 
   /**
+   * The position of the component a name selects, for a result that is a named tuple, as {@code
+   * tf.math.top_k}'s {@code (values, indices)} is: {@code result.indices} reads the component at
+   * position {@code 1}, as {@code _, indices = result} does (wala/ML#480).
+   *
+   * @param name The attribute name read off the result.
+   * @return The component's position, or {@code null} when the name selects no component.
+   */
+  default Integer fieldIndex(String name) {
+    return null;
+  }
+
+  /**
    * Whether the component a path of selectors reaches within the generated element is itself a
    * structure, a tuple or a dict of components, rather than a tensor: {@code x} in a {@code ((x,
    * mask), y)} element is a tuple of two tensors, so the path {@code [0]} reaches a structure while

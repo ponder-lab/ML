@@ -4915,6 +4915,15 @@ public class TensorGeneratorFactory {
             containerGenerator instanceof DatasetTupleElementGenerator selected
                 ? selected.getPath()
                 : List.of();
+        // A named tuple's component read by its name, `tf.math.top_k(x, k).indices`, is the
+        // component at the position the name stands for, as the destructuring read is
+        // (wala/ML#480).
+        if (propertyIndex == null
+            && propertyName != null
+            && effectiveGenerator instanceof TupleElementProvider named) {
+          Integer position = named.fieldIndex(propertyName);
+          if (position != null) propertyIndex = position;
+        }
         Object selector = propertyIndex != null ? (Object) propertyIndex : (Object) propertyName;
         if (effectiveGenerator instanceof TupleElementProvider tep
             && selector != null

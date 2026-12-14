@@ -104,6 +104,16 @@ public class TopK extends TensorGenerator implements TupleElementProvider {
     return true;
   }
 
+  /** The named tuple's {@code values} and {@code indices} fields (wala/ML#480). */
+  @Override
+  public Integer fieldIndex(String name) {
+    return switch (name) {
+      case "values" -> VALUES_INDEX;
+      case "indices" -> INDICES_INDEX;
+      default -> null;
+    };
+  }
+
   @Override
   public Set<List<Dimension<?>>> getShapesForIndex(PropagationCallGraphBuilder builder, int index) {
     // Both values and indices share shape input.shape[:-1] + (k,). wala/ML#609.
