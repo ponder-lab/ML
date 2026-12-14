@@ -28,6 +28,21 @@ public class TestNoneParameter extends AbstractTensorTest {
         Map.of(2, Set.of(TENSOR_2_FLOAT32), 3, Set.of(TENSOR_2_FLOAT32, NoneType.INSTANCE)));
   }
 
+  /**
+   * A {@code **} argument may supply a parameter whose default is {@code None}, so the call that
+   * passes one leaves nothing to the default, and the parameter has no {@code None} member.
+   */
+  @Test
+  public void testDoubleStarredKeyword()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_none_parameter_double_star.py",
+        "by_keywords",
+        2,
+        3,
+        Map.of(2, Set.of(TENSOR_2_FLOAT32), 3, Set.of(TENSOR_2_FLOAT32)));
+  }
+
   /** A {@code None} passed explicitly, beside a call that passes a tensor. */
   @Test
   public void testExplicitNone() throws ClassHierarchyException, CancelException, IOException {
