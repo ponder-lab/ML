@@ -4496,13 +4496,6 @@ public abstract class TensorGenerator implements Cloneable {
       }
     }
 
-    // A subscript of a value whose points-to set shows nothing, such as an array `numpy()` returns
-    // or a row of one, is a slice of it along its first axis (wala/ML#1478).
-    if (partial == null && def instanceof PythonPropertyRead element) {
-      ShapeResult elements = this.shapeResultOfArrayElement(builder, node, element, exact);
-      if (elements != null) return elements;
-    }
-
     // The value is untraceable (empty points-to set and no recoverable def/parameter chain). Floor
     // to ⊥ (not a tensor) rather than throwing: this preserves the behavior from when the throw was
     // caught upstream and treated as not-a-tensor, but removes the abort risk for any caller that
@@ -4710,42 +4703,9 @@ public abstract class TensorGenerator implements Cloneable {
   }
 
   /**
-   * The shapes of an element read, {@code a[i]} or a target of {@code h, w = a}, of a value whose
-   * own points-to set shows nothing (wala/ML#1478): each of the receiver's shapes without its first
-   * axis, the element of a rank-1 array being a scalar. A receiver with an allocation holds
-   * elements its points-to set shows, so only a receiver with none is read this way, and only an
-   * integer index ({@link #isIntegerIndex}) selects an element: {@code None}, an ellipsis, a tuple,
-   * an array or a mask indexes otherwise.
-   *
-   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
-   * @param node The {@link CGNode} whose IR holds the subscript.
-   * @param read The subscript.
-   * @param exact Whether the receiver is read exactly.
-   * @return The elements' shapes, or {@code null} when the receiver has an allocation or a shape of
-   *     rank 0, or none.
-   */
-  private ShapeResult shapeResultOfArrayElement(
-      PropagationCallGraphBuilder builder, CGNode node, PythonPropertyRead read, boolean exact) {
-    if (!isIntegerIndex(builder, node, read.getMemberRef())) return null;
-    int receiver = read.getObjectRef();
-    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
-    OrdinalSet<InstanceKey> receivers =
-        pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, receiver));
-    if (receivers != null && !receivers.isEmpty()) return null;
-    ShapeResult array = this.getShapeResult(builder, node, receiver, exact);
-    Set<List<Dimension<?>>> ret = HashSetFactory.make();
-    for (List<Dimension<?>> member : array.members()) {
-      if (member.isEmpty()) return null;
-      ret.add(List.copyOf(member.subList(1, member.size())));
-    }
-    if (ret.isEmpty()) return null;
-    return new ShapeResult(ret, array.hasUnknown());
-  }
-
-  /**
    * The shapes of the value a list or tuple literal stores at an index, read in the literal's frame
    * (wala/ML#1478), for an element whose field no points-to set shows and that an integer index
-   * selects, as an unpacked value is ({@link #shapeResultOfArrayElement}).
+   * selects, as an unpacked value is ({@link #isIntegerIndex}).
    *
    * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
    * @param literal The literal's allocation.
