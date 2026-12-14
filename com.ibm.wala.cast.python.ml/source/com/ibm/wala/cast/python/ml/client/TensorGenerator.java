@@ -4569,11 +4569,13 @@ public abstract class TensorGenerator implements Cloneable {
     List<Set<Dimension<?>>> lengths = new ArrayList<>(2);
     for (int u = 0; u < 2; u++) {
       int operandVn = binop.getUse(u);
-      boolean literal = isSequenceLiteral(node, operandVn);
+      // An ndarray's `shape`, a `tuple` or `list` of a literal, and a concatenation of either force
+      // the rank as a literal of scalars does (wala/ML#1478).
+      boolean literal = isFlatSequence(builder, node, operandVn, 0);
       if (!literal && TensorGeneratorFactory.isTensorLibraryCallResult(node, operandVn, builder))
         return null;
       Set<List<Dimension<?>>> members =
-          this.getShapeResult(builder, node, operandVn, exact).members();
+          this.getSequenceShapeResult(builder, node, operandVn, exact).members();
       Set<Dimension<?>> operandLengths = null;
       if (!members.isEmpty()) {
         // A resolved operand of any rank but 1 is not a flat sequence: a literal one is not the
@@ -4609,6 +4611,132 @@ public abstract class TensorGenerator implements Cloneable {
                 + finalRet
                 + " (wala/ML#907).");
     return ShapeResult.of(ret);
+  }
+
+  /**
+   * The shapes of a value read as a sequence an array is built of or a concatenation joins
+   * (wala/ML#1478): an ndarray's {@code shape} is as long as the array's rank, and any other value
+   * is read as {@link #getShapeResult(PropagationCallGraphBuilder, CGNode, int, boolean)} reads it.
+   * The {@code shape} is a tuple of Python ints, not a tensor, so only these readers read its
+   * length; the general read gives it no shape, and a slice of it or a parameter it is passed to is
+   * typed as no tensor. A parameter every caller passes such a {@code shape} is read as those, as
+   * the argument of {@code np.array} is where its summary allocates the array.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param node The {@link CGNode} whose IR defines {@code vn}.
+   * @param vn The value number.
+   * @param exact Whether the value is read exactly.
+   * @return The value's shapes as a sequence.
+   */
+  protected ShapeResult getSequenceShapeResult(
+      PropagationCallGraphBuilder builder, CGNode node, int vn, boolean exact) {
+    int receiver = arrayShapeReceiver(builder, node, vn);
+    if (receiver > 0) return this.shapeResultOfArrayShape(builder, node, receiver, exact);
+    int position = vn > 0 && node.getIR() != null ? parameterPosition(node, vn) : Integer.MIN_VALUE;
+    if (position >= 0) {
+      List<Pair<CGNode, SSAAbstractInvokeInstruction>> callers = getCallerInvokes(builder, node);
+      Set<List<Dimension<?>>> members = HashSetFactory.make();
+      boolean unknown = false;
+      boolean allShapes = !callers.isEmpty();
+      for (Pair<CGNode, SSAAbstractInvokeInstruction> caller : callers) {
+        int argument = callerArgumentValueNumber(caller.snd, position);
+        int array = argument > 0 ? arrayShapeReceiver(builder, caller.fst, argument) : -1;
+        if (array <= 0) {
+          allShapes = false;
+          break;
+        }
+        ShapeResult shape = this.shapeResultOfArrayShape(builder, caller.fst, array, exact);
+        members.addAll(shape.members());
+        unknown |= shape.hasUnknown();
+      }
+      if (allShapes) return new ShapeResult(members, unknown);
+    }
+    return this.getShapeResult(builder, node, vn, exact);
+  }
+
+  /**
+   * The array whose {@code shape} attribute defines a value, when the value is such a read and the
+   * receiver may only be ndarrays (wala/ML#1478). The attribute is a tuple of one Python int per
+   * axis, which the builder allocates for points-to clients only (wala/ML#1159), so a shape reader
+   * finds the read by its definition, not by its points-to set.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for PA lookup.
+   * @param node The {@link CGNode} whose IR defines {@code vn}.
+   * @param vn The value number.
+   * @return The receiver's value number, or {@code -1} when the value is no such read.
+   */
+  private static int arrayShapeReceiver(PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    if (vn <= 0 || node.getDU() == null) return -1;
+    if (!(node.getDU().getDef(vn) instanceof PythonPropertyRead read)) return -1;
+    SymbolTable st = node.getIR().getSymbolTable();
+    int member = read.getMemberRef();
+    if (!st.isStringConstant(member) || !"shape".equals(st.getStringValue(member))) return -1;
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    OrdinalSet<InstanceKey> receivers =
+        excludeClientOnlyKeys(
+            pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, read.getObjectRef())));
+    if (receivers == null || receivers.isEmpty()) return -1;
+    for (InstanceKey receiver : receivers)
+      if (!NumpyTypes.NDARRAY_TYPE.equals(receiver.concreteType().getReference())) return -1;
+    return read.getObjectRef();
+  }
+
+  /**
+   * The shape of an ndarray's {@code shape} attribute, a sequence as long as the array's rank (<a
+   * href="https://github.com/wala/ML/issues/1478">wala/ML#1478</a>). An array of unknown rank gives
+   * an unresolved length.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param node The {@link CGNode} whose IR holds the attribute read.
+   * @param receiver The array's value number.
+   * @param exact Whether the array is read exactly.
+   * @return The attribute's shapes.
+   */
+  private ShapeResult shapeResultOfArrayShape(
+      PropagationCallGraphBuilder builder, CGNode node, int receiver, boolean exact) {
+    ShapeResult array = this.getShapeResult(builder, node, receiver, exact);
+    Set<List<Dimension<?>>> ret = HashSetFactory.make();
+    for (List<Dimension<?>> member : array.members())
+      ret.add(List.of(new NumericDim(member.size())));
+    if (array.hasUnknown() || array.members().isEmpty()) ret.add(List.of(UnresolvedDim.INSTANCE));
+    return ShapeResult.of(ret);
+  }
+
+  /**
+   * Whether a value is a sequence whose elements the program fixes as a literal's are, so that a
+   * concatenation with it is flat (wala/ML#907, wala/ML#1478): a list or tuple literal, an
+   * ndarray's {@code shape}, a call of {@code tuple} or {@code list} on a literal, or a
+   * concatenation with one of these. Whether a literal's elements are scalars is the caller's check
+   * of its shapes.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param node The {@link CGNode} whose IR defines {@code vn}.
+   * @param vn The value number.
+   * @param depth The concatenations already followed, bounded.
+   * @return {@code true} iff the value is such a sequence.
+   */
+  private static boolean isFlatSequence(
+      PropagationCallGraphBuilder builder, CGNode node, int vn, int depth) {
+    if (vn <= 0 || depth > 8) return false;
+    if (isSequenceLiteral(node, vn) || arrayShapeReceiver(builder, node, vn) > 0) return true;
+    SSAInstruction def = node.getDU().getDef(vn);
+    if (def instanceof SSABinaryOpInstruction binop
+        && binop.getOperator() == IBinaryOpInstruction.Operator.ADD)
+      return isFlatSequence(builder, node, binop.getUse(0), depth + 1)
+          || isFlatSequence(builder, node, binop.getUse(1), depth + 1);
+    if (def instanceof PythonInvokeInstruction call
+        && call.getNumberOfPositionalParameters() == 2
+        && call.getNumberOfKeywordParameters() == 0
+        && isSequenceLiteral(node, call.getUse(1))) {
+      Set<CGNode> targets = builder.getCallGraph().getPossibleTargets(node, call.getCallSite());
+      if (targets.isEmpty()) return false;
+      for (CGNode target : targets) {
+        String type = target.getMethod().getDeclaringClass().getName().toString();
+        if (!type.equals("Lwala/builtin/tuple") && !type.equals("Lwala/builtin/list")) return false;
+      }
+      return true;
+    }
+    return false;
   }
 
   /**

@@ -160,7 +160,9 @@ public class NpArray extends TensorGenerator {
         () -> "NpArray.getDefaultShapes: source=" + describe(source) + ", sourceVn=" + sourceVn);
     if (sourceVn > 0) {
       try {
-        Set<List<Dimension<?>>> shapes = getShapes(builder, getNode(), sourceVn);
+        // The default-mode read: a partial's members are its resolvable subset (wala/ML#716).
+        ShapeResult read = this.getSequenceShapeResult(builder, getNode(), sourceVn, false);
+        Set<List<Dimension<?>>> shapes = read.isPartial() ? read.members() : read.toLegacy();
         LOGGER.fine(
             () -> "NpArray.getDefaultShapes: shapes from sourceVn=" + sourceVn + " -> " + shapes);
         if (shapes != null && !shapes.isEmpty()) {
