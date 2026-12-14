@@ -1014,6 +1014,49 @@ public class TestConstructors extends AbstractTensorTest {
   }
 
   /**
+   * An {@code np.array} of a {@code tuple} copied from a one-element list of a number computed from
+   * an array's height is a vector: the copy holds the number, a Python float of unknown value,
+   * without a position, so the length is unresolved (wala/ML#1478).
+   */
+  @Test
+  public void testNpArrayCopiedNumber()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_array_copied_number.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_FLOAT32)));
+  }
+
+  /**
+   * An {@code np.array} of a one-element list of a number computed from an array's height is a
+   * vector of one element (wala/ML#1478).
+   */
+  @Test
+  public void testNpArrayListedNumber()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_array_listed_number.py", "consume", 1, 1, Map.of(2, Set.of(TENSOR_1_FLOAT32)));
+  }
+
+  /**
+   * An image's metadata built from the shape tuples a {@code dict} copy holds and from the scale
+   * factor a rescale computes from the image's height and width is a vector of unresolved length
+   * (wala/ML#1478).
+   */
+  @Test
+  public void testNpArrayImageMetaRescaled()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_array_image_meta_rescaled.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_FLOAT32)));
+  }
+
+  /**
    * A slice of an ndarray's {@code shape} is a tuple of Python ints, not a tensor: only an array
    * built of the {@code shape} or a concatenation with it reads its length, so a function the slice
    * is passed to has no tensor parameter (wala/ML#1478).
@@ -1853,7 +1896,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume2",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(INT_64, null))));
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_INT64)));
   }
 
   /**
@@ -1874,7 +1917,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(INT_64, null))));
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_INT64)));
   }
 
   /**
@@ -1893,7 +1936,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume2",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(FLOAT_64, null))));
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_FLOAT64)));
   }
 
   /**
@@ -1977,7 +2020,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume_unpacked",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(INT_64, null))));
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_INT64)));
   }
 
   /**
@@ -2010,7 +2053,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume_lexical_slice",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(INT_64, null))));
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_INT64)));
   }
 
   /**
@@ -2031,7 +2074,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume_sliced",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(INT_64, null))));
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_INT64)));
   }
 
   /**
@@ -2052,7 +2095,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume_listed",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(INT_64, null))));
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_INT64)));
   }
 
   /**
@@ -2073,7 +2116,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume_dynamic",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(INT_64, null))));
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_INT64)));
   }
 
   /** See {@link #testReaderChainProbeUnpacked()}. */
@@ -2085,7 +2128,7 @@ public class TestConstructors extends AbstractTensorTest {
         "consume_rearrayed",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(INT_64, null))));
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_INT64)));
   }
 
   /**
