@@ -284,8 +284,7 @@ public class DictComprehensionComponent extends TensorGenerator {
    * @param binding The binding.
    * @return {@code true} iff the source stores or models a component there.
    */
-  private static boolean componentResolves(
-      PropagationCallGraphBuilder builder, ValueBinding binding) {
+  static boolean componentResolves(PropagationCallGraphBuilder builder, ValueBinding binding) {
     var component = boundComponentPointsToSet(builder, binding);
     if (component != null && !component.isEmpty()) return true;
     return boundComponentProvider(builder, binding) != null;
@@ -382,8 +381,29 @@ public class DictComprehensionComponent extends TensorGenerator {
     // A merge between the value and the written value selects among arms per iteration, a choice
     // the binding does not model (a conditional expression lowers to one).
     if (reachesThroughMerge(du, stored, valueDependents)) return null;
-    // A value stored into the heap on its way to the written value is read back through a
-    // container, whose consumer the convergence check cannot attribute to the value.
+    if (storesIntoHeap(builder, node, du, valueDependents, write)) return null;
+
+    return new Comprehension(node, keyValue, value, stored, source, valueDependents);
+  }
+
+  /**
+   * Whether a value computed from the bound one is stored into the heap on its way to the written
+   * value: it is then read back through a container, whose consumer the convergence check cannot
+   * attribute to the value.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param node The comprehension's node.
+   * @param du The node's def-use information.
+   * @param valueDependents The values computed from the bound one.
+   * @param write The comprehension's own write of the written value, or {@code null}.
+   * @return {@code true} iff such a value is written into a property, a global or an array.
+   */
+  static boolean storesIntoHeap(
+      PropagationCallGraphBuilder builder,
+      CGNode node,
+      DefUse du,
+      Set<Integer> valueDependents,
+      SSAInstruction write) {
     for (int dependent : valueDependents)
       for (Iterator<SSAInstruction> uses = du.getUses(dependent); uses.hasNext(); ) {
         SSAInstruction use = uses.next();
@@ -394,10 +414,9 @@ public class DictComprehensionComponent extends TensorGenerator {
             && !ModuleBindings.mayBeRead(builder, (SSAPutInstruction) use)) continue;
         if (use instanceof PythonPropertyWrite
             || use instanceof SSAPutInstruction
-            || use instanceof SSAArrayStoreInstruction) return null;
+            || use instanceof SSAArrayStoreInstruction) return true;
       }
-
-    return new Comprehension(node, keyValue, value, stored, source, valueDependents);
+    return false;
   }
 
   /**
@@ -440,7 +459,7 @@ public class DictComprehensionComponent extends TensorGenerator {
    * @param value The value.
    * @return The value and every value defined by an instruction using one of them.
    */
-  private static Set<Integer> dependents(DefUse du, int value) {
+  static Set<Integer> dependents(DefUse du, int value) {
     Set<Integer> ret = new HashSet<>();
     Deque<Integer> worklist = new ArrayDeque<>();
     ret.add(value);
@@ -464,7 +483,7 @@ public class DictComprehensionComponent extends TensorGenerator {
    * @param valueDependents The values computed from the value.
    * @return {@code true} iff a φ computed from the value lies on the written value's derivation.
    */
-  private static boolean reachesThroughMerge(DefUse du, int stored, Set<Integer> valueDependents) {
+  static boolean reachesThroughMerge(DefUse du, int stored, Set<Integer> valueDependents) {
     Set<Integer> seen = new HashSet<>();
     Deque<Integer> worklist = new ArrayDeque<>();
     worklist.add(stored);
@@ -576,7 +595,7 @@ public class DictComprehensionComponent extends TensorGenerator {
    * @param binding The binding.
    * @return {@code true} iff the derivation applied the binding throughout.
    */
-  private static boolean appliesBinding(
+  static boolean appliesBinding(
       WorklistTypeResolver resolver, Comprehension comprehension, ValueBinding binding) {
     CGNode node = comprehension.node();
     Set<Integer> dependents = comprehension.valueDependents();

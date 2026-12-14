@@ -120,6 +120,12 @@ final class WorklistTypeResolver {
   /** Transfer functions, registered on first encounter of each query. */
   private final Map<Object, Supplier<Object>> transfers = HashMapFactory.make();
 
+  /**
+   * The registered queries memoized under each binding, in registration order, so a binding's
+   * convergence check finds them without scanning every query (wala/ML#1486).
+   */
+  private final Map<Object, Set<Object>> boundTransfers = HashMapFactory.make();
+
   /** Whether each query is {@link ShapeResult}-valued ({@code true}) or dtype-valued. */
   private final Map<Object, Boolean> shapeKinds = HashMapFactory.make();
 
@@ -921,11 +927,8 @@ final class WorklistTypeResolver {
    * @return The queries wrapped with it.
    */
   Set<Object> boundQueries(Object binding) {
-    Set<Object> ret = new LinkedHashSet<>();
-    for (Object key : this.transfers.keySet())
-      if (key instanceof TensorGenerator.BoundKey bound && bound.binding().equals(binding))
-        ret.add(key);
-    return ret;
+    return Collections.unmodifiableSet(
+        this.boundTransfers.getOrDefault(binding, Collections.emptySet()));
   }
 
   /**
@@ -2229,6 +2232,8 @@ final class WorklistTypeResolver {
    */
   private void register(Object key, Supplier<Object> transfer, boolean shapeKind) {
     this.transfers.put(key, transfer);
+    if (key instanceof TensorGenerator.BoundKey bound)
+      this.boundTransfers.computeIfAbsent(bound.binding(), b -> new LinkedHashSet<>()).add(key);
     this.shapeKinds.put(key, shapeKind);
     // No settled recomputation stands for a new query.
     this.markDirty(key);

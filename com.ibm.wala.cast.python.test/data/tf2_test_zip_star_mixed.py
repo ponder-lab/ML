@@ -1,7 +1,6 @@
-# Test: rows of tensors whose last axes differ, transposed by `zip(*rows)` and concatenated per
-# column. The summary of `zip` joins the rows' positions, so each concatenation reads elements of
-# both last axes; the concatenation reads each group that agrees off the concatenated axis as one
-# result, so the column of deltas is a rank-3 tensor rather than an unknown one (wala/ML#1478).
+# Test: rows of tensors whose last axes differ, transposed by `zip(*rows)`, concatenated per column
+# in a comprehension and unpacked. The second element is computed from the second column alone, so
+# it is the deltas' concatenation (wala/ML#1478, wala/ML#1486).
 import tensorflow as tf
 
 

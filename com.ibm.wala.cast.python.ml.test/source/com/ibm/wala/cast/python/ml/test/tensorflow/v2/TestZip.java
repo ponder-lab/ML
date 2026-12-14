@@ -196,14 +196,9 @@ public class TestZip extends AbstractTensorTest {
   }
 
   /**
-   * Rows of tensors whose last axes differ, transposed by {@code zip(*rows)} and concatenated per
-   * column: the column of deltas, {@code (1, 80, 4)} at run time, is rank 3. The concatenation
-   * reads each group of elements that agrees off the concatenated axis as one result
-   * (wala/ML#1478).
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1486; the summary of {@code zip} joins the rows'
-   * positions, so the column also reads the logits' {@code (1, U, 2)}. Drop that member when a
-   * tuple holds one position of each row.
+   * Rows of tensors whose last axes differ, transposed by {@code zip(*rows)}, concatenated per
+   * column in a comprehension and unpacked: the column of deltas, {@code (1, 80, 4)} at run time,
+   * is computed from the second column alone (wala/ML#1486).
    */
   @Test
   public void testStarMixedLastAxes() throws ClassHierarchyException, CancelException, IOException {
@@ -216,7 +211,7 @@ public class TestZip extends AbstractTensorTest {
             2,
             Set.of(
                 new TensorType(
-                    FLOAT_32, asList(new NumericDim(1), UnresolvedDim.INSTANCE, new NumericDim(4))),
-                TENSOR_1_UNRESOLVED_2_FLOAT32)));
+                    FLOAT_32,
+                    asList(new NumericDim(1), UnresolvedDim.INSTANCE, new NumericDim(4))))));
   }
 }

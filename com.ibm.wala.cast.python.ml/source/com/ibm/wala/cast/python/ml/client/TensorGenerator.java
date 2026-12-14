@@ -840,6 +840,16 @@ public abstract class TensorGenerator implements Cloneable {
   }
 
   /**
+   * A path selector naming a list's or a tuple's position whose numbered field the binding's maker
+   * has found to hold the element there alone (wala/ML#1486), as {@link ListComprehensionElement}
+   * does. A plain {@link Integer} selects a tuple's position only, since a list's positions may
+   * move.
+   *
+   * @param index The position.
+   */
+  record VerifiedPosition(int index) {}
+
+  /**
    * The value binding in force, or {@code null} when this generator reads every value as its own.
    */
   private ValueBinding valueBinding;
@@ -9731,6 +9741,11 @@ public abstract class TensorGenerator implements Cloneable {
         TypeReference type = asin.concreteType().getReference();
         String fieldName;
         if (selector instanceof Integer index && isPositional(type)) fieldName = index.toString();
+        // A position whose numbered field its reader has found to be exact, a list's included
+        // (wala/ML#1486).
+        else if (selector instanceof VerifiedPosition position
+            && (type.equals(list) || type.equals(tuple)))
+          fieldName = Integer.toString(position.index());
         else if (selector instanceof String key && type.equals(PythonTypes.dict)) fieldName = key;
         // The members of a list or tuple whose positions are unknown, as a starred part leaves
         // them, are held under its contents channel, which a dataset element's copy keeps as a
@@ -11475,6 +11490,108 @@ public abstract class TensorGenerator implements Cloneable {
     }
 
     return getArgumentPointsToSet(builder, this.getNode(), paramPos, paramName);
+  }
+
+  /** The {@code list} and {@code tuple} builtins, whose calls copy their argument's elements. */
+  private static final Set<TypeReference> COPYING_BUILTINS =
+      Set.of(
+          TypeReference.findOrCreate(PythonTypes.pythonLoader, "Lwala/builtin/list"),
+          TypeReference.findOrCreate(PythonTypes.pythonLoader, "Lwala/builtin/tuple"));
+
+  /**
+   * The elements of an argument that copies, by {@code list} or {@code tuple}, the value this
+   * generator's binding rebinds (wala/ML#1486): the elements of the bound component, every one its
+   * catalog holds. The copy is one allocation for every value the bound one stands for, so its own
+   * elements are those of each joined; the component's are the ones the binding selects. Their
+   * number is no more known than the copy's, which keeps its elements in its order-free contents.
+   *
+   * <p>The argument's and the bound value's own queries are read too, so the derivation's
+   * convergence check sees this consumer read them through the binding.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param paramPos The position of the argument.
+   * @param paramName The name of the argument.
+   * @return The component's elements, or {@code null} when no binding is in force, the argument is
+   *     no such copy, or the component holds no element.
+   */
+  protected OrdinalSet<InstanceKey> boundCopiedElements(
+      PropagationCallGraphBuilder builder, int paramPos, String paramName) {
+    ValueBinding binding = this.valueBinding;
+    CGNode node = this.getNode();
+    if (binding == null || node == null) return null;
+    int copy = this.copiedArgument(builder, paramPos, paramName);
+    node = binding.node();
+    if (copy <= 0
+        || node.getDU() == null
+        || !(node.getDU().getDef(copy) instanceof SSAAbstractInvokeInstruction call)
+        || call.getNumberOfUses() != 2
+        || !binding.binds(node, call.getUse(1))) return null;
+    boolean copies = false;
+    for (CGNode target : builder.getCallGraph().getPossibleTargets(node, call.getCallSite())) {
+      if (!COPYING_BUILTINS.contains(target.getMethod().getDeclaringClass().getReference()))
+        return null;
+      copies = true;
+    }
+    if (!copies) return null;
+    OrdinalSet<InstanceKey> component = boundComponentPointsToSet(builder, binding);
+    if (component == null) return null;
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    AstPointerKeyFactory keys = (AstPointerKeyFactory) builder.getPointerKeyFactory();
+    OrdinalSet<InstanceKey> elements = OrdinalSet.empty();
+    for (InstanceKey container : component) {
+      AllocationSiteInNode asin = getAllocationSiteInNode(container);
+      if (asin == null) return null;
+      for (InstanceKey name : pa.getPointsToSet(keys.getPointerKeyForObjectCatalog(asin))) {
+        if (!(name instanceof ConstantKey<?> constant)) continue;
+        IField field =
+            builder
+                .getClassHierarchy()
+                .resolveField(
+                    FieldReference.findOrCreate(
+                        Root,
+                        Atom.findOrCreateAsciiAtom(String.valueOf(constant.getValue())),
+                        Root));
+        if (field == null) continue;
+        PointerKey pk = builder.getPointerKeyForInstanceField(asin, field);
+        if (pk == null) continue;
+        OrdinalSet<InstanceKey> held = excludeClientOnlyKeys(pa.getPointsToSet(pk));
+        if (held != null) elements = OrdinalSet.unify(elements, held);
+      }
+    }
+    if (elements.isEmpty()) return null;
+    this.getShapeResult(builder, node, copy, false);
+    this.getDTypes(builder, node, copy);
+    this.getShapeResult(builder, node, call.getUse(1), false);
+    this.getDTypes(builder, node, call.getUse(1));
+    return elements;
+  }
+
+  /**
+   * The value number, in the bound node, of the argument at a position or with a name. A generator
+   * anchored on the bound node reads its own argument. One anchored on a summary's node, which the
+   * derivation reaches by delegating to the summary's allocation, has no value in the bound node:
+   * the argument is then the one the calls in that node pass the summary, when they all pass the
+   * same.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param paramPos The position of the argument.
+   * @param paramName The name of the argument.
+   * @return The value number, or {@code -1} when there is none, or several.
+   */
+  private int copiedArgument(PropagationCallGraphBuilder builder, int paramPos, String paramName) {
+    CGNode boundNode = this.valueBinding.node();
+    CGNode node = this.getNode();
+    if (boundNode.equals(node)) return this.argumentValueNumberIfAny(builder, paramPos, paramName);
+    if (paramPos < 0 || boundNode.getIR() == null) return -1;
+    int ret = -1;
+    CallGraph cg = builder.getCallGraph();
+    for (CallSiteReference site : Iterator2Iterable.make(cg.getPossibleSites(boundNode, node)))
+      for (SSAAbstractInvokeInstruction call : boundNode.getIR().getCalls(site)) {
+        int argument = callerArgumentValueNumber(call, paramPos);
+        if (argument <= 0 || (ret > 0 && ret != argument)) return -1;
+        ret = argument;
+      }
+    return ret;
   }
 
   /**
