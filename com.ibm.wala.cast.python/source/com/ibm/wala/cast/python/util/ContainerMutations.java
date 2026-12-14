@@ -41,6 +41,7 @@ import com.ibm.wala.types.TypeReference;
 import com.ibm.wala.util.intset.IntSet;
 import com.ibm.wala.util.intset.IntSetUtil;
 import com.ibm.wala.util.intset.MutableIntSet;
+import com.ibm.wala.util.intset.OrdinalSet;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.util.ArrayDeque;
@@ -543,8 +544,10 @@ public record ContainerMutations(
             if (invoke.getNumberOfUses() > 1 && !isSliceRead(invoke))
               marks.mark(pa, node, invoke.getUse(1), Mutation.ADD);
           } else if (callee instanceof AstPropertyRead method
-              && isRepositioning(symtab, method.getMemberRef())) {
-            // `list.append(l, x)`: the list is an argument, not the receiver.
+              && isRepositioning(symtab, method.getMemberRef())
+              && !isBoundToLists(pa, node, method.getObjectRef())) {
+            // `list.append(l, x)`: the list is an argument, not the receiver. A method bound to a
+            // list, `l.append(x)`, changes its receiver alone, which its read marks (wala/ML#1486).
             for (int i = 1; i < invoke.getNumberOfUses(); i++)
               marks.mark(pa, node, invoke.getUse(i), Mutation.ADD);
           } else if (program && targets.isEmpty() && !isNonResizing(pa, node, callee, libraries))
@@ -1491,6 +1494,24 @@ public record ContainerMutations(
           && PythonSSAPropagationCallGraphBuilder.LIST_APPEND_CONTENTS_FIELD.equals(
               symtab.getStringValue(store.getMemberRef()))) return true;
     return false;
+  }
+
+  /**
+   * Whether a method's object is a list in every way the pointer analysis knows it, so the method
+   * is bound to it and its call's arguments are the values it takes, not the list it changes.
+   *
+   * @param pa The pointer analysis.
+   * @param node The node holding the method's read.
+   * @param object The value number of the method's object.
+   * @return {@code true} iff the object points somewhere, and only to lists.
+   */
+  private static boolean isBoundToLists(PointerAnalysis<InstanceKey> pa, CGNode node, int object) {
+    OrdinalSet<InstanceKey> objects =
+        pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, object));
+    if (objects.isEmpty()) return false;
+    for (InstanceKey key : objects)
+      if (!key.concreteType().getReference().equals(PythonTypes.list)) return false;
+    return true;
   }
 
   /**
