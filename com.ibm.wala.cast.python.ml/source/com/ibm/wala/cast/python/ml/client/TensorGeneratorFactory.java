@@ -4352,6 +4352,13 @@ public class TensorGeneratorFactory {
             DictComprehensionComponent.recognizeRead(node, read, builder);
         if (comprehensionRead != null)
           return new DictComprehensionComponent(source, comprehensionRead);
+        // A constant-index read of a list a comprehension builds re-derives the element at the
+        // index (wala/ML#1486), falling back to every element, which the read otherwise reads.
+        ListComprehensionElement.Read elementRead =
+            ListComprehensionElement.recognizeRead(node, read, builder);
+        if (elementRead != null)
+          return new ListComprehensionElement(
+              source, elementRead, heldElementGenerator(source, builder));
       }
     }
     // The data a Keras step is handed is the pack its summary makes or the element of the dataset

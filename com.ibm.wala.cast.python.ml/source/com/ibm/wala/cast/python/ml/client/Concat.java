@@ -168,6 +168,19 @@ public class Concat extends TensorGenerator {
 
   @Override
   protected Set<List<Dimension<?>>> getDefaultShapes(PropagationCallGraphBuilder builder) {
+    // A copy of the value a binding rebinds holds the bound component's elements, whose number the
+    // copy does not know (wala/ML#1486).
+    OrdinalSet<InstanceKey> boundElements =
+        this.boundCopiedElements(
+            builder, this.getValuesParameterIndex(), this.getValuesParameterName());
+    if (boundElements != null) {
+      Integer boundAxis = resolveConstantAxis(builder);
+      if (boundAxis == null) return null;
+      ShapeResult appended = this.computeAppendedShape(builder, boundElements, boundAxis);
+      if (appended.isBottom()) return Collections.emptySet();
+      return appended.members().isEmpty() ? null : appended.members();
+    }
+
     OrdinalSet<InstanceKey> valuesPts =
         this.getArgumentPointsToSet(
             builder, this.getValuesParameterIndex(), this.getValuesParameterName());
@@ -201,7 +214,11 @@ public class Concat extends TensorGenerator {
       // element count is not statically known there, so the axis dim is dynamic while the rank
       // and non-axis dims survive (wala/ML#570).
       if (outShape.members().isEmpty()) {
-        ShapeResult appended = computeAppendedShape(builder, asin, axis);
+        OrdinalSet<InstanceKey> contentsPts = getAppendedContentsPts(builder, asin);
+        ShapeResult appended =
+            contentsPts == null
+                ? ShapeResult.unknown()
+                : this.computeAppendedShape(builder, contentsPts, axis);
         if (!appended.members().isEmpty()) outShape = appended;
       }
       if (outShape.isBottom()) sawConvergingElement = true;
@@ -334,6 +351,15 @@ public class Concat extends TensorGenerator {
 
   @Override
   protected Set<DType> getDefaultDTypes(PropagationCallGraphBuilder builder) {
+    // See getDefaultShapes on a copy of a bound value (wala/ML#1486).
+    OrdinalSet<InstanceKey> boundElements =
+        this.boundCopiedElements(
+            builder, this.getValuesParameterIndex(), this.getValuesParameterName());
+    if (boundElements != null) {
+      Set<DType> dtypes = this.getDTypesOfValue(builder, boundElements);
+      return dtypes == null || dtypes.isEmpty() ? EnumSet.of(DType.UNKNOWN) : dtypes;
+    }
+
     OrdinalSet<InstanceKey> valuesPts =
         this.getArgumentPointsToSet(
             builder, this.getValuesParameterIndex(), this.getValuesParameterName());
@@ -467,16 +493,14 @@ public class Concat extends TensorGenerator {
    * depth does, so the shapes read are then no complete set.
    *
    * @param builder The propagation call graph builder.
-   * @param listAsin The list allocation whose appended contents to read.
+   * @param contentsPts The appended contents of the list.
    * @param axis The resolved concatenation axis.
    * @return The resolution result: an output shape per group of agreeing appended shapes, ⊥ while
    *     the appended values are still unresolved, or the unknown element when they are
    *     settled-unknown, disagree on the rank, or form more groups than the cap.
    */
   private ShapeResult computeAppendedShape(
-      PropagationCallGraphBuilder builder, AllocationSiteInNode listAsin, int axis) {
-    OrdinalSet<InstanceKey> contentsPts = getAppendedContentsPts(builder, listAsin);
-    if (contentsPts == null) return ShapeResult.unknown();
+      PropagationCallGraphBuilder builder, OrdinalSet<InstanceKey> contentsPts, int axis) {
     // The appended template computes from the resolvable subset, this path's historical
     // default-mode contract (wala/ML#716); an exact read would collapse a partial's members at
     // every legacy-view boundary. A memberless unmarked result is the engine's ⊥ and propagates;

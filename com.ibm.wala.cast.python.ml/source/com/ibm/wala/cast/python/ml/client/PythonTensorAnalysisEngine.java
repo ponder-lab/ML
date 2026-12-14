@@ -5680,7 +5680,11 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
         // read's own re-derivation for its key would otherwise be joined with all of them. That
         // join used to be empty when a dataset element's components had no points-to set; a
         // mirrored element's do (wala/ML#1190).
-        boolean comprehensionRead = generator instanceof DictComprehensionComponent;
+        // So is an index read of a comprehension-built list (wala/ML#1486): the list holds every
+        // element's value without a position, and the read re-derives its own index's.
+        boolean comprehensionRead =
+            generator instanceof DictComprehensionComponent
+                || generator instanceof ListComprehensionElement;
         if (!(generator instanceof SliceBuiltinOperation)
             && !(generator instanceof NdarraySubscriptOperation)
             && !fitComponent
