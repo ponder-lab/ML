@@ -134,20 +134,20 @@ public class BuiltinFunctions {
    * Builds the summary for {@code zip}: a freshly-allocated list whose tuple at position {@code k}
    * holds, in field {@code j}, the element of {@code zip}'s argument {@code j} at position {@code
    * k}, for each position below {@link #POSITIONS} (wala/ML#1486). An argument that is a list or a
-   * tuple gives its element there, read by a constant subscript; any other gives every element it
-   * yields, as {@link #copyElements} reads them. The list also holds, in its order-free contents, a
-   * tuple whose field {@code j} is any element of argument {@code j}, which iteration and a later
-   * position read. Iterating the result and unpacking each element (the {@code for a, b in zip(xs,
-   * ys)} idiom) then recovers the input lists' element values. Up to four arguments are wired; an
-   * unbound argument's element read has an empty points-to set and contributes nothing. A starred
-   * argument, {@code zip(*rows)}, is unpacked into these formals at the call, as a program
-   * function's is, so each row is an argument; a row whose index is not known binds every formal,
-   * so each field then holds the elements of every such row at the field's position. Without this,
-   * {@code zip} returned an <em>empty</em> list and every value flowing through it unraveled
-   * (wala/ML#618; the same starvation shape as {@code range}, wala/ML#599).
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1486; {@code range}'s summary holds its element at
-   * position 0 alone, so a tuple at a later position holds nothing in a field over a {@code range}.
+   * tuple gives its element there, read by a constant subscript, when the builder reads its
+   * numbered fields as its positions, and every element it holds otherwise, as a {@code range}'s or
+   * a slice's (see {@link PythonSSAPropagationCallGraphBuilder#holdsExactPosition}); any other
+   * argument gives every element it yields, as {@link #copyElements} reads them. The list also
+   * holds, in its order-free contents, a tuple whose field {@code j} is any element of argument
+   * {@code j}, which iteration and a later position read. Iterating the result and unpacking each
+   * element (the {@code for a, b in zip(xs, ys)} idiom) then recovers the input lists' element
+   * values. Up to four arguments are wired; an unbound argument's element read has an empty
+   * points-to set and contributes nothing. A starred argument, {@code zip(*rows)}, is unpacked into
+   * these formals at the call, as a program function's is, so each row is an argument; a row whose
+   * index is not known binds every formal, so each field then holds the elements of every such row
+   * at the field's position. Without this, {@code zip} returned an <em>empty</em> list and every
+   * value flowing through it unraveled (wala/ML#618; the same starvation shape as {@code range},
+   * wala/ML#599).
    *
    * @param cls The builtin function class whose summary this is.
    * @param name The builtin's name ({@code zip}).
@@ -381,9 +381,10 @@ public class BuiltinFunctions {
   /**
    * Adds to a summary the copy of the first argument's element at each position below {@link
    * #POSITIONS} into the given container's numbered field there (wala/ML#1486). A list or a tuple
-   * gives its element at the position, read by a constant subscript; any other argument gives every
-   * element it yields, as {@link #otherElements} reads them, since the summary reads no positions
-   * of it.
+   * gives its element at the position, read by a constant subscript, when the builder reads its
+   * numbered fields as its positions, and every element it holds otherwise; any other argument
+   * gives every element it yields, as {@link #otherElements} reads them, since the summary reads no
+   * positions of it.
    *
    * @param x The summary.
    * @param factory The instruction factory.
