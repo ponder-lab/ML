@@ -255,6 +255,20 @@ public class TestContainerElements extends TestPythonMLCallGraphShape {
    */
   private static ContainerElements elements(String file, String sink) {
     PythonSSAPropagationCallGraphBuilder builder = builder(file);
+    List<InstanceKey> containers = containers(builder, sink);
+    assertEquals("Expecting one container at " + sink + ".", 1, containers.size());
+    return ContainerElements.of(builder, containers.get(0));
+  }
+
+  /**
+   * The containers a sink receives.
+   *
+   * @param builder The fixture's builder.
+   * @param sink The sink's name.
+   * @return Its parameter's containers, each once.
+   */
+  private static List<InstanceKey> containers(
+      PythonSSAPropagationCallGraphBuilder builder, String sink) {
     List<InstanceKey> containers = new ArrayList<>();
     for (CGNode node : builder.getCallGraph())
       if (node.getMethod().getDeclaringClass().getName().toString().endsWith("/" + sink)) {
@@ -263,8 +277,7 @@ public class TestContainerElements extends TestPythonMLCallGraphShape {
         for (InstanceKey container : builder.getPointerAnalysis().getPointsToSet(parameter))
           if (!containers.contains(container)) containers.add(container);
       }
-    assertEquals("Expecting one container at " + sink + ".", 1, containers.size());
-    return ContainerElements.of(builder, containers.get(0));
+    return containers;
   }
 
   /**
@@ -276,6 +289,24 @@ public class TestContainerElements extends TestPythonMLCallGraphShape {
    */
   private static void assertArity(String file, String sink, OptionalInt expected) {
     assertEquals(file + " " + sink, expected, elements(file, sink).getArity());
+  }
+
+  /**
+   * Asserts the length each of a sink's containers reports.
+   *
+   * @param file The fixture.
+   * @param sink The sink's name.
+   * @param expected The expected length: the run-time one, or empty.
+   */
+  private static void assertArityOfEach(String file, String sink, OptionalInt expected) {
+    PythonSSAPropagationCallGraphBuilder builder = builder(file);
+    List<InstanceKey> containers = containers(builder, sink);
+    assertFalse("Expecting a container at " + sink + ".", containers.isEmpty());
+    for (InstanceKey container : containers)
+      assertEquals(
+          file + " " + sink + " " + container,
+          expected,
+          ContainerElements.of(builder, container).getArity());
   }
 
   /**
@@ -577,10 +608,14 @@ public class TestContainerElements extends TestPythonMLCallGraphShape {
     assertArity(MUTATORS, "sink_unstack", OptionalInt.empty());
   }
 
-  /** A tuple {@code zip} yields: a summary's allocation. */
+  /**
+   * A tuple {@code zip} yields: a summary's allocation. The loop variable is each tuple the summary
+   * holds by position and the one its order-free contents hold (wala/ML#1486), and none reports a
+   * length.
+   */
   @Test
   public void testZipTuple() {
-    assertArity(MUTATORS, "sink_zip_tuple", OptionalInt.empty());
+    assertArityOfEach(MUTATORS, "sink_zip_tuple", OptionalInt.empty());
   }
 
   /** {@code range(3)}: a summary's allocation. */

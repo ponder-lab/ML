@@ -253,12 +253,13 @@ public class TestPrimitives extends TestJythonCallGraphShape {
       pointees.put(sink, values);
     }
     Map<String, Set<String>> expected = new TreeMap<>();
-    expected.put("tuple_list", Set.of("3", "4"));
+    // The copy holds the literal's element at each leading position alone (wala/ML#1486).
+    expected.put("tuple_list", Set.of("4"));
     expected.put("tuple_dict", Set.of("a"));
     // The counter `__next__` decrements, which has no literal value.
     expected.put("tuple_iterated", Set.of("Lint"));
-    // The elements are held without their positions, so each unpacked name reads both.
-    expected.put("tuple_unpacked", Set.of("6", "7"));
+    // Each unpacked name reads the literal's element at its position alone (wala/ML#1486).
+    expected.put("tuple_unpacked", Set.of("7"));
     expected.put("tuple_loop", Set.of("8", "9"));
     // An attribute named like a generator's yields is not read off an object that is no generator.
     expected.put("tuple_attribute", Set.of("8"));

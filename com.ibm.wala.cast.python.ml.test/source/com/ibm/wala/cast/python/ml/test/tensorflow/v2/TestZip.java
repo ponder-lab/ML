@@ -127,6 +127,75 @@ public class TestZip extends AbstractTensorTest {
   }
 
   /**
+   * A column subscripted off {@code list(zip(*rows))}, whose rows are lists of tensors with last
+   * axes {@code 2} and {@code 4}, and concatenated: the column at position 1 holds the rows'
+   * elements at position 1 alone, so it reads the deltas' {@code (1, U, 4)} (wala/ML#1486).
+   */
+  @Test
+  public void testStarColumn() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_zip_star_column.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(
+                    FLOAT_32,
+                    asList(new NumericDim(1), UnresolvedDim.INSTANCE, new NumericDim(4))))));
+  }
+
+  /**
+   * Field 0 of {@code list(zip(xs, ys))[1]}, over list literals, is the element of {@code xs} at
+   * position 1 alone (wala/ML#1486).
+   */
+  @Test
+  public void testLiteralColumn() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_zip_literal_column.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT32, 4, 5))));
+  }
+
+  /**
+   * Field 1 of {@code tuple(zip(xs, ys))[1]}, over list literals, is the element of {@code ys} at
+   * position 1 alone (wala/ML#1486).
+   */
+  @Test
+  public void testTupleColumn() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_zip_tuple_column.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT32, 7))));
+  }
+
+  /**
+   * Field 0 of {@code list(zip(xs, ys))[4]}, past the positions the summary of {@code zip} holds
+   * one by one, reads every element of {@code xs} (wala/ML#1486).
+   */
+  @Test
+  public void testPastPositions() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_zip_past_positions.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(FLOAT32, 1),
+                TensorType.of(FLOAT32, 2),
+                TensorType.of(FLOAT32, 3),
+                TensorType.of(FLOAT32, 4),
+                TensorType.of(FLOAT32, 5))));
+  }
+
+  /**
    * Rows of tensors whose last axes differ, transposed by {@code zip(*rows)} and concatenated per
    * column: the column of deltas, {@code (1, 80, 4)} at run time, is rank 3. The concatenation
    * reads each group of elements that agrees off the concatenated axis as one result

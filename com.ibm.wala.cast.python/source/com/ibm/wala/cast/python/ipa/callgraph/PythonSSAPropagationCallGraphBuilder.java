@@ -670,7 +670,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * <p>It also holds a starred tuple literal's exact prefix, by the literal's node and allocation
    * site, the shortest of the layouts its starred elements may give it (wala/ML#989). That is
    * recorded while the literal's own node is visited, before the literal can reach a read
-   * elsewhere.
+   * elsewhere. It holds, as well, the containers the summaries of {@code zip}, {@code list} and
+   * {@code tuple} return, whose positions below {@link BuiltinFunctions#POSITIONS} are exact
+   * (wala/ML#1486).
    */
   private final Map<Pair<CGNode, Integer>, Integer> exactListOperationPrefixes =
       HashMapFactory.make();
@@ -1818,6 +1820,15 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
      */
     @Override
     public void visitNew(SSANewInstruction instruction) {
+      // The container `zip`, `list` or `tuple` returns holds its leading positions one by one
+      // (wala/ML#1486), recorded before the container can reach a read.
+      if (BuiltinFunctions.holdsExactPositions(
+          node.getMethod().getDeclaringClass().getReference(), instruction.getNewSite()))
+        getBuilder()
+            .exactListOperationPrefixes
+            .put(
+                Pair.make(node, instruction.getNewSite().getProgramCounter()),
+                BuiltinFunctions.POSITIONS);
       Integer resultTypes =
           getBuilder().functionResultTypes.get(node.getMethod().getDeclaringClass().getReference());
       if (resultTypes != null) {
@@ -3016,12 +3027,23 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
                   getPointerKeyForLocal(instruction.getDef()), (int) index);
           int objectVn = instruction.getObjectRef();
           PointerKey objectKey = getPointerKeyForLocal(objectVn);
+          // A summary that reads its argument by position reads every element of a container
+          // whose numbered fields are not its positions (wala/ML#1486).
+          PositionalReadOperator positional =
+              POSITIONAL_BUILTINS.contains(node.getMethod().getDeclaringClass().getReference())
+                  ? getBuilder()
+                  .new PositionalReadOperator(
+                      getPointerKeyForLocal(instruction.getDef()), instruction.iIndex())
+                  : null;
           if (contentsAreInvariant(symtab, du, objectVn) || system.isImplicit(objectKey)) {
-            for (InstanceKey key : getInvariantContents(symtab, du, node, objectVn))
+            for (InstanceKey key : getInvariantContents(symtab, du, node, objectVn)) {
               operator.read(key);
+              if (positional != null) positional.read(key);
+            }
             return;
           }
           system.newSideEffect(operator, objectKey);
+          if (positional != null) system.newSideEffect(positional, objectKey);
           return;
         }
       }
@@ -4719,11 +4741,16 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     if (call.getNumberOfPositionalParameters() < 2 || !call.hasDef()) return;
     PointerKey def = getPointerKeyForLocal(caller, call.getDef());
     if (constParams != null && constParams.length > 1 && constParams[1] != null) {
-      for (InstanceKey element : constParams[1]) system.newConstraint(def, element);
+      for (InstanceKey element : constParams[1]) {
+        system.newConstraint(def, element);
+        // A slice's result holds its receiver's positions, not its own (wala/ML#1486).
+        demotePositions(element);
+      }
       return;
     }
     PointerKey receiver = getPointerKeyForLocal(caller, call.getUse(1));
     getSystem().newConstraint(def, new SliceResultOperator(caller, call.iIndex()), receiver);
+    getSystem().newSideEffect(new SliceResultDemotion(), def);
   }
 
   /** The {@code dict} builtin. */
@@ -9544,6 +9571,209 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   }
 
   /**
+   * Whether an object holds its element at a position alone, in the numbered field there, so a
+   * constant subscript at the position reads that field without the order-free contents: an object
+   * whose exact prefix covers the position (see {@link #exactListOperationPrefixes}). A copy of a
+   * structure, such as a dataset's element, copies only its source's cataloged fields, so it has
+   * its source's positions only when its source catalogs them, as a starred display does and a
+   * concatenation does not.
+   *
+   * <p>A container whose positions the program may change, or that a slice's result may be, holds
+   * none exactly (wala/ML#1486); see {@link #demotePositions}.
+   *
+   * @param key The object.
+   * @param index The position.
+   * @return {@code true} iff the object's exact prefix covers the position.
+   */
+  public boolean holdsExactPosition(InstanceKey key, int index) {
+    InstanceKey source = positionSource(key);
+    boolean copy = source != key;
+    if (!(source instanceof AllocationSiteInNode asin) || demotedPositions.contains(source))
+      return false;
+    Pair<CGNode, Integer> site = Pair.make(asin.getNode(), asin.getSite().getProgramCounter());
+    Integer prefix = exactListOperationPrefixes.get(site);
+    return prefix != null && index < prefix && (!copy || starredDisplays.contains(site));
+  }
+
+  /**
+   * The object whose positions an object has: the object itself, or the source a copy of a
+   * structure mirrors.
+   *
+   * @param key The object.
+   * @return The source of its positions.
+   */
+  private static InstanceKey positionSource(InstanceKey key) {
+    InstanceKey source = key;
+    while (source instanceof ElementMirrorKey mirror && !mirror.isLeaf())
+      source = mirror.getSource();
+    return source;
+  }
+
+  /**
+   * The builtins whose summaries read their arguments' elements by position: {@code zip}, {@code
+   * list} and {@code tuple} (wala/ML#1486).
+   */
+  private static final Set<TypeReference> POSITIONAL_BUILTINS =
+      Set.of(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader, TypeName.findOrCreate("Lwala/builtin/zip")),
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader, TypeName.findOrCreate("Lwala/builtin/list")),
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader, TypeName.findOrCreate("Lwala/builtin/tuple")));
+
+  /**
+   * The containers whose numbered fields are no longer read as their positions (wala/ML#1486): each
+   * may be a slice's result, whose numbered fields are its receiver's, or a list the program may
+   * change; see {@link #demotePositions}.
+   */
+  private final Set<InstanceKey> demotedPositions = HashSetFactory.make();
+
+  /** The positional reads that read a container's numbered field as its position, by container. */
+  private final Map<InstanceKey, List<PositionalReadOperator>> positionalReads =
+      HashMapFactory.make();
+
+  /** The constant subscripts that skipped a container's contents under its exact prefix. */
+  private final Map<InstanceKey, List<ConstantIndexContentsReadOperator>> skippedContentsReads =
+      HashMapFactory.make();
+
+  /**
+   * Whether a container's numbered fields are its positions, so a positional read may read its
+   * element at a position from the numbered field there (wala/ML#1486): a list or tuple display the
+   * program's own code allocates, or a container whose exact prefix the builder records, such as
+   * the one a {@code zip}, {@code list} or {@code tuple} summary returns, unless it is demoted. A
+   * container a summary or the builder allocates otherwise holds placeholders there, as {@code
+   * range}, {@code enumerate} and {@code d.items()} hold one element at position 0, and a copy of a
+   * structure has only the fields its source catalogs.
+   *
+   * @param key The container.
+   * @return {@code true} iff its numbered fields are its positions.
+   */
+  private boolean holdsPositions(InstanceKey key) {
+    if (demotedPositions.contains(key) || !(key instanceof AllocationSiteInNode asin)) return false;
+    TypeReference type = key.concreteType().getReference();
+    if (!type.equals(PythonTypes.list) && !type.equals(PythonTypes.tuple)) return false;
+    return !asin.getNode().getMethod().isWalaSynthetic()
+            && !(asin.getSite() instanceof TypedSiteReference)
+        || exactListOperationPrefixes.containsKey(
+            Pair.make(asin.getNode(), asin.getSite().getProgramCounter()));
+  }
+
+  /**
+   * Stops reading a container's numbered fields as its positions (wala/ML#1486): each positional
+   * read that read one now reads every element of the container, and each constant subscript that
+   * skipped its contents under its exact prefix now reads them. Both only add to what was read, so
+   * the analysis stays monotone.
+   *
+   * @param key The container.
+   * @return {@code true} iff the container was not demoted before.
+   */
+  private boolean demotePositions(InstanceKey key) {
+    if (!demotedPositions.add(key)) return false;
+    logger.fine(() -> "Demoting the positions of " + key + ".");
+    List<PositionalReadOperator> reads = positionalReads.remove(key);
+    if (reads != null) for (PositionalReadOperator read : reads) read.readEvery(key);
+    List<ConstantIndexContentsReadOperator> skipped = skippedContentsReads.remove(key);
+    if (skipped != null)
+      for (ConstantIndexContentsReadOperator read : skipped) read.readContents(key);
+    return true;
+  }
+
+  /**
+   * Reads an element by position in the summary of {@code zip}, {@code list} or {@code tuple}
+   * (wala/ML#1486), beside the ordinary read of the numbered field there: a container whose
+   * numbered fields are not its positions ({@link #holdsPositions}) gives every element it holds,
+   * read through its catalog as the names arrive. A container whose numbered fields are its
+   * positions gives the field alone, until it is demoted ({@link #demotePositions}).
+   */
+  public final class PositionalReadOperator extends UnaryOperator<PointsToSetVariable> {
+    private final PointerKey resultKey;
+    private final int pc;
+    private final Set<InstanceKey> read = HashSetFactory.make();
+
+    private PositionalReadOperator(PointerKey resultKey, int pc) {
+      this.resultKey = resultKey;
+      this.pc = pc;
+    }
+
+    @Override
+    public byte evaluate(PointsToSetVariable lhs, PointsToSetVariable rhs) {
+      if (rhs.getValue() != null) rhs.getValue().foreach(i -> read(getSystem().getInstanceKey(i)));
+      return NOT_CHANGED;
+    }
+
+    /**
+     * Reads a container the read's object may be.
+     *
+     * @param key The container.
+     */
+    private void read(InstanceKey key) {
+      if (!read.add(key)) return;
+      if (holdsPositions(key))
+        positionalReads.computeIfAbsent(key, k -> new ArrayList<>()).add(this);
+      else readEvery(key);
+    }
+
+    /**
+     * Adds the constraints reading every element of the given container into the result.
+     *
+     * @param key The container.
+     */
+    private void readEvery(InstanceKey key) {
+      getSystem()
+          .newSideEffect(
+              new ElementCopyOperator(key, resultKey, pc),
+              ((AstPointerKeyFactory) getPointerKeyFactory()).getPointerKeyForObjectCatalog(key));
+    }
+
+    @Override
+    public int hashCode() {
+      return resultKey.hashCode() * 31 + pc;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof PositionalReadOperator other
+          && resultKey.equals(other.resultKey)
+          && pc == other.pc;
+    }
+
+    @Override
+    public String toString() {
+      return "positional read into " + resultKey;
+    }
+  }
+
+  /**
+   * Demotes the positions of every container a slice's result may be (wala/ML#1486): the result
+   * holds its receiver's keys, whose numbered fields are the receiver's positions rather than the
+   * slice's, and a fresh slice of a literal keeps the literal's numbering.
+   */
+  private final class SliceResultDemotion extends UnaryOperator<PointsToSetVariable> {
+    @Override
+    public byte evaluate(PointsToSetVariable lhs, PointsToSetVariable rhs) {
+      if (rhs.getValue() != null)
+        rhs.getValue().foreach(i -> demotePositions(getSystem().getInstanceKey(i)));
+      return NOT_CHANGED;
+    }
+
+    @Override
+    public int hashCode() {
+      return SliceResultDemotion.class.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof SliceResultDemotion;
+    }
+
+    @Override
+    public String toString() {
+      return "slice result position demotion";
+    }
+  }
+
+  /**
    * Reads the order-free contents of each object a constant subscript {@code xs[i]} may be into the
    * read's result, except an object whose exact prefix covers {@code i}: a tuple concatenation
    * whose left operand is a tuple literal at least {@code i + 1} long, whose element {@code i} is
@@ -9575,20 +9805,20 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
      */
     private void read(InstanceKey key) {
       if (!read.add(key)) return;
-      // A copy of a structure, such as a dataset's element, copies only its source's cataloged
-      // fields, so it has its source's positions only when its source catalogs them, as a starred
-      // display does and a concatenation does not.
-      InstanceKey source = key;
-      boolean copy = false;
-      while (source instanceof ElementMirrorKey mirror && !mirror.isLeaf()) {
-        source = mirror.getSource();
-        copy = true;
+      if (holdsExactPosition(key, index)) {
+        // Read again if the prefix stops being exact (wala/ML#1486).
+        skippedContentsReads.computeIfAbsent(positionSource(key), k -> new ArrayList<>()).add(this);
+        return;
       }
-      if (source instanceof AllocationSiteInNode asin) {
-        Pair<CGNode, Integer> site = Pair.make(asin.getNode(), asin.getSite().getProgramCounter());
-        Integer prefix = exactListOperationPrefixes.get(site);
-        if (prefix != null && index < prefix && (!copy || starredDisplays.contains(site))) return;
-      }
+      readContents(key);
+    }
+
+    /**
+     * Adds the constraints reading the given key's order-free contents into the result.
+     *
+     * @param key A key the subscripted object may be.
+     */
+    private void readContents(InstanceKey key) {
       AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
       IClassHierarchy cha = getClassHierarchy();
       for (String name : List.of(LIST_APPEND_CONTENTS_FIELD, LIST_OPERATION_CONTENTS_FIELD)) {
@@ -12040,7 +12270,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   /**
    * Widens each slice, opens each count, and widens each negative subscript of a list literal that
    * the program may change unrecorded and that is not revised yet, and opens each count and grows
-   * each negative subscript of one an {@code append} is called on; see {@link #makeSolver}.
+   * each negative subscript of one an {@code append} is called on; see {@link #makeSolver}. It also
+   * demotes the positions of each list a read trusted them of that the program may change
+   * (wala/ML#1486); see {@link #demotePositions}.
    *
    * @return {@code true} iff something was revised, so the analysis must be solved again.
    */
@@ -12070,7 +12302,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     List<LiteralCount> counts = literalCounts.stream().filter(c -> !c.opened).toList();
     List<LiteralNegativeRead> negatives =
         literalNegativeReads.stream().filter(n -> !n.widened).toList();
-    if (slices.isEmpty() && counts.isEmpty() && negatives.isEmpty()) return false;
+    List<InstanceKey> positioned = positionedLists();
+    if (slices.isEmpty() && counts.isEmpty() && negatives.isEmpty() && positioned.isEmpty())
+      return false;
     ContainerMutations mutations = ContainerMutations.compute(this, nonResizingLibraries);
     scannedMutations = mutations;
     scannedMutationsSolves = solves;
@@ -12096,7 +12330,30 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         negative.grow();
         revised = true;
       }
+    // A list whose positions a read trusted holds them no longer once the program may change it
+    // (wala/ML#1486).
+    for (InstanceKey list : positioned)
+      if ((mutations.isAppended(this, list)
+              || mutations.mayRepositionUnappended(this, list)
+              || mutations.mayHoldUnrecordedElement(this, list))
+          && demotePositions(list)) revised = true;
     return revised;
+  }
+
+  /**
+   * The lists whose numbered fields a positional read or a constant subscript under an exact prefix
+   * read as their positions, and that are not demoted (wala/ML#1486). A tuple cannot change.
+   *
+   * @return The lists.
+   */
+  private List<InstanceKey> positionedLists() {
+    Set<InstanceKey> keys = HashSetFactory.make(positionalReads.keySet());
+    keys.addAll(skippedContentsReads.keySet());
+    List<InstanceKey> ret = new ArrayList<>();
+    for (InstanceKey key : keys)
+      if (!demotedPositions.contains(key)
+          && key.concreteType().getReference().equals(PythonTypes.list)) ret.add(key);
+    return ret;
   }
 
   /**
