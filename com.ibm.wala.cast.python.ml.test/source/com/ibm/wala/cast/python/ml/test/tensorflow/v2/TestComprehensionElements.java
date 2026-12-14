@@ -101,4 +101,58 @@ public class TestComprehensionElements extends AbstractTensorTest {
                 new TensorType(FLOAT_32, asList(new NumericDim(5))),
                 new TensorType(FLOAT_32, asList(new NumericDim(6))))));
   }
+
+  /**
+   * A comprehension over a list the program reverses first, whose positions move, so its second
+   * element is computed from either list.
+   */
+  @Test
+  public void testReversed() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_comprehension_element_reversed.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(3))),
+                new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(7))))));
+  }
+
+  /**
+   * A comprehension over a list built by {@code append}, which holds its elements without
+   * positions, so its second element is computed from either list.
+   */
+  @Test
+  public void testAppended() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_comprehension_element_appended.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(3))),
+                new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(7))))));
+  }
+
+  /**
+   * A comprehension's list that the program passes on before reading it, which may change its
+   * positions, so its second element is computed from either list.
+   */
+  @Test
+  public void testPassedOn() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_comprehension_element_passed.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(3))),
+                new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(7))))));
+  }
 }
