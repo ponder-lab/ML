@@ -44,6 +44,26 @@ public class TestVars extends TestJythonCallGraphShape {
     assertEquals(Set.of("null"), sinkPointees("vars_method.py"));
   }
 
+  /** Every value an attribute may hold is in its entry. */
+  @Test
+  public void testTwoValues() throws ClassHierarchyException, CancelException, IOException {
+    assertEquals(Set.of("441", "442"), sinkPointees("vars_two_values.py"));
+  }
+
+  /** An argument that may be {@code None} gives the attributes of the object it may be. */
+  @Test
+  public void testMaybeNone() throws ClassHierarchyException, CancelException, IOException {
+    assertEquals(Set.of("451"), sinkPointees("vars_maybe_none.py"));
+  }
+
+  /**
+   * A call with no argument, which returns the caller's locals, holds nothing the analysis reads.
+   */
+  @Test
+  public void testNoArgument() throws ClassHierarchyException, CancelException, IOException {
+    assertEquals(Set.of(), sinkPointees("vars_no_argument.py"));
+  }
+
   /** An attribute passed by name through {@code **vars(obj)} to a constructor. */
   @Test
   public void testConstructor() throws ClassHierarchyException, CancelException, IOException {

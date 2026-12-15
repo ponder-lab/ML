@@ -5117,7 +5117,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
 
   /**
    * Reads each attribute name an object's catalog gains into a {@code vars} dictionary, through
-   * {@link VarsAttributeOperator}. Equal for the same object and dictionary.
+   * {@link VarsAttributeOperator}. A {@link VarsSourceOperator} makes one for each object it reads,
+   * once, so identity is its equality.
    */
   private final class VarsNamesOperator extends UnaryOperator<PointsToSetVariable> {
     private final InstanceKey object;
@@ -5152,14 +5153,12 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
 
     @Override
     public int hashCode() {
-      return object.hashCode() * 31 + dict.hashCode();
+      return System.identityHashCode(this);
     }
 
     @Override
     public boolean equals(Object o) {
-      return o instanceof VarsNamesOperator other
-          && object.equals(other.object)
-          && dict.equals(other.dict);
+      return this == o;
     }
 
     @Override
@@ -5175,8 +5174,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * since Python keeps methods on the class and not in the instance's {@code __dict__}, so it is
    * not copied, and a field that holds nothing else adds no name. A bound method the program itself
    * stores on the instance, as {@code self.callback = self.on_done}, is in the {@code __dict__} but
-   * is dropped the same way, since the two cannot be told apart here. Equal for the same object,
-   * field and dictionary.
+   * is dropped the same way, since the two cannot be told apart here. A {@link VarsNamesOperator}
+   * makes one for each name it reads, once, so identity is its equality.
    */
   private final class VarsAttributeOperator extends UnaryOperator<PointsToSetVariable> {
     private final InstanceKey object;
@@ -5218,15 +5217,12 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
 
     @Override
     public int hashCode() {
-      return (object.hashCode() * 31 + field.hashCode()) * 31 + dict.hashCode();
+      return System.identityHashCode(this);
     }
 
     @Override
     public boolean equals(Object o) {
-      return o instanceof VarsAttributeOperator other
-          && object.equals(other.object)
-          && field.equals(other.field)
-          && dict.equals(other.dict);
+      return this == o;
     }
 
     @Override
