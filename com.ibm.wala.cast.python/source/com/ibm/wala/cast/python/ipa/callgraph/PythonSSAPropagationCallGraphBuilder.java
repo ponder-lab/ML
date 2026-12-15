@@ -3301,6 +3301,10 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
           getBuilder()
           .new DictMethodOperator(
               node, inst.iIndex(), kind, key, resultKey, argumentKeys, argumentKey);
+      // A read with a default yields the default whenever the key may be absent, including from a
+      // dictionary the analysis doesn't allocate, such as one a configuration parser returns, which
+      // no receiver key stands for (wala/ML#1339).
+      if (kind == DictMethodOperator.Kind.FIELD && argument >= 0) operator.flowDefault();
       int receiverVn = read.getObjectRef();
       PointerKey receiverKey = getPointerKeyForLocal(receiverVn);
       if (contentsAreInvariant(symtab, du, receiverVn) || system.isImplicit(receiverKey)) {
@@ -8964,13 +8968,17 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
               resultKey, assignOperator, factory.getPointerKeyForInstanceField(receiver, field));
       PointerKey unread = getUnreadKeyStoresKey(receiver);
       if (unread != null) getSystem().newConstraint(resultKey, assignOperator, unread);
-      if (!argumentFlowed) {
-        argumentFlowed = true;
-        if (argumentKeys != null) {
-          for (InstanceKey k : argumentKeys) if (k != null) getSystem().newConstraint(resultKey, k);
-        } else if (argumentKey != null && !getSystem().isImplicit(argumentKey))
-          getSystem().newConstraint(resultKey, assignOperator, argumentKey);
-      }
+      flowDefault();
+    }
+
+    /** Flows the default of a read into its result, once. */
+    void flowDefault() {
+      if (argumentFlowed) return;
+      argumentFlowed = true;
+      if (argumentKeys != null) {
+        for (InstanceKey k : argumentKeys) if (k != null) getSystem().newConstraint(resultKey, k);
+      } else if (argumentKey != null && !getSystem().isImplicit(argumentKey))
+        getSystem().newConstraint(resultKey, assignOperator, argumentKey);
     }
 
     /** {@code d.items()}: a list of one {@code (key, value)} tuple over the catalogued fields. */
