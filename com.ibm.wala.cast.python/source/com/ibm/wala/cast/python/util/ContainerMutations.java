@@ -350,12 +350,12 @@ public record ContainerMutations(
    *   <li>the receiver of a read of a repositioning method ({@link #REPOSITIONING_LIST_METHODS}),
    *       or an argument of a call of such a read, as in {@code list.append(l, x)};
    *   <li>the object of a store at a member that is not a constant index or name, such as {@code
-   *       l[i] = x}. When the same body also stores the value in the object's append contents, as a
-   *       comprehension's body does, the store adds no element the analysis does not see, so it
-   *       opens only a dict;
-   *   <li>the list of a slice assignment, {@code l[i:j] = m}, which the front end lowers to a call
-   *       of the slice builtin on the list, as it does a slice read, but with the assigned value
-   *       after the bounds ({@link #isSliceRead});
+   *       l[i] = x}, or a slice assignment, {@code l[i:j] = m}, whose member is a slice object
+   *       (wala/ML#1130). When the same body also stores the value in the object's append contents,
+   *       as a comprehension's body does, the store adds no element the analysis does not see, so
+   *       it opens only a dict;
+   *   <li>the object of a call of the slice builtin that is no slice read ({@link #isSliceRead}), a
+   *       subscript by a tuple, {@code x[i, j:k]}, which no list takes;
    *   <li>the left operand of a {@code +}, {@code *} or {@code |}, which {@code l += m}, {@code l
    *       *= n} and {@code s |= t} lower to and which mutate a list or set in place. The
    *       non-augmented forms build a new container, so this also takes their left operand, which
@@ -539,8 +539,8 @@ public record ContainerMutations(
             } else if (deletesSubscript(node.getMethod(), invoke))
               marks.markAll(Mutation.REPOSITION);
           } else if (calls(targets, SLICE_BUILTIN)) {
-            // A slice, `l[i:j]`, read or assigned, is a call of the slice builtin on the list. A
-            // read leaves the list as it is (wala/ML#1250).
+            // A slice read, `l[i:j]`, is a call of the slice builtin on the list, and leaves the
+            // list as it is (wala/ML#1250). A slice assignment is a store (wala/ML#1130).
             if (invoke.getNumberOfUses() > 1 && !isSliceRead(invoke))
               marks.mark(pa, node, invoke.getUse(1), Mutation.ADD);
           } else if (callee instanceof AstPropertyRead method
@@ -628,9 +628,9 @@ public record ContainerMutations(
   /**
    * Whether a call of the slice builtin reads a slice of a list, {@code l[i:j:k]}, which leaves the
    * list as it is: the call passes the list and its three bounds, absent ones as {@code None}. A
-   * slice assignment, {@code l[i:j] = m}, passes the assigned value after them, and a subscript by
-   * a tuple, {@code x[i, j:k]}, which no list takes, passes a value per element of the tuple;
-   * either may be taken for a mutation (wala/ML#1250).
+   * subscript by a tuple, {@code x[i, j:k]}, which no list takes, passes a value per element of the
+   * tuple, and may be taken for a mutation (wala/ML#1250). A slice assignment, {@code l[i:j] = m},
+   * is a store, not a call (wala/ML#1130).
    *
    * @param invoke A call of the slice builtin.
    * @return {@code true} iff it is a read of a slice of a list.
