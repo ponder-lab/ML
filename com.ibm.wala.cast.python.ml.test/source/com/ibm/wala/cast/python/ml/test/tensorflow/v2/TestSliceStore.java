@@ -81,26 +81,50 @@ public class TestSliceStore extends AbstractTensorTest {
   }
 
   /**
-   * {@code z[1:3] += v} reads the subscript by the slice object {@code slice(1, 3, None)} and
-   * stores the result by it.
+   * {@code z[1:3] += v} reads the slice as a read of {@code z[1:3]} does, by a call of the slice
+   * builtin, and stores the result by the slice object {@code slice(1, 3, None)}.
    */
   @Test
   public void testAugmentedSliceStore()
       throws ClassHierarchyException, CancelException, IOException {
     Store store = this.store("tf2_test_slice_store_augmented.py");
-    Map<String, String> bounds = Map.of("start", "1", "step", "null", "stop", "3");
     List<PythonPropertyWrite> writes = store.subscriptWrites();
     assertEquals(writes.toString(), 1, writes.size());
-    assertEquals("No read of the slice builtin.", 0, store.sliceBuiltinReads());
     int key = writes.get(0).getMemberRef();
     assertEquals("Lslice", store.allocatedType(key));
-    assertEquals(bounds, store.fields(key));
-    List<PythonPropertyRead> reads = new ArrayList<>();
+    assertEquals(Map.of("start", "1", "step", "null", "stop", "3"), store.fields(key));
+    assertEquals("One read of the slice builtin.", 1, store.sliceBuiltinReads());
     for (SSAInstruction instruction : store.ir().getInstructions())
-      if (instruction instanceof PythonPropertyRead read && read.isSubscript()) reads.add(read);
-    assertEquals(reads.toString(), 1, reads.size());
-    assertEquals("Lslice", store.allocatedType(reads.get(0).getMemberRef()));
-    assertEquals(bounds, store.fields(reads.get(0).getMemberRef()));
+      if (instruction instanceof PythonPropertyRead read)
+        assertFalse("No subscript read: " + read, read.isSubscript());
+  }
+
+  /**
+   * {@code z[start():3] += v} calls {@code start} once, as Python does, though both its read of the
+   * slice and its store read the bound.
+   */
+  @Test
+  public void testAugmentedSliceStoreBoundOnce()
+      throws ClassHierarchyException, CancelException, IOException {
+    Store store = this.store("tf2_test_slice_store_augmented_call_bound.py");
+    assertEquals(1, store.nameReads("start"));
+    assertEquals(1, store.sliceBuiltinReads());
+    assertEquals(1, store.subscriptWrites().size());
+  }
+
+  /**
+   * An augmented store into a slice of a list, {@code l[0:1] += [t]}, adds the elements of the list
+   * it computes, the slice's elements and {@code t}, to the list.
+   */
+  @Test
+  public void testAugmentedListSliceStore()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_slice_store_list_augmented.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_3_FLOAT32, TENSOR_2_2_FLOAT32)));
   }
 
   /** A mod-ref query sees {@code z[1:3] = v} modify the array its caller passes. */
@@ -143,11 +167,21 @@ public class TestSliceStore extends AbstractTensorTest {
 
     /** The number of reads of the name of the slice builtin, which a slice read calls. */
     int sliceBuiltinReads() {
+      return this.nameReads("slice");
+    }
+
+    /**
+     * The number of reads of a name of an enclosing scope.
+     *
+     * @param name The name.
+     * @return The number of reads.
+     */
+    int nameReads(String name) {
       int ret = 0;
       for (SSAInstruction instruction : this.ir.getInstructions())
         if (instruction instanceof AstLexicalRead read
             && read.getAccessCount() == 1
-            && read.getAccess(0).variableName().equals("slice")) ret++;
+            && read.getAccess(0).variableName().equals(name)) ret++;
       return ret;
     }
 
