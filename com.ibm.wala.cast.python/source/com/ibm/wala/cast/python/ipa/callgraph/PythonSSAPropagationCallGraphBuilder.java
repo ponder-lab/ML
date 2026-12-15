@@ -4888,15 +4888,17 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   /**
    * Supplies the result of a {@code slice} builtin call (wala/ML#916). The builtin's body returns
    * nothing; the result is the first argument's points-to set, as the body used to return, except
-   * that a key whose concrete type is one of the {@link #freshSliceResultTypes} becomes a fresh
-   * allocation of the type it maps to at this call, so a tensor's slice is a tensor of its own
-   * rather than an alias of its receiver. The result is a unary constraint from the receiver to the
-   * result, an edge of the assignment graph like the one the body used to make through its
-   * parameter and return, because the tensor dataflow analysis uses that graph as its flow graph: a
-   * side effect would supply the same keys but sever the edge, and every value flowing through a
-   * slice of a pass-through receiver (an array's dtype state, a named tuple's element types) would
-   * stop at the call. A constant first argument (the {@code slice(None, n, None)} form a
-   * subscript's bounds lower to) flows as the constant, as before.
+   * that a list or tuple the program allocates becomes a fresh one of the same type at this call
+   * (wala/ML#993, wala/ML#1487), and a key whose concrete type is one of the {@link
+   * #freshSliceResultTypes} becomes a fresh allocation of the type it maps to at this call, so a
+   * tensor's slice is a tensor of its own rather than an alias of its receiver; see {@link
+   * SliceResultOperator}. The result is a unary constraint from the receiver to the result, an edge
+   * of the assignment graph like the one the body used to make through its parameter and return,
+   * because the tensor dataflow analysis uses that graph as its flow graph: a side effect would
+   * supply the same keys but sever the edge, and every value flowing through a slice of a
+   * pass-through receiver (an array's dtype state, a named tuple's element types) would stop at the
+   * call. A constant first argument (the {@code slice(None, n, None)} form a subscript's bounds
+   * lower to) flows as the constant, as before.
    *
    * @param caller The node containing the call.
    * @param call The {@code slice} call.
@@ -13149,21 +13151,40 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
      * index, and the receiver keeps its own positions, which a slice result that was the receiver
      * demoted (wala/ML#1486).
      *
+     * <p>A list or tuple a summary allocates stands in for a value whose length the summary does
+     * not model, such as a shape, so its slice stays the receiver, as {@link #literalLength} keeps
+     * it from being a literal (wala/ML#993).
+     *
      * @param key A key the sliced object may be.
-     * @return The slice's key, or {@code null} when the key is not a list or a tuple, or the
-     *     instance-key factory declines the allocation; the caller then aliases the receiver as
-     *     before.
+     * @return The slice's key, or {@code null} when the key is not a list or a tuple the program's
+     *     code allocates, or the instance-key factory declines the allocation; the caller then
+     *     aliases the receiver as before.
      */
     private InstanceKey sliceOfContainer(InstanceKey key) {
       if (containerSlices.containsKey(key)) return containerSlices.get(key);
       InstanceKey slice = null;
       TypeReference type = key.concreteType().getReference();
-      if (type.equals(PythonTypes.list) || type.equals(PythonTypes.tuple)) {
+      if ((type.equals(PythonTypes.list) || type.equals(PythonTypes.tuple))
+          && isProgramAllocation(key)) {
         slice = getInstanceKeyForAllocation(caller, TypedSiteReference.at(pc, type));
         if (slice != null) copyContents(key, slice);
       }
       containerSlices.put(key, slice);
       return slice;
+    }
+
+    /**
+     * Whether the program's code allocates a key, rather than a summary. A copy {@code
+     * Layer.__call__} makes of a structure in its input is judged by its source (wala/ML#1428).
+     *
+     * @param key A key.
+     * @return {@code true} iff the key is allocated in a method that is not synthetic.
+     */
+    private boolean isProgramAllocation(InstanceKey key) {
+      if (key instanceof CallInputKey copy && !copy.isLeaf())
+        return isProgramAllocation(copy.getSource());
+      return key instanceof AllocationSiteInNode asin
+          && !asin.getNode().getMethod().isWalaSynthetic();
     }
 
     /**
@@ -13176,6 +13197,12 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       IField contents = resolveRootField(cha, LIST_OPERATION_CONTENTS_FIELD);
       if (contents == null) return;
       PointerKey sliceContents = factory.getPointerKeyForInstanceField(slice, contents);
+      // Catalogued, as a slice store's write of the field is, so a reader of the slice's fields
+      // reads them.
+      getSystem()
+          .newConstraint(
+              factory.getPointerKeyForObjectCatalog(slice),
+              getInstanceKeyForConstant(PythonTypes.string, LIST_OPERATION_CONTENTS_FIELD));
       for (String name : List.of(LIST_APPEND_CONTENTS_FIELD, LIST_OPERATION_CONTENTS_FIELD)) {
         IField field = resolveRootField(cha, name);
         if (field != null)
