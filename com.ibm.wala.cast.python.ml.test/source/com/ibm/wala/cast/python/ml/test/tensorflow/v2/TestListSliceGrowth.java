@@ -53,15 +53,15 @@ public class TestListSliceGrowth extends AbstractTensorTest {
   }
 
   /**
-   * A list grown by {@code +=}, whose result holds none of the elements it adds, so its slice has
-   * neither a shape nor a dtype.
+   * A list grown by {@code +=}. Its slice is a list of its own holding the elements the list held
+   * (wala/ML#1487), which give the dtype.
    *
-   * <p>TODO: https://github.com/wala/ML/issues/1069; once the result holds them, {@link
-   * #TENSOR_UNKNOWN_SHAPE_FLOAT32}.
+   * <p>TODO: https://github.com/wala/ML/issues/1069; the result of {@code +=} holds none of the
+   * elements it adds.
    */
   @Test
   public void testAugmented() throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "consume_augmented", 1, 1, Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE)));
+    test(FILE, "consume_augmented", 1, 1, Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
   }
 
   /** A list grown by a slice assignment. */
