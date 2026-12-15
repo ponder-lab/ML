@@ -4848,7 +4848,17 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
                       + " field "
                       + f);
           PointerKey lval = getPointerKeyForLocal(target, i + 1);
-          getSystem().newConstraint(lval, assignOperator, new StaticFieldKey(f));
+          // A component that `fire.Fire` runs takes its parameters from the command line, so its
+          // default is, like a `@click.option` default, the value of the one invocation that passes
+          // no flag, and binds under the click default's class so that no guard is decided from it
+          // (wala/ML#1498).
+          getSystem()
+              .newConstraint(
+                  lval,
+                  caller.getMethod().getDeclaringClass().getReference().equals(FIRE_FUNCTION)
+                      ? new ClickDefaultOperator()
+                      : assignOperator,
+                  new StaticFieldKey(f));
           // A `@click.option` default is written under a global of its own and binds under a
           // constant key of its own class (wala/ML#971); the global of a parameter with no click
           // option holds nothing and contributes nothing. Globals are dynamic fields of `Root`, so
@@ -4925,6 +4935,10 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     getSystem().newConstraint(def, new SliceResultOperator(caller, call.iIndex(), view), receiver);
     getSystem().newSideEffect(new SliceResultDemotion(), def);
   }
+
+  /** The {@code fire.Fire} summary, which calls the component it is given (wala/ML#1336). */
+  private static final TypeReference FIRE_FUNCTION =
+      TypeReference.findOrCreate(PythonTypes.pythonLoader, TypeName.findOrCreate("Lfire/Fire"));
 
   /** The {@code dict} builtin. */
   private static final TypeReference DICT_BUILTIN =
@@ -14322,7 +14336,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    *
    * <p>The operator is wired on every unpassed defaulted parameter, not only on those with a click
    * option, because the reader cannot tell them apart by name: a parameter without a click option
-   * has an empty click-defaults global, so the operator contributes nothing there.
+   * has an empty click-defaults global, so the operator contributes nothing there. It also binds
+   * the Python default of a parameter of a component that {@code fire.Fire} runs, which the command
+   * line supplies the same way (wala/ML#1498).
    */
   private final class ClickDefaultOperator extends UnaryOperator<PointsToSetVariable> {
     @Override
