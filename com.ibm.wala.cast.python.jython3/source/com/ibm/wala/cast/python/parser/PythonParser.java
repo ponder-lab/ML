@@ -3384,6 +3384,8 @@ public abstract class PythonParser<T> extends AbstractParser implements Translat
     @Override
     public CAstNode visitSubscript(Subscript arg0) throws Exception {
       slice s = arg0.getInternalSlice();
+      if (isStore(arg0.getInternalCtx()) && loweredToSliceCall(s))
+        return this.sliceStoreTarget(arg0, s);
       if (s instanceof Index) {
         if (s.getChildren().size() == 1 && s.getChild(0) instanceof List) {
           List l = (List) s.getChild(0);
@@ -3448,6 +3450,107 @@ public abstract class PythonParser<T> extends AbstractParser implements Translat
       } else {
         return acceptOrNull(arg0.getInternalValue());
       }
+    }
+
+    /**
+     * Whether a subscript is stored into, by an assignment or an augmented one.
+     *
+     * @param ctx The subscript's context.
+     * @return {@code true} iff the subscript is a store target.
+     */
+    private static boolean isStore(expr_contextType ctx) {
+      return ctx == expr_contextType.Store || ctx == expr_contextType.AugStore;
+    }
+
+    /**
+     * Whether a subscript's read lowers to a call of the slice builtin: a slice, {@code x[i:j]}, a
+     * subscript with several dimensions one of which is not a constant, {@code x[i, j:k]}, or one
+     * by a list literal, {@code x[[i, j]]}.
+     *
+     * @param s The subscript's slice.
+     * @return {@code true} iff its read is a call of the slice builtin.
+     */
+    private static boolean loweredToSliceCall(slice s) {
+      return s instanceof Slice
+          || s instanceof ExtSlice
+          || (s instanceof Index && s.getChildren().size() == 1 && s.getChild(0) instanceof List);
+    }
+
+    /**
+     * The target of a store into a subscript whose read is a call of the slice builtin, such as
+     * {@code x[i:j] = v} or {@code x[i, j:k] = v}: a subscript of the object by the key Python
+     * passes to its {@code __setitem__}, the slice object {@code slice(i, j, None)}, a tuple of the
+     * dimensions, or the list, so the store lowers to a property write marked as a subscript, as a
+     * store by an index does (wala/ML#1130). The store used to lower to the read's call with the
+     * value as one more argument, which wrote nothing. An augmented store, {@code x[i:j] += v},
+     * reads the subscript, applies the operator, and stores the result.
+     *
+     * @param subscript The subscript.
+     * @param s Its slice, one {@link #loweredToSliceCall} accepts.
+     * @return The target.
+     * @throws Exception if a part of the subscript cannot be translated.
+     */
+    private CAstNode sliceStoreTarget(Subscript subscript, slice s) throws Exception {
+      CAstNode key;
+      if (s instanceof Slice) key = this.sliceObject((Slice) s);
+      else if (s instanceof Index) key = s.getChild(0).accept(this);
+      else {
+        java.util.List<slice> dims = ((ExtSlice) s).getInternalDims();
+        CAstNode[] elts = new CAstNode[2 * dims.size() + 1];
+        int i = 0;
+        elts[i++] = Ast.makeNode(CAstNode.NEW, Ast.makeConstant("tuple"));
+        for (int j = 0; j < dims.size(); j++) {
+          slice dim = dims.get(j);
+          elts[i++] = Ast.makeConstant(j);
+          elts[i++] = dim instanceof Slice ? this.sliceObject((Slice) dim) : dim.accept(this);
+        }
+        key = Ast.makeNode(CAstNode.OBJECT_LITERAL, elts);
+      }
+      return notePosition(
+          Ast.makeNode(
+              CAstNode.OBJECT_REF,
+              acceptOrNull(subscript.getInternalValue()),
+              key,
+              Ast.makeConstant(PythonCAstToIRTranslator.SUBSCRIPT_MARKER)),
+          1,
+          subscript,
+          s);
+    }
+
+    /**
+     * The slice object a store's key is, {@code slice(start, stop, step)}: an allocation of
+     * Python's {@code slice} class holding its bounds as its {@code start}, {@code stop} and {@code
+     * step} attributes, an absent one as {@code None}. It is no call of the slice builtin, which a
+     * slice read lowers to and whose first argument is the sliced object, so a reader of slice
+     * reads does not take a bound for the sliced object (wala/ML#1130).
+     *
+     * @param s The slice.
+     * @return The slice object.
+     * @throws Exception if a bound cannot be translated.
+     */
+    private CAstNode sliceObject(Slice s) throws Exception {
+      return notePosition(
+          Ast.makeNode(
+              CAstNode.OBJECT_LITERAL,
+              Ast.makeNode(CAstNode.NEW, Ast.makeConstant("slice")),
+              Ast.makeConstant("start"),
+              this.boundOrNone(s.getInternalLower()),
+              Ast.makeConstant("stop"),
+              this.boundOrNone(s.getInternalUpper()),
+              Ast.makeConstant("step"),
+              this.boundOrNone(s.getInternalStep())),
+          s);
+    }
+
+    /**
+     * A slice's bound, or {@code None} when it is absent.
+     *
+     * @param bound The bound, or {@code null}.
+     * @return The bound's translation.
+     * @throws Exception if the bound cannot be translated.
+     */
+    private CAstNode boundOrNone(PythonTree bound) throws Exception {
+      return bound == null ? Ast.makeConstant(null) : notePosition(bound.accept(this), bound);
     }
 
     @Override
