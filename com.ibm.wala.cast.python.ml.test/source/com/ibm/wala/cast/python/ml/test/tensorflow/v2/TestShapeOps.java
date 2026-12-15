@@ -3705,6 +3705,23 @@ public class TestShapeOps extends AbstractTensorTest {
   }
 
   /**
+   * The head of a tuple whose tail is a slice of another, {@code (outputs[0],) + outputs[1:]} as an
+   * attention layer returns it, stays its own after a slice of the tuple (wala/ML#1487): the slice
+   * is a tuple of its own, so the attention probabilities in the tail never reach {@code
+   * outputs[0]}.
+   */
+  @Test
+  public void testTupleConcatSliceHead()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_tuple_concat_slice_head.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_4_FLOAT32)));
+  }
+
+  /**
    * {@code np.vstack} over two matrices joins them along their first axis: {@code (6, 3)} of {@code
    * float64} (wala/ML#1159).
    *
