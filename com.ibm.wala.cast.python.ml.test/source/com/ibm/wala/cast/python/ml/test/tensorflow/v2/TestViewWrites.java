@@ -59,6 +59,25 @@ public class TestViewWrites extends AbstractTensorTest {
     assertTrue(this.modifiesArgument("tf2_test_view_copy_store.py"));
   }
 
+  /** A store into an element read by an integer index held in a variable writes the array. */
+  @Test
+  public void testVariableIndexStore()
+      throws ClassHierarchyException, CancelException, IOException {
+    assertTrue(this.modifiesArgument("tf2_test_view_variable_index_store.py"));
+  }
+
+  /** A store into an array read by an array of indices, a copy, does not write the array. */
+  @Test
+  public void testArrayIndexStore() throws ClassHierarchyException, CancelException, IOException {
+    assertFalse(this.modifiesArgument("tf2_test_view_array_index_store.py"));
+  }
+
+  /** A store into an array read by a boolean mask, a copy, does not write the array. */
+  @Test
+  public void testMaskStore() throws ClassHierarchyException, CancelException, IOException {
+    assertFalse(this.modifiesArgument("tf2_test_view_mask_store.py"));
+  }
+
   /** A store into the result of arithmetic over an array, a new array, does not. */
   @Test
   public void testArithmeticStore() throws ClassHierarchyException, CancelException, IOException {
