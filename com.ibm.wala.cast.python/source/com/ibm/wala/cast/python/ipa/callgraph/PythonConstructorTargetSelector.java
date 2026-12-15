@@ -631,6 +631,9 @@ public class PythonConstructorTargetSelector implements MethodTargetSelector {
                   ref,
                   ctor,
                   receiver,
+                  // The defaults are written under the running initializer's name, the inherited
+                  // one's for a class that defines none (wala/ML#1496).
+                  (inheritedInitRef != null ? inheritedInitRef : ctorRef).getName(),
                   init == null ? 0 : init.getNumberOfDefaultParameters(),
                   init instanceof StarFormalDeclaration
                       ? ((StarFormalDeclaration) init).getNumberOfTrailingNonDefaultableParameters()

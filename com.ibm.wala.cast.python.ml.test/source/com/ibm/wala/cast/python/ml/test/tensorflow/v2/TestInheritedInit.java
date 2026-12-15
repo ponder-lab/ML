@@ -47,4 +47,39 @@ public class TestInheritedInit extends AbstractTensorTest {
   public void testKerasBase() throws ClassHierarchyException, CancelException, IOException {
     test(FIXTURE, "consume_keras", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 6))));
   }
+
+  private static final String DEFAULT_FIXTURE = "tf2_test_inherited_init_default.py";
+
+  /**
+   * A construction that passes nothing binds the inherited initializer's parameter to its default
+   * (<a href="https://github.com/wala/ML/issues/1496">wala/ML#1496</a>).
+   */
+  @Test
+  public void testDefault() throws ClassHierarchyException, CancelException, IOException {
+    test(DEFAULT_FIXTURE, "consume", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
+
+  /** A construction that passes one argument binds the parameter after it to its default. */
+  @Test
+  public void testDefaultBesideArgument()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(DEFAULT_FIXTURE, "consume_beside_argument", 1, 1, Map.of(2, Set.of(TENSOR_4_FLOAT32)));
+  }
+
+  /** The grandparent's initializer runs, and its default binds. */
+  @Test
+  public void testDefaultGrandparent()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(DEFAULT_FIXTURE, "consume_grandparent", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
+
+  /**
+   * A construction that passes another parameter by keyword and a keyword the initializer's {@code
+   * **kwargs} takes binds the parameter it leaves out to its default.
+   */
+  @Test
+  public void testDefaultWithKeywords()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(DEFAULT_FIXTURE, "consume_keywords", 1, 1, Map.of(2, Set.of(TENSOR_5_FLOAT32)));
+  }
 }
