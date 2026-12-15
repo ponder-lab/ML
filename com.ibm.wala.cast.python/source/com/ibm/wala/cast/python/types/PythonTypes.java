@@ -148,6 +148,14 @@ public class PythonTypes extends AstTypeReference {
       TypeReference.findOrCreate(pythonLoader, TypeName.findOrCreate("Ltuple"));
 
   /**
+   * Python's {@code slice} class, the key a store into a slice, {@code x[i:j] = v}, passes to the
+   * subscripted object (wala/ML#1130). It is not the type of the slice builtin, {@link
+   * #SLICE_BUILTIN}, whose calls a slice read lowers to.
+   */
+  public static final TypeReference slice =
+      TypeReference.findOrCreate(pythonLoader, TypeName.findOrCreate("Lslice"));
+
+  /**
    * Python's {@code int}. A value of this type whose value is not a literal points to one
    * type-level instance key (<a href="https://github.com/wala/ML/issues/1148">wala/ML#1148</a>).
    */

@@ -817,6 +817,8 @@ public abstract class PythonLoader extends CAstAbstractModuleLoader {
       new PythonCoreClass(PythonTypes.dict.getName(), PythonTypes.object.getName(), this, null);
   final PythonCoreClass tuple =
       new PythonCoreClass(PythonTypes.tuple.getName(), PythonTypes.object.getName(), this, null);
+  final PythonCoreClass slice =
+      new PythonCoreClass(PythonTypes.slice.getName(), PythonTypes.object.getName(), this, null);
   final PythonCoreClass string =
       new PythonCoreClass(PythonTypes.string.getName(), PythonTypes.object.getName(), this, null);
   final PythonCoreClass intClass =

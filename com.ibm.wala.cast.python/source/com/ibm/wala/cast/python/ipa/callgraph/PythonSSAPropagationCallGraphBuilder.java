@@ -3590,8 +3590,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
 
     @Override
     public void visitPropertyWrite(AstPropertyWrite instruction) {
-      if (!processStarredElement(instruction) && !processPairedWrite(instruction))
-        super.visitPropertyWrite(instruction);
+      if (!processStarredElement(instruction)
+          && !processPairedWrite(instruction)
+          && !processSliceStore(instruction)) super.visitPropertyWrite(instruction);
     }
 
     /**
@@ -3651,6 +3652,68 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
           || !(symtab.getConstantValue(member) instanceof Number number)
           || number.doubleValue() != index) return -1;
       return read.getObjectRef();
+    }
+
+    /**
+     * Stores a value into a slice, {@code x[i:j] = v} or {@code x[i, j:k] = v} (wala/ML#1130),
+     * whose key is a slice object, or a tuple holding one, that the parser allocates in the same
+     * body. A list the object may be takes the value's elements, as Python's slice assignment does,
+     * through a {@link SliceStoreOperator}; a list takes no tuple, so a tuple key adds nothing to
+     * one. Any other object takes nothing: the ordinary write would store the value under the key's
+     * type, which no reader of an array's elements consults, which a later subscript by a key of
+     * that type would read as its element, and which a list's iteration would read as one element.
+     * A tuple holding a slice is no dict's key, since a slice cannot be hashed.
+     *
+     * @param instruction The property write.
+     * @return {@code true} iff the write is a store into a slice and has been handled.
+     */
+    private boolean processSliceStore(AstPropertyWrite instruction) {
+      int member = instruction.getMemberRef();
+      if (isAllocated(member, PythonTypes.tuple)) return holdsSlice(member);
+      if (!isAllocated(member, PythonTypes.slice)) return false;
+      SymbolTable symtab = ir.getSymbolTable();
+      int valueVn = instruction.getValue();
+      PointerKey valueKey = getPointerKeyForLocal(valueVn);
+      InstanceKey[] values =
+          contentsAreInvariant(symtab, du, valueVn) || system.isImplicit(valueKey)
+              ? getInvariantContents(symtab, du, node, valueVn)
+              : null;
+      SliceStoreOperator operator =
+          getBuilder().new SliceStoreOperator(valueKey, values, instruction.iIndex());
+      int objectVn = instruction.getObjectRef();
+      PointerKey objectKey = getPointerKeyForLocal(objectVn);
+      if (contentsAreInvariant(symtab, du, objectVn) || system.isImplicit(objectKey))
+        for (InstanceKey object : getInvariantContents(symtab, du, node, objectVn))
+          operator.store(object);
+      else system.newSideEffect(operator, objectKey);
+      return true;
+    }
+
+    /**
+     * Whether an allocation of a type in this body defines a value.
+     *
+     * @param vn The value.
+     * @param type The type.
+     * @return {@code true} iff an allocation of {@code type} defines {@code vn}.
+     */
+    private boolean isAllocated(int vn, TypeReference type) {
+      return du.getDef(vn) instanceof SSANewInstruction allocation
+          && allocation.getConcreteType().equals(type);
+    }
+
+    /**
+     * Whether this body writes a slice object it allocates into a tuple it allocates, as the key of
+     * a store into a subscript of several dimensions is.
+     *
+     * @param tuple The tuple.
+     * @return {@code true} iff a slice object is written into the tuple.
+     */
+    private boolean holdsSlice(int tuple) {
+      for (SSAInstruction instruction : ir.getInstructions())
+        if (instruction instanceof AstPropertyWrite write
+            && write.getObjectRef() == tuple
+            && isAllocated(write.getValue(), PythonTypes.slice)) return true;
+      return false;
     }
 
     /**
@@ -11371,6 +11434,75 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     return cha.resolveField(
         FieldReference.findOrCreate(
             PythonTypes.Root, Atom.findOrCreateUnicodeAtom(name), PythonTypes.Root));
+  }
+
+  /**
+   * The store of a value into a slice of each list a subscripted object may be, {@code l[i:j] = m}
+   * (wala/ML#1130): the value's elements flow into the list's operation contents, as {@link
+   * StarredElementOperator} flows a starred element's, so a value that is no list or tuple is kept
+   * whole. An object that is no list takes nothing.
+   */
+  public final class SliceStoreOperator extends UnaryOperator<PointsToSetVariable> {
+    private final PointerKey value;
+
+    /** The value's keys when its contents are invariant, else {@code null}. */
+    private final InstanceKey[] values;
+
+    private final int pc;
+    private final Set<InstanceKey> stored = HashSetFactory.make();
+
+    private SliceStoreOperator(PointerKey value, InstanceKey[] values, int pc) {
+      this.value = value;
+      this.values = values;
+      this.pc = pc;
+    }
+
+    @Override
+    public byte evaluate(PointsToSetVariable lhs, PointsToSetVariable rhs) {
+      // A side effect: the elements reach the list through the constraints registered here.
+      if (rhs.getValue() != null) rhs.getValue().foreach(i -> store(getSystem().getInstanceKey(i)));
+      return NOT_CHANGED;
+    }
+
+    /**
+     * Registers the store into one object the subscripted value may be.
+     *
+     * @param object The object.
+     */
+    private void store(InstanceKey object) {
+      if (!stored.add(object)) return;
+      IClassHierarchy cha = getClassHierarchy();
+      IClass list = cha.lookupClass(PythonTypes.list);
+      if (list == null || !cha.isSubclassOf(object.concreteType(), list)) return;
+      IField contents = resolveRootField(cha, LIST_OPERATION_CONTENTS_FIELD);
+      if (contents == null) return;
+      AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
+      // Catalogued, as a literal's write of the field is, so a reader of the list's fields reads
+      // the stored elements, at positions it does not know.
+      getSystem()
+          .newConstraint(
+              factory.getPointerKeyForObjectCatalog(object),
+              getInstanceKeyForConstant(PythonTypes.string, LIST_OPERATION_CONTENTS_FIELD));
+      PointerKey target = factory.getPointerKeyForInstanceField(object, contents);
+      StarredElementOperator operator = new StarredElementOperator(target, value, pc);
+      if (values != null) for (InstanceKey v : values) operator.read(v);
+      else getSystem().newSideEffect(operator, value);
+    }
+
+    @Override
+    public int hashCode() {
+      return value.hashCode() * 31 + pc;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof SliceStoreOperator other && value.equals(other.value) && pc == other.pc;
+    }
+
+    @Override
+    public String toString() {
+      return "slice store at " + pc + " of " + value;
+    }
   }
 
   /**
