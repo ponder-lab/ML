@@ -1382,6 +1382,12 @@ public abstract class TensorGenerator implements Cloneable {
                               + describe(instanceFieldIK)
                               + ".");
                   ndarrayValued[fieldIndex] = true;
+                } else if (PythonSSAPropagationCallGraphBuilder.isUnknownValue(innerAsin)) {
+                  // A value the analysis does not see, read from a configuration beside its
+                  // default (wala/ML#1339). A shape position accepts only an integer or `None`, so
+                  // it is one dimension of a size the analysis did not compute: the list's length
+                  // still fixes the rank, and the position reads as unresolved (wala/ML#721).
+                  tensorDimensions.add(UnresolvedDim.INSTANCE);
                 } else {
                   // Nested element of an unrecognized form; the shape's structure isn't statically
                   // resolvable, so return ⊤ rather than aborting (wala/ML#471).
