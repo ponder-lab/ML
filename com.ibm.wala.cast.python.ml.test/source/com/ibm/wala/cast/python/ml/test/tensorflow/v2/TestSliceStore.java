@@ -5,6 +5,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.ibm.wala.cast.ir.ssa.AstLexicalRead;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.ml.client.PythonTensorAnalysisEngine;
 import com.ibm.wala.cast.python.modref.PythonModRef;
@@ -47,6 +48,7 @@ public class TestSliceStore extends AbstractTensorTest {
     Store store = this.store("tf2_test_slice_store.py");
     List<PythonPropertyWrite> writes = store.subscriptWrites();
     assertEquals(writes.toString(), 1, writes.size());
+    assertEquals("No read of the slice builtin.", 0, store.sliceBuiltinReads());
     assertEquals("Lslice", store.allocatedType(writes.get(0).getMemberRef()));
     assertEquals(
         Map.of("start", "1", "step", "null", "stop", "3"),
@@ -60,6 +62,7 @@ public class TestSliceStore extends AbstractTensorTest {
     Store store = this.store("tf2_test_slice_store_extended.py");
     List<PythonPropertyWrite> writes = store.subscriptWrites();
     assertEquals(writes.toString(), 1, writes.size());
+    assertEquals("No read of the slice builtin.", 0, store.sliceBuiltinReads());
     int key = writes.get(0).getMemberRef();
     assertEquals("Ltuple", store.allocatedType(key));
     Map<String, String> dims = store.fields(key);
@@ -73,6 +76,7 @@ public class TestSliceStore extends AbstractTensorTest {
     Store store = this.store("tf2_test_slice_store_list_key.py");
     List<PythonPropertyWrite> writes = store.subscriptWrites();
     assertEquals(writes.toString(), 1, writes.size());
+    assertEquals("No read of the slice builtin.", 0, store.sliceBuiltinReads());
     assertEquals("Llist", store.allocatedType(writes.get(0).getMemberRef()));
   }
 
@@ -87,6 +91,7 @@ public class TestSliceStore extends AbstractTensorTest {
     Map<String, String> bounds = Map.of("start", "1", "step", "null", "stop", "3");
     List<PythonPropertyWrite> writes = store.subscriptWrites();
     assertEquals(writes.toString(), 1, writes.size());
+    assertEquals("No read of the slice builtin.", 0, store.sliceBuiltinReads());
     int key = writes.get(0).getMemberRef();
     assertEquals("Lslice", store.allocatedType(key));
     assertEquals(bounds, store.fields(key));
@@ -135,6 +140,16 @@ public class TestSliceStore extends AbstractTensorTest {
    */
   private record Store(
       PythonSSAPropagationCallGraphBuilder builder, CallGraph cg, CGNode node, IR ir, DefUse du) {
+
+    /** The number of reads of the name of the slice builtin, which a slice read calls. */
+    int sliceBuiltinReads() {
+      int ret = 0;
+      for (SSAInstruction instruction : this.ir.getInstructions())
+        if (instruction instanceof AstLexicalRead read
+            && read.getAccessCount() == 1
+            && read.getAccess(0).variableName().equals("slice")) ret++;
+      return ret;
+    }
 
     /** The writes marked as subscripts, in instruction order. */
     List<PythonPropertyWrite> subscriptWrites() {
