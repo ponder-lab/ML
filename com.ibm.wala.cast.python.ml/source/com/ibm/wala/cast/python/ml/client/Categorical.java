@@ -133,7 +133,7 @@ public class Categorical extends TensorGenerator {
     OrdinalSet<InstanceKey> pts =
         this.getArgumentPointsToSet(
             builder, Parameters.NUM_SAMPLES.getIndex(), Parameters.NUM_SAMPLES.getName());
-    if (pts == null || pts.isEmpty()) return UnresolvedDim.INSTANCE;
+    if (pts == null || pts.isEmpty() || holdsUnknownValue(pts)) return UnresolvedDim.INSTANCE;
     Set<Integer> values = HashSetFactory.make();
     boolean tensor = false;
     for (InstanceKey key : pts) {

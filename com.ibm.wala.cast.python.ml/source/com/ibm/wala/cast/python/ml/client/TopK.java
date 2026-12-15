@@ -218,7 +218,8 @@ public class TopK extends TensorGenerator implements TupleElementProvider {
     if (!kPassed) return 1; // k omitted; defaults to 1.
     OrdinalSet<InstanceKey> kPts =
         this.getArgumentPointsToSet(builder, Parameters.K.getIndex(), Parameters.K.getName());
-    if (kPts == null || kPts.isEmpty()) return null; // k supplied but unresolvable → ⊤.
+    // k supplied but unresolvable, or possibly a value the analysis does not see → ⊤.
+    if (kPts == null || kPts.isEmpty() || holdsUnknownValue(kPts)) return null;
     for (Object value : getConstantValues(kPts, false))
       if (value instanceof Number) return ((Number) value).intValue();
     return null; // k supplied but not a constant int → ⊤.

@@ -227,6 +227,16 @@ public class PythonTypes extends AstTypeReference {
   public static final TypeReference clickDefaultString =
       TypeReference.findOrCreate(pythonLoader, TypeName.findOrCreate("Lclick_default_string"));
 
+  /**
+   * The class of the key that stands for a value the analysis does not see, beside the default of a
+   * {@code pop} or {@code get} on a dictionary the analysis doesn't allocate, such as a parsed
+   * configuration (wala/ML#1339). The value may be of any type, so the class is under {@code Root}
+   * and no fold decides a type or a value from it: a reader that meets it reads the value as
+   * unresolved, beside the default.
+   */
+  public static final TypeReference unknownValue =
+      TypeReference.findOrCreate(pythonLoader, TypeName.findOrCreate("Lunknown_value"));
+
   /** https://docs.python.org/3/library/functions.html#staticmethod. */
   public static final TypeReference STATIC_METHOD =
       TypeReference.findOrCreate(

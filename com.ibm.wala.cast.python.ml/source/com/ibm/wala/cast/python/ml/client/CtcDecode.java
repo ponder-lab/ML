@@ -201,13 +201,14 @@ public class CtcDecode extends TensorGenerator implements TupleElementProvider {
             builder, Parameters.GREEDY.getIndex(), Parameters.GREEDY.getName());
     if (greedy != null
         && !greedy.isEmpty()
+        && !holdsUnknownValue(greedy)
         && getConstantValues(greedy, false).stream().allMatch(Boolean.TRUE::equals))
       return new NumericDim(1);
     if (!this.isPassed(builder, Parameters.TOP_PATHS)) return new NumericDim(1);
     OrdinalSet<InstanceKey> paths =
         this.getArgumentPointsToSet(
             builder, Parameters.TOP_PATHS.getIndex(), Parameters.TOP_PATHS.getName());
-    if (paths != null)
+    if (paths != null && !holdsUnknownValue(paths))
       for (Object value : getConstantValues(paths, false))
         if (value instanceof Number number) return new NumericDim(number.intValue());
     return UnresolvedDim.INSTANCE;

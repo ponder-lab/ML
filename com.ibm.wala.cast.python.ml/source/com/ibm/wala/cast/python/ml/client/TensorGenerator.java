@@ -15055,6 +15055,21 @@ public abstract class TensorGenerator implements Cloneable {
   }
 
   /**
+   * Whether a points-to set holds a key standing for a value the analysis does not see ({@link
+   * PythonSSAPropagationCallGraphBuilder#isUnknownValue}), so that its constants are not all the
+   * values it may take (wala/ML#1339). A reader that skips non-constant keys asks this first.
+   *
+   * @param pts The points-to set, or {@code null}.
+   * @return {@code true} iff it holds such a key.
+   */
+  protected static boolean holdsUnknownValue(OrdinalSet<InstanceKey> pts) {
+    if (pts != null)
+      for (InstanceKey key : pts)
+        if (PythonSSAPropagationCallGraphBuilder.isUnknownValue(key)) return true;
+    return false;
+  }
+
+  /**
    * Returns a set of constant values derived from the given points-to set.
    *
    * @param pts The points-to set to analyze.
