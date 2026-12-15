@@ -1134,6 +1134,9 @@ public abstract class PythonParser<T> extends AbstractParser implements Translat
 
     @Override
     public CAstNode visitAugAssign(AugAssign arg0) throws Exception {
+      if (arg0.getInternalTarget() instanceof Subscript subscript
+          && loweredToSliceCall(subscript.getInternalSlice()))
+        return this.augmentedSliceStore(arg0, subscript);
       return notePosition(
           Ast.makeNode(
               CAstNode.ASSIGN_POST_OP,
@@ -1141,6 +1144,99 @@ public abstract class PythonParser<T> extends AbstractParser implements Translat
               arg0.getInternalValue().accept(this),
               translateOperator(arg0.getInternalOp())),
           arg0);
+    }
+
+    /**
+     * An augmented store into a subscript whose read is a call of the slice builtin, {@code x[i:j]
+     * += v} (wala/ML#1130). Python evaluates the subscripted object and each part of the subscript
+     * once, reads the subscript by calling {@code __getitem__}, applies the operator, and stores
+     * the result by calling {@code __setitem__} with the same key. The object and each part that is
+     * no constant or name are held in temporaries; the read is the slice builtin call a read of the
+     * subscript lowers to, so both reads of {@code x[i:j]} agree; and the store is the one {@link
+     * #sliceStoreTarget} gives.
+     *
+     * @param assignment The augmented assignment.
+     * @param subscript Its target.
+     * @return The lowered assignment.
+     * @throws Exception if a part of the assignment cannot be translated.
+     */
+    private CAstNode augmentedSliceStore(AugAssign assignment, Subscript subscript)
+        throws Exception {
+      java.util.List<CAstNode> block = new ArrayList<>();
+      String object = this.bind(subscript.getInternalValue(), block);
+      slice s = subscript.getInternalSlice();
+      java.util.List<PythonTree> parts = new ArrayList<>();
+      for (PythonTree dim : dimensions(s))
+        if (dim instanceof Slice bounds) {
+          parts.add(bounds.getInternalLower());
+          parts.add(bounds.getInternalUpper());
+          parts.add(bounds.getInternalStep());
+        } else parts.add(dim);
+      for (PythonTree part : parts)
+        if (part != null && !isEvaluatedWithoutEffect(part))
+          boundTemporaries.put(part, this.bind(part, block));
+      try {
+        CAstNode result =
+            Ast.makeNode(
+                CAstNode.BINARY_EXPR,
+                translateOperator(assignment.getInternalOp()),
+                this.sliceRead(subscript, s, Ast.makeNode(CAstNode.VAR, Ast.makeConstant(object))),
+                assignment.getInternalValue().accept(this));
+        block.add(
+            Ast.makeNode(
+                CAstNode.ASSIGN,
+                this.sliceStoreTarget(
+                    subscript, s, Ast.makeNode(CAstNode.VAR, Ast.makeConstant(object))),
+                result));
+      } finally {
+        for (PythonTree part : parts) if (part != null) boundTemporaries.remove(part);
+      }
+      return notePosition(
+          Ast.makeNode(CAstNode.BLOCK_EXPR, block.toArray(new CAstNode[0])), assignment);
+    }
+
+    /**
+     * Evaluates an expression into a new temporary.
+     *
+     * @param expression The expression.
+     * @param block The statements the temporary's declaration is added to.
+     * @return The temporary's name.
+     * @throws Exception if the expression cannot be translated.
+     */
+    private String bind(PythonTree expression, java.util.List<CAstNode> block) throws Exception {
+      String name = temporary("temp ");
+      block.add(
+          Ast.makeNode(
+              CAstNode.DECL_STMT,
+              Ast.makeConstant(new CAstSymbolImpl(name, PythonCAstToIRTranslator.Any)),
+              acceptOrNull(expression)));
+      return name;
+    }
+
+    /**
+     * The dimensions of a subscript that lowers to a call of the slice builtin: the slice itself,
+     * each dimension of an {@link ExtSlice}, or each element of a list literal.
+     *
+     * @param s The subscript's slice, one {@link #loweredToSliceCall} accepts.
+     * @return The dimensions.
+     */
+    private static java.util.List<? extends PythonTree> dimensions(slice s) {
+      if (s instanceof Slice) return java.util.List.of(s);
+      if (s instanceof ExtSlice) return ((ExtSlice) s).getInternalDims();
+      return ((List) s.getChild(0)).getChildren();
+    }
+
+    /**
+     * Whether evaluating an expression again gives the same value and has no effect: a literal, or
+     * a name.
+     *
+     * @param expression The expression.
+     * @return {@code true} iff it may be evaluated twice.
+     */
+    private static boolean isEvaluatedWithoutEffect(PythonTree expression) {
+      PythonTree e =
+          expression instanceof Index ? ((Index) expression).getInternalValue() : expression;
+      return e instanceof Num || e instanceof Str || e instanceof Name || e instanceof NameConstant;
     }
 
     @Override
@@ -3074,8 +3170,17 @@ public abstract class PythonParser<T> extends AbstractParser implements Translat
     }
 
     private CAstNode acceptOrNull(PythonTree x) throws Exception {
+      if (x != null && boundTemporaries.containsKey(x))
+        return Ast.makeNode(CAstNode.VAR, Ast.makeConstant(boundTemporaries.get(x)));
       return (x == null) ? Ast.makeNode(CAstNode.EMPTY) : notePosition(x.accept(this), x);
     }
+
+    /**
+     * The temporaries holding the parts of an augmented store's subscript, by the part, while the
+     * store is lowered ({@link #augmentedSliceStore}), so its read and its store read each part
+     * Python evaluates once from one temporary.
+     */
+    private final Map<PythonTree, String> boundTemporaries = new IdentityHashMap<>();
 
     @Override
     public CAstNode visitSlice(Slice arg0) throws Exception {
@@ -3384,72 +3489,72 @@ public abstract class PythonParser<T> extends AbstractParser implements Translat
     @Override
     public CAstNode visitSubscript(Subscript arg0) throws Exception {
       slice s = arg0.getInternalSlice();
-      if (isStore(arg0.getInternalCtx()) && loweredToSliceCall(s))
-        return this.sliceStoreTarget(arg0, s);
-      if (s instanceof Index) {
-        if (s.getChildren().size() == 1 && s.getChild(0) instanceof List) {
-          List l = (List) s.getChild(0);
-          CAstNode[] cs = new CAstNode[l.getChildCount() + 3];
-          cs[0] = Ast.makeNode(CAstNode.VAR, Ast.makeConstant("slice"));
-          cs[1] = Ast.makeNode(CAstNode.EMPTY);
-          cs[2] = acceptOrNull(arg0.getInternalValue());
-          for (int i = 0; i < l.getChildCount(); i++) {
-            cs[i + 3] = l.getChild(i).accept(this);
-          }
-          return notePosition(Ast.makeNode(CAstNode.CALL, cs), arg0);
-        } else {
-          // The third child marks the reference as a subscript, which an attribute's otherwise
-          // identical reference lacks (wala/ML#1100).
-          return notePosition(
-              Ast.makeNode(
-                  CAstNode.OBJECT_REF,
-                  acceptOrNull(arg0.getInternalValue()),
-                  acceptOrNull(s),
-                  Ast.makeConstant(PythonCAstToIRTranslator.SUBSCRIPT_MARKER)),
-              1,
-              arg0,
-              s);
-        }
-      } else if (s instanceof Slice) {
+      if (loweredToSliceCall(s)) {
+        CAstNode receiver = acceptOrNull(arg0.getInternalValue());
+        return isStore(arg0.getInternalCtx())
+            ? this.sliceStoreTarget(arg0, s, receiver)
+            : this.sliceRead(arg0, s, receiver);
+      }
+      if (s instanceof Index)
+        // The third child marks the reference as a subscript, which an attribute's otherwise
+        // identical reference lacks (wala/ML#1100).
+        return notePosition(
+            Ast.makeNode(
+                CAstNode.OBJECT_REF,
+                acceptOrNull(arg0.getInternalValue()),
+                acceptOrNull(s),
+                Ast.makeConstant(PythonCAstToIRTranslator.SUBSCRIPT_MARKER)),
+            1,
+            arg0,
+            s);
+      return acceptOrNull(arg0.getInternalValue());
+    }
+
+    /**
+     * The read of a subscript that lowers to a call of the slice builtin, {@code slice(x, ...)}: a
+     * slice, {@code x[i:j:k]}, passes its three bounds; a subscript by a list literal, {@code x[[i,
+     * j]]}, passes the list's elements; and a subscript of several dimensions, {@code x[i, j:k]},
+     * passes each dimension, a {@code :} one as a {@code slice(i, j, k)} object.
+     *
+     * @param subscript The subscript.
+     * @param s Its slice, one {@link #loweredToSliceCall} accepts.
+     * @param receiver The subscripted object.
+     * @return The call.
+     * @throws Exception if a part of the subscript cannot be translated.
+     */
+    private CAstNode sliceRead(Subscript subscript, slice s, CAstNode receiver) throws Exception {
+      if (s instanceof Slice) {
         Slice S = (Slice) s;
         return notePosition(
             Ast.makeNode(
                 CAstNode.CALL,
                 Ast.makeNode(CAstNode.VAR, Ast.makeConstant("slice")),
                 Ast.makeNode(CAstNode.EMPTY),
-                acceptOrNull(arg0.getInternalValue()),
+                receiver,
                 acceptOrNull(S.getInternalLower()),
                 acceptOrNull(S.getInternalUpper()),
                 acceptOrNull(S.getInternalStep())),
-            arg0);
-      } else if (s instanceof ExtSlice) {
-        // Build a tuple-valued subscript matching the Index-with-List case above so
-        // downstream analyses (e.g., `NdarraySubscriptOperation`'s ellipsis/newaxis
-        // classification) see `x[d0, d1, ...]` as a single `slice(value, d0, d1, ...)` CALL
-        // whose member-ref allocation is a tuple. The previous chained-OBJECT_REF emission
-        // flattened `x[..., tf.newaxis]` into two sequential attribute accesses, hiding the
-        // tuple structure and breaking tuple-shape detection for any subscript routed through
-        // this branch. Python's AST uses `ExtSlice` for multi-element subscripts where at
-        // least one element isn't a pure-constant list literal (e.g., an attribute access
-        // like `tf.newaxis`); semantically it's still a tuple subscript and this restores
-        // that representation. Matches the precedent established for the pure-constant
-        // tuple case.
-        ExtSlice extSlice = (ExtSlice) s;
-        int numDims = extSlice.getInternalDims().size();
-        CAstNode[] cs = new CAstNode[numDims + 3];
-        cs[0] = Ast.makeNode(CAstNode.VAR, Ast.makeConstant("slice"));
-        cs[1] = Ast.makeNode(CAstNode.EMPTY);
-        cs[2] = acceptOrNull(arg0.getInternalValue());
-        int i = 0;
-        for (slice d : extSlice.getInternalDims()) {
-          cs[i + 3] = d.accept(this);
-          i++;
-        }
-        return notePosition(Ast.makeNode(CAstNode.CALL, cs), arg0);
-
-      } else {
-        return acceptOrNull(arg0.getInternalValue());
+            subscript);
       }
+      // A list literal's elements, or, for `ExtSlice`, each dimension: a tuple-valued subscript
+      // matching the list case, so downstream analyses (e.g., `NdarraySubscriptOperation`'s
+      // ellipsis/newaxis classification) see `x[d0, d1, ...]` as a single `slice(value, d0, d1,
+      // ...)` CALL whose member-ref allocation is a tuple. The previous chained-OBJECT_REF emission
+      // flattened `x[..., tf.newaxis]` into two sequential attribute accesses, hiding the tuple
+      // structure and breaking tuple-shape detection for any subscript routed through this branch.
+      // Python's AST uses `ExtSlice` for multi-element subscripts where at least one element isn't
+      // a pure-constant list literal (e.g., an attribute access like `tf.newaxis`); semantically
+      // it's still a tuple subscript and this restores that representation.
+      java.util.List<? extends PythonTree> dims =
+          s instanceof ExtSlice
+              ? ((ExtSlice) s).getInternalDims()
+              : ((List) s.getChild(0)).getChildren();
+      CAstNode[] cs = new CAstNode[dims.size() + 3];
+      cs[0] = Ast.makeNode(CAstNode.VAR, Ast.makeConstant("slice"));
+      cs[1] = Ast.makeNode(CAstNode.EMPTY);
+      cs[2] = receiver;
+      for (int i = 0; i < dims.size(); i++) cs[i + 3] = acceptOrNull(dims.get(i));
+      return notePosition(Ast.makeNode(CAstNode.CALL, cs), subscript);
     }
 
     /**
@@ -3482,15 +3587,17 @@ public abstract class PythonParser<T> extends AbstractParser implements Translat
      * passes to its {@code __setitem__}, the slice object {@code slice(i, j, None)}, a tuple of the
      * dimensions, or the list, so the store lowers to a property write marked as a subscript, as a
      * store by an index does (wala/ML#1130). The store used to lower to the read's call with the
-     * value as one more argument, which wrote nothing. An augmented store, {@code x[i:j] += v},
-     * reads the subscript, applies the operator, and stores the result.
+     * value as one more argument, which wrote nothing. An augmented store is lowered by {@link
+     * #visitAugAssign}.
      *
      * @param subscript The subscript.
      * @param s Its slice, one {@link #loweredToSliceCall} accepts.
+     * @param receiver The subscripted object.
      * @return The target.
      * @throws Exception if a part of the subscript cannot be translated.
      */
-    private CAstNode sliceStoreTarget(Subscript subscript, slice s) throws Exception {
+    private CAstNode sliceStoreTarget(Subscript subscript, slice s, CAstNode receiver)
+        throws Exception {
       CAstNode key;
       if (s instanceof Slice) key = this.sliceObject((Slice) s);
       else if (s instanceof Index) key = s.getChild(0).accept(this);
@@ -3502,14 +3609,14 @@ public abstract class PythonParser<T> extends AbstractParser implements Translat
         for (int j = 0; j < dims.size(); j++) {
           slice dim = dims.get(j);
           elts[i++] = Ast.makeConstant(j);
-          elts[i++] = dim instanceof Slice ? this.sliceObject((Slice) dim) : dim.accept(this);
+          elts[i++] = dim instanceof Slice ? this.sliceObject((Slice) dim) : acceptOrNull(dim);
         }
         key = Ast.makeNode(CAstNode.OBJECT_LITERAL, elts);
       }
       return notePosition(
           Ast.makeNode(
               CAstNode.OBJECT_REF,
-              acceptOrNull(subscript.getInternalValue()),
+              receiver,
               key,
               Ast.makeConstant(PythonCAstToIRTranslator.SUBSCRIPT_MARKER)),
           1,
@@ -3550,7 +3657,7 @@ public abstract class PythonParser<T> extends AbstractParser implements Translat
      * @throws Exception if the bound cannot be translated.
      */
     private CAstNode boundOrNone(PythonTree bound) throws Exception {
-      return bound == null ? Ast.makeConstant(null) : notePosition(bound.accept(this), bound);
+      return bound == null ? Ast.makeConstant(null) : acceptOrNull(bound);
     }
 
     @Override

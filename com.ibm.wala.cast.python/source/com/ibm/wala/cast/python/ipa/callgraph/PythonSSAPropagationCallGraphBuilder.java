@@ -3662,7 +3662,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
      * one. Any other object takes nothing: the ordinary write would store the value under the key's
      * type, which no reader of an array's elements consults, which a later subscript by a key of
      * that type would read as its element, and which a list's iteration would read as one element.
-     * A tuple holding a slice is no dict's key, since a slice cannot be hashed.
+     * A dict takes nothing either: before Python 3.12 a slice cannot be hashed, so no dict takes
+     * such a key, and from 3.12 on a dict keyed by a slice is deliberately not modeled.
      *
      * @param instruction The property write.
      * @return {@code true} iff the write is a store into a slice and has been handled.

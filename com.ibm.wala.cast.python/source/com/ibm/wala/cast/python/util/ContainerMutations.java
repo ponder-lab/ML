@@ -350,10 +350,10 @@ public record ContainerMutations(
    *   <li>the receiver of a read of a repositioning method ({@link #REPOSITIONING_LIST_METHODS}),
    *       or an argument of a call of such a read, as in {@code list.append(l, x)};
    *   <li>the object of a store at a member that is not a constant index or name, such as {@code
-   *       l[i] = x}, or the slice object of a slice assignment, {@code l[i:j] = m} (wala/ML#1130).
-   *       When the same body also stores the value in the object's append contents, as a
-   *       comprehension's body does, the store adds no element the analysis does not see, so it
-   *       opens only a dict;
+   *       l[i] = x}, or a slice assignment, {@code l[i:j] = m}, whose member is a slice object
+   *       (wala/ML#1130). When the same body also stores the value in the object's append contents,
+   *       as a comprehension's body does, the store adds no element the analysis does not see, so
+   *       it opens only a dict;
    *   <li>the object of a call of the slice builtin that is no slice read ({@link #isSliceRead}), a
    *       subscript by a tuple, {@code x[i, j:k]}, which no list takes;
    *   <li>the left operand of a {@code +}, {@code *} or {@code |}, which {@code l += m}, {@code l
