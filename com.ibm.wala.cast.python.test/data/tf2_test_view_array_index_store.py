@@ -1,4 +1,4 @@
-# Test: A store into an array read by an array of indices, advanced indexing, a copy, does not write the array (wala/ML#1491).
+# Test: A store into an array read by an array of indices, advanced indexing, a copy, does not write the array (wala/ML#1491, wala/ML#1493).
 import numpy as np
 
 

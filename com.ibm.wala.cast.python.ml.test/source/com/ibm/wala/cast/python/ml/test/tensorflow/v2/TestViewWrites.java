@@ -95,25 +95,44 @@ public class TestViewWrites extends AbstractTensorTest {
   }
 
   /**
-   * A store into an array read by an array of indices, a copy, writes no more than the copy, but
-   * the index's type is the one a rank-0 index has, so the read is taken for a view.
+   * A store into an array read by an array of indices of rank one, a copy, does not write the array
+   * (wala/ML#1493).
    */
-  // TODO: Expect no modification once an index array is told from a rank-0 index
-  // (https://github.com/wala/ML/issues/1493).
   @Test
   public void testArrayIndexStore() throws ClassHierarchyException, CancelException, IOException {
-    assertTrue(this.modifiesArgument("tf2_test_view_array_index_store.py"));
+    assertFalse(this.modifiesArgument("tf2_test_view_array_index_store.py"));
   }
 
   /**
-   * A store into an array read by a boolean mask, a copy, writes no more than the copy, but the
-   * mask's type is the one a rank-0 index has, so the read is taken for a view.
+   * A store into an array read by a boolean mask, which has the array's rank, a copy, does not
+   * write the array (wala/ML#1493).
    */
-  // TODO: Expect no modification once a mask is told from a rank-0 index
-  // (https://github.com/wala/ML/issues/1493).
   @Test
   public void testMaskStore() throws ClassHierarchyException, CancelException, IOException {
-    assertTrue(this.modifiesArgument("tf2_test_view_mask_store.py"));
+    assertFalse(this.modifiesArgument("tf2_test_view_mask_store.py"));
+  }
+
+  /**
+   * A store into an array read by an index whose rank the analysis cannot resolve is taken for a
+   * store into the array, since the index may be one that selects a row (wala/ML#1493).
+   */
+  @Test
+  public void testUnresolvedIndexStore()
+      throws ClassHierarchyException, CancelException, IOException {
+    assertTrue(this.modifiesArgument("tf2_test_view_unresolved_index_store.py"));
+  }
+
+  /** A store into an array by an array of indices, {@code a[idx] = v}, writes the array. */
+  @Test
+  public void testArrayIndexDirectStore()
+      throws ClassHierarchyException, CancelException, IOException {
+    assertTrue(this.modifiesArgument("tf2_test_view_array_index_direct_store.py"));
+  }
+
+  /** A store into an array by a boolean mask, {@code a[mask] = v}, writes the array. */
+  @Test
+  public void testMaskDirectStore() throws ClassHierarchyException, CancelException, IOException {
+    assertTrue(this.modifiesArgument("tf2_test_view_mask_direct_store.py"));
   }
 
   /** A store into the result of arithmetic over an array, a new array, does not. */
@@ -138,6 +157,8 @@ public class TestViewWrites extends AbstractTensorTest {
         makeEngine(PythonTensorAnalysisEngine.DEFAULT_TARGETED_CFA_DEPTH, emptyList(), file);
     PythonSSAPropagationCallGraphBuilder builder = engine.defaultCallGraphBuilder();
     CallGraph cg = builder.makeCallGraph(builder.getOptions());
+    // The engine retracts the bases of the reads it proves copies (wala/ML#1493).
+    engine.performAnalysis(builder);
     PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
     String signature = "script " + file + ".store.do()LRoot;";
     for (CGNode node : cg) {
