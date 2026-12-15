@@ -795,6 +795,41 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   }
 
   /**
+   * The views read by an index held in a value, each with the node and value number of that index,
+   * which may prove to be an array of indices or a mask, whose read copies (wala/ML#1493); see
+   * {@link #retractViewBases}.
+   */
+  private final Map<InstanceKey, Set<Pair<CGNode, Integer>>> viewIndices = HashMapFactory.make();
+
+  /**
+   * The views read by an index held in a value, each with the node and value number of the index. A
+   * client that proves every such index of a view to be an array of indices of rank one or more, or
+   * a mask, whose read copies, may retract the view's bases (wala/ML#1493).
+   *
+   * @return The views and their indices, unmodifiable.
+   */
+  public Map<InstanceKey, Set<Pair<CGNode, Integer>>> getViewIndices() {
+    return Collections.unmodifiableMap(viewIndices);
+  }
+
+  /**
+   * Retracts a view's bases, once its client has proven that it is no view but a copy, as a read by
+   * an array of indices or a mask is (wala/ML#1493). The bases are read only by a mod-ref query, so
+   * the retraction changes nothing else the analysis computed. It must precede the freezing of the
+   * points-to sets.
+   *
+   * @param view The view.
+   */
+  public void retractViewBases(InstanceKey view) {
+    IField field = resolveRootField(getClassHierarchy(), VIEW_BASE_FIELD);
+    if (field == null) return;
+    PointerKey key =
+        ((AstPointerKeyFactory) getPointerKeyFactory()).getPointerKeyForInstanceField(view, field);
+    if (getSystem().isImplicit(key)) return;
+    getSystem().findOrCreatePointsToSet(key).removeAll();
+  }
+
+  /**
    * Records a view's base, when the base is of a {@linkplain #setViewTypes view type}.
    *
    * @param view The view, an element read or a slice of {@code base}.
@@ -3627,8 +3662,18 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       // An element and a slice by basic indexing share the array's storage; a read by a list of
       // indices copies (wala/ML#1491).
       boolean view = !isListLiteral(du, member);
+      // An index held in a value may be an array of indices or a mask, which copies; the engine
+      // retracts such a view once it proves the index has a rank of at least one (wala/ML#1493).
+      int index =
+          view
+                  && !isLoopVariable(read.getDef())
+                  && !symtab.isConstant(member)
+                  && !(du.getDef(member) instanceof SSANewInstruction)
+              ? member
+              : -1;
       ArrayOperationOperator operator =
-          getBuilder().new ArrayOperationOperator(node, read.iIndex(), resultKey, types, view);
+          getBuilder()
+          .new ArrayOperationOperator(node, read.iIndex(), resultKey, types, view, index);
       PointerKey key = getPointerKeyForLocal(object);
       if (contentsAreInvariant(symtab, du, object) || system.isImplicit(key))
         for (InstanceKey ik : getInvariantContents(symtab, du, node, object))
@@ -10440,26 +10485,36 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     /** Whether each result is a view of the operand it comes from; see {@link #VIEW_BASE_FIELD}. */
     private final boolean views;
 
+    /**
+     * The value number of the index a view is read by, in {@link #node}, when it is held in a value
+     * the view may be retracted for (wala/ML#1493), else {@code -1}.
+     */
+    private final int index;
+
     private ArrayOperationOperator(
         CGNode node, int pc, PointerKey resultKey, Map<TypeReference, TypeReference> types) {
-      this(node, pc, resultKey, types, false);
+      this(node, pc, resultKey, types, false, -1);
     }
 
     /**
      * @param views Whether each result is a view of the operand it comes from, as an element read
      *     off an array is (wala/ML#1491).
+     * @param index The value number of the index a view is read by, when it is held in a value,
+     *     else {@code -1}.
      */
     private ArrayOperationOperator(
         CGNode node,
         int pc,
         PointerKey resultKey,
         Map<TypeReference, TypeReference> types,
-        boolean views) {
+        boolean views,
+        int index) {
       this.node = node;
       this.pc = pc;
       this.resultKey = resultKey;
       this.types = types;
       this.views = views;
+      this.index = index;
     }
 
     @Override
@@ -10482,7 +10537,10 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       if (fresh == null) return;
       getSystem().newConstraint(resultKey, fresh);
       attachArrayAttributes(node, pc, fresh);
-      if (views) recordViewBase(fresh, key);
+      if (!views) return;
+      recordViewBase(fresh, key);
+      if (index > 0)
+        viewIndices.computeIfAbsent(fresh, k -> HashSetFactory.make()).add(Pair.make(node, index));
     }
 
     @Override
@@ -10499,7 +10557,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
           && pc == other.pc
           && resultKey.equals(other.resultKey)
           && types.equals(other.types)
-          && views == other.views;
+          && views == other.views
+          && index == other.index;
     }
 
     @Override
