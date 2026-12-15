@@ -97,16 +97,21 @@ public class TestTfLiteInterpreter extends AbstractTensorTest {
   }
 
   /**
-   * A store by index into a row of the array {@code tensor(index)()} returns writes the row the
-   * subscript allocates, in the function that stores, and not the interpreter's tensors.
+   * A store by index into a row of the array {@code tensor(index)()} returns writes the
+   * interpreter's tensors, whose memory the row shares (wala/ML#1491).
    */
-  // TODO: Expect TENSORS once a write into an array's element writes the array
-  // (https://github.com/wala/ML/issues/1491).
   @Test
   public void testViewRowStore() throws ClassHierarchyException, CancelException, IOException {
-    Set<String> modified =
-        this.modifiedOutside("tf2_test_tflite_view_row_store.py", "set_input_row");
-    assertFalse(modified.toString(), modified.contains(TENSORS));
+    this.assertModifies("tf2_test_tflite_view_row_store.py", "set_input_row", TENSORS);
+  }
+
+  /**
+   * A store into a slice of a row of the array {@code tensor(index)()} returns, {@code buffer[:, :]
+   * = image}, writes the interpreter's tensors (wala/ML#1489).
+   */
+  @Test
+  public void testSetInputTensor() throws ClassHierarchyException, CancelException, IOException {
+    this.assertModifies("tf2_test_tflite_set_input.py", "set_input_tensor", TENSORS);
   }
 
   /** {@code get_tensor(index)} reads the interpreter's tensors without changing them. */

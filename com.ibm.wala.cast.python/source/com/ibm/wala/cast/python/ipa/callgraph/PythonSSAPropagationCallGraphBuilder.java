@@ -171,6 +171,14 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   public static final String LIST_OPERATION_CONTENTS_FIELD = "__list_operation_contents__";
 
   /**
+   * The synthetic field of a view, an object an element read or a slice of a {@linkplain
+   * #setViewTypes view type} allocates, holding the object it is read off, its base, whose storage
+   * it shares (wala/ML#1491). A store into the view is a store into its base, which a mod-ref query
+   * reads off this field.
+   */
+  public static final String VIEW_BASE_FIELD = "__view_base__";
+
+  /**
    * The synthetic field of a list holding the values stored into it at an index the analysis cannot
    * read, such as {@code xs[i] = v} with {@code i} an {@code int} of unknown value (<a
    * href="https://github.com/wala/ML/issues/1394">wala/ML#1394</a>). Such a store replaces one of
@@ -754,6 +762,88 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    */
   public void setFreshElementTypes(Map<TypeReference, TypeReference> types) {
     this.freshElementTypes = types == null ? Collections.emptyMap() : Map.copyOf(types);
+  }
+
+  /**
+   * The receiver types whose element reads and slices share the receiver's storage, so that a store
+   * into one stores into the receiver (wala/ML#1491); see {@link #VIEW_BASE_FIELD}. Empty by
+   * default, when an element or a slice is a value of its own.
+   */
+  private Set<TypeReference> viewTypes = Collections.emptySet();
+
+  /**
+   * Names the receiver types whose element reads and slices are views of them (wala/ML#1491); see
+   * {@link #viewTypes}.
+   *
+   * @param types The receiver types.
+   */
+  public void setViewTypes(Set<TypeReference> types) {
+    this.viewTypes = types == null ? Collections.emptySet() : Set.copyOf(types);
+  }
+
+  /**
+   * Whether a value is a list literal its body allocates, as a list of indices is.
+   *
+   * @param du The body's def-use.
+   * @param vn The value.
+   * @return {@code true} iff an allocation of a list defines {@code vn}.
+   */
+  private static boolean isListLiteral(DefUse du, int vn) {
+    return vn > 0
+        && du.getDef(vn) instanceof SSANewInstruction allocation
+        && allocation.getConcreteType().equals(PythonTypes.list);
+  }
+
+  /**
+   * The views read by an index held in a value, each with the node and value number of that index,
+   * which may prove to be an array of indices or a mask, whose read copies (wala/ML#1493); see
+   * {@link #retractViewBases}.
+   */
+  private final Map<InstanceKey, Set<Pair<CGNode, Integer>>> viewIndices = HashMapFactory.make();
+
+  /**
+   * The views read by an index held in a value, each with the node and value number of the index. A
+   * client that proves every such index of a view to be an array of indices of rank one or more, or
+   * a mask, whose read copies, may retract the view's bases (wala/ML#1493).
+   *
+   * @return The views and their indices, unmodifiable.
+   */
+  public Map<InstanceKey, Set<Pair<CGNode, Integer>>> getViewIndices() {
+    return Collections.unmodifiableMap(viewIndices);
+  }
+
+  /**
+   * Retracts a view's bases, once its client has proven that it is no view but a copy, as a read by
+   * an array of indices or a mask is (wala/ML#1493). The bases are read only by a mod-ref query, so
+   * the retraction changes nothing else the analysis computed. It must precede the freezing of the
+   * points-to sets.
+   *
+   * @param view The view.
+   */
+  public void retractViewBases(InstanceKey view) {
+    IField field = resolveRootField(getClassHierarchy(), VIEW_BASE_FIELD);
+    if (field == null) return;
+    PointerKey key =
+        ((AstPointerKeyFactory) getPointerKeyFactory()).getPointerKeyForInstanceField(view, field);
+    if (getSystem().isImplicit(key)) return;
+    getSystem().findOrCreatePointsToSet(key).removeAll();
+  }
+
+  /**
+   * Records a view's base, when the base is of a {@linkplain #setViewTypes view type}.
+   *
+   * @param view The view, an element read or a slice of {@code base}.
+   * @param base The object it is read off.
+   */
+  private void recordViewBase(InstanceKey view, InstanceKey base) {
+    if (!viewTypes.contains(base.concreteType().getReference())) return;
+    IField field = resolveRootField(getClassHierarchy(), VIEW_BASE_FIELD);
+    if (field == null) return;
+    getSystem()
+        .newConstraint(
+            ((AstPointerKeyFactory) getPointerKeyFactory())
+                .getPointerKeyForInstanceField(view, field),
+            base);
   }
 
   /**
@@ -3569,8 +3659,21 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       int object = read.getObjectRef();
       if (object <= 0 || symtab.isConstant(object)) return;
       PointerKey resultKey = getPointerKeyForLocal(read.getDef());
+      // An element and a slice by basic indexing share the array's storage; a read by a list of
+      // indices copies (wala/ML#1491).
+      boolean view = !isListLiteral(du, member);
+      // An index held in a value may be an array of indices or a mask, which copies; the engine
+      // retracts such a view once it proves the index has a rank of at least one (wala/ML#1493).
+      int index =
+          view
+                  && !isLoopVariable(read.getDef())
+                  && !symtab.isConstant(member)
+                  && !(du.getDef(member) instanceof SSANewInstruction)
+              ? member
+              : -1;
       ArrayOperationOperator operator =
-          getBuilder().new ArrayOperationOperator(node, read.iIndex(), resultKey, types);
+          getBuilder()
+          .new ArrayOperationOperator(node, read.iIndex(), resultKey, types, view, index);
       PointerKey key = getPointerKeyForLocal(object);
       if (contentsAreInvariant(symtab, du, object) || system.isImplicit(key))
         for (InstanceKey ik : getInvariantContents(symtab, du, node, object))
@@ -4813,7 +4916,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       return;
     }
     PointerKey receiver = getPointerKeyForLocal(caller, call.getUse(1));
-    getSystem().newConstraint(def, new SliceResultOperator(caller, call.iIndex()), receiver);
+    // A read by a list of indices, `x[[i, j]]` or `x[i, [j, k]]`, copies rather than shares the
+    // receiver's storage (wala/ML#1491).
+    boolean view = true;
+    DefUse du = caller.getDU();
+    for (int i = 2; i < call.getNumberOfPositionalParameters(); i++)
+      if (isListLiteral(du, call.getUse(i))) view = false;
+    getSystem().newConstraint(def, new SliceResultOperator(caller, call.iIndex(), view), receiver);
     getSystem().newSideEffect(new SliceResultDemotion(), def);
   }
 
@@ -10373,12 +10482,39 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     private final PointerKey resultKey;
     private final Map<TypeReference, TypeReference> types;
 
+    /** Whether each result is a view of the operand it comes from; see {@link #VIEW_BASE_FIELD}. */
+    private final boolean views;
+
+    /**
+     * The value number of the index a view is read by, in {@link #node}, when it is held in a value
+     * the view may be retracted for (wala/ML#1493), else {@code -1}.
+     */
+    private final int index;
+
     private ArrayOperationOperator(
         CGNode node, int pc, PointerKey resultKey, Map<TypeReference, TypeReference> types) {
+      this(node, pc, resultKey, types, false, -1);
+    }
+
+    /**
+     * @param views Whether each result is a view of the operand it comes from, as an element read
+     *     off an array is (wala/ML#1491).
+     * @param index The value number of the index a view is read by, when it is held in a value,
+     *     else {@code -1}.
+     */
+    private ArrayOperationOperator(
+        CGNode node,
+        int pc,
+        PointerKey resultKey,
+        Map<TypeReference, TypeReference> types,
+        boolean views,
+        int index) {
       this.node = node;
       this.pc = pc;
       this.resultKey = resultKey;
       this.types = types;
+      this.views = views;
+      this.index = index;
     }
 
     @Override
@@ -10401,6 +10537,10 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       if (fresh == null) return;
       getSystem().newConstraint(resultKey, fresh);
       attachArrayAttributes(node, pc, fresh);
+      if (!views) return;
+      recordViewBase(fresh, key);
+      if (index > 0)
+        viewIndices.computeIfAbsent(fresh, k -> HashSetFactory.make()).add(Pair.make(node, index));
     }
 
     @Override
@@ -10416,7 +10556,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
           && node.equals(other.node)
           && pc == other.pc
           && resultKey.equals(other.resultKey)
-          && types.equals(other.types);
+          && types.equals(other.types)
+          && views == other.views
+          && index == other.index;
     }
 
     @Override
@@ -12914,9 +13056,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     private final CGNode caller;
     private final int pc;
 
-    private SliceResultOperator(CGNode caller, int pc) {
+    /** Whether the slice shares its receiver's storage; see {@link #VIEW_BASE_FIELD}. */
+    private final boolean view;
+
+    private SliceResultOperator(CGNode caller, int pc, boolean view) {
       this.caller = caller;
       this.pc = pc;
+      this.view = view;
     }
 
     /** The literal list and tuple keys already sliced, mapped to their slice's key. */
@@ -12941,8 +13087,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
                     type != null
                         ? getInstanceKeyForAllocation(caller, TypedSiteReference.at(pc, type))
                         : null;
-                // The slice is an array of the receiver's kind, with its methods (wala/ML#1009).
-                if (allocation != null) attachArrayAttributes(caller, pc, allocation);
+                // The slice is an array of the receiver's kind, with its methods (wala/ML#1009),
+                // and shares the receiver's storage when the receiver's type says so
+                // (wala/ML#1491).
+                if (allocation != null) {
+                  attachArrayAttributes(caller, pc, allocation);
+                  if (view) recordViewBase(allocation, key);
+                }
                 // A declined allocation (null) falls back to the receiver's own key: the type came
                 // off an existing key, so the class resolves and this is not expected to happen,
                 // but a null inside the solver would take the whole analysis down (the wala/ML#925
