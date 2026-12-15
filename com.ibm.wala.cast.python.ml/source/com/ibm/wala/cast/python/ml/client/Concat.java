@@ -385,6 +385,9 @@ public class Concat extends TensorGenerator {
       // An append-populated list has no numeric catalog; union the dtypes of the values
       // accumulated under the synthetic append-contents field instead (wala/ML#570).
       if (appended) firstElemPts = getAppendedContentsPts(builder, asin);
+      // A list or tuple an operation builds, such as a slice's own container, holds its elements
+      // under its operation contents, with no positions (wala/ML#1487).
+      if (firstElemPts == null) firstElemPts = getOperationContentsPts(builder, asin);
       if (firstElemPts == null) continue;
       // The shape read's twin (wala/ML#961): a None-only element yields no tensor on this axis too,
       // at any position (wala/ML#962), so a dead list is read the same way on both axes.
