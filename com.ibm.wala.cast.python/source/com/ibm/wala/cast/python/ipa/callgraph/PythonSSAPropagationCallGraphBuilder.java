@@ -13038,9 +13038,10 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
 
   /**
    * The assignment from a {@code slice} call's receiver to its result (wala/ML#916): every key
-   * passes through except one of a {@link #freshSliceResultTypes fresh type}, which becomes the
-   * fresh allocation of the type it maps to at the call. Equal for the same call, so the constraint
-   * is idempotent like an assignment.
+   * passes through except a list or a tuple, which becomes a fresh one of the same type at the call
+   * ({@link #sliceOfLiteral}, {@link #sliceOfContainer}), and one of a {@link
+   * #freshSliceResultTypes fresh type}, which becomes the fresh allocation of the type it maps to
+   * at the call. Equal for the same call, so the constraint is idempotent like an assignment.
    *
    * <p>Every key of a fresh type in the receiver's set maps to the ONE allocation of that type at
    * this call, so two distinct tensors reaching the slice through a merge are one object after it.
@@ -13078,6 +13079,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
               i -> {
                 InstanceKey key = getSystem().getInstanceKey(i);
                 InstanceKey slice = sliceOfLiteral(key);
+                if (slice == null) slice = sliceOfContainer(key);
                 if (slice != null) {
                   out.add(getSystem().findOrCreateIndexForInstanceKey(slice));
                   return;
@@ -13118,8 +13120,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
      *
      * @param key A key the sliced object may be.
      * @return The slice's key, or {@code null} when the key is not a list or tuple literal of known
-     *     length, the bounds are not constants, or the step is not one; the caller then aliases the
-     *     receiver as before.
+     *     length, the bounds are not constants, or the step is not one; the caller then slices it
+     *     as a container ({@link #sliceOfContainer}).
      */
     private InstanceKey sliceOfLiteral(InstanceKey key) {
       if (sliced.containsKey(key)) return sliced.get(key);
@@ -13133,6 +13135,60 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       }
       sliced.put(key, slice);
       return slice;
+    }
+
+    /** The list and tuple keys already sliced as containers, mapped to their slice's key. */
+    private final Map<InstanceKey, InstanceKey> containerSlices = HashMapFactory.make();
+
+    /**
+     * The slice of a list or tuple that {@link #sliceOfLiteral} does not slice, as a fresh
+     * collection of the same type allocated at the slice's call holding every element the receiver
+     * may hold in its operation contents, whose positions are not known (wala/ML#1487). A slice of
+     * a list or a tuple is a new one, so the result no longer aliases its receiver: a constant
+     * subscript of the slice reads every element rather than the receiver's element at the same
+     * index, and the receiver keeps its own positions, which a slice result that was the receiver
+     * demoted (wala/ML#1486).
+     *
+     * @param key A key the sliced object may be.
+     * @return The slice's key, or {@code null} when the key is not a list or a tuple, or the
+     *     instance-key factory declines the allocation; the caller then aliases the receiver as
+     *     before.
+     */
+    private InstanceKey sliceOfContainer(InstanceKey key) {
+      if (containerSlices.containsKey(key)) return containerSlices.get(key);
+      InstanceKey slice = null;
+      TypeReference type = key.concreteType().getReference();
+      if (type.equals(PythonTypes.list) || type.equals(PythonTypes.tuple)) {
+        slice = getInstanceKeyForAllocation(caller, TypedSiteReference.at(pc, type));
+        if (slice != null) copyContents(key, slice);
+      }
+      containerSlices.put(key, slice);
+      return slice;
+    }
+
+    /**
+     * Flows every element a list or tuple may hold, its catalogued fields as their names arrive and
+     * its appended and operation contents, into a slice's operation contents.
+     */
+    private void copyContents(InstanceKey from, InstanceKey slice) {
+      AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
+      IClassHierarchy cha = getClassHierarchy();
+      IField contents = resolveRootField(cha, LIST_OPERATION_CONTENTS_FIELD);
+      if (contents == null) return;
+      PointerKey sliceContents = factory.getPointerKeyForInstanceField(slice, contents);
+      for (String name : List.of(LIST_APPEND_CONTENTS_FIELD, LIST_OPERATION_CONTENTS_FIELD)) {
+        IField field = resolveRootField(cha, name);
+        if (field != null)
+          getSystem()
+              .newConstraint(
+                  sliceContents,
+                  assignOperator,
+                  factory.getPointerKeyForInstanceField(from, field));
+      }
+      getSystem()
+          .newSideEffect(
+              new ElementCopyOperator(from, sliceContents, pc),
+              factory.getPointerKeyForObjectCatalog(from));
     }
 
     /**
