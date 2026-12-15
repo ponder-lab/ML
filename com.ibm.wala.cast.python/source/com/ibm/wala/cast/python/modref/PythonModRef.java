@@ -141,6 +141,34 @@ public class PythonModRef extends AstModRef<InstanceKey> {
       this.writeViewBases(instruction);
     }
 
+    /** The field a view holds its base in, once resolved; see {@link #viewBaseField}. */
+    private IField viewBase;
+
+    /** Whether {@link #viewBase} has been resolved. */
+    private boolean viewBaseResolved;
+
+    /**
+     * The field a view holds its base in, {@value
+     * PythonSSAPropagationCallGraphBuilder#VIEW_BASE_FIELD}, resolved once per visitor.
+     *
+     * @return The field, or {@code null} when the class hierarchy has none.
+     */
+    private IField viewBaseField() {
+      if (!this.viewBaseResolved) {
+        this.viewBaseResolved = true;
+        this.viewBase =
+            this.pa
+                .getClassHierarchy()
+                .resolveField(
+                    FieldReference.findOrCreate(
+                        PythonTypes.Root,
+                        Atom.findOrCreateUnicodeAtom(
+                            PythonSSAPropagationCallGraphBuilder.VIEW_BASE_FIELD),
+                        PythonTypes.Root));
+      }
+      return this.viewBase;
+    }
+
     /**
      * Adds the store's locations in each base of a view it stores into (wala/ML#1491): a view, such
      * as an element read off an array, shares its base's storage, which the call-graph builder
@@ -150,15 +178,7 @@ public class PythonModRef extends AstModRef<InstanceKey> {
      * @param instruction The store.
      */
     private void writeViewBases(AstPropertyWrite instruction) {
-      IField base =
-          this.pa
-              .getClassHierarchy()
-              .resolveField(
-                  FieldReference.findOrCreate(
-                      PythonTypes.Root,
-                      Atom.findOrCreateUnicodeAtom(
-                          PythonSSAPropagationCallGraphBuilder.VIEW_BASE_FIELD),
-                      PythonTypes.Root));
+      IField base = this.viewBaseField();
       if (base == null) return;
       PointerKey member = this.h.getPointerKeyForLocal(this.n, instruction.getMemberRef());
       Set<T> seen = HashSetFactory.make();
