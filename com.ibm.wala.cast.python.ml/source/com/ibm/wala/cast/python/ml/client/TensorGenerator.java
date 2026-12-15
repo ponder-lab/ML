@@ -10982,11 +10982,39 @@ public abstract class TensorGenerator implements Cloneable {
    */
   protected static OrdinalSet<InstanceKey> getAppendedContentsPts(
       PropagationCallGraphBuilder builder, AllocationSiteInNode listAsin) {
+    return getContentsPts(
+        builder, listAsin, PythonSSAPropagationCallGraphBuilder.LIST_APPEND_CONTENTS_FIELD);
+  }
+
+  /**
+   * Resolves the points-to set of the synthetic {@code __list_operation_contents__} field on the
+   * given list or tuple allocation: the union of the elements an operation such as a slice or a
+   * concatenation put there without positions (wala/ML#1487). As with {@link
+   * #getAppendedContentsPts}, the result is an unordered value union.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param listAsin The list or tuple allocation whose operation contents to read.
+   * @return The union points-to set of the contents, or {@code null} if the allocation has none.
+   */
+  protected static OrdinalSet<InstanceKey> getOperationContentsPts(
+      PropagationCallGraphBuilder builder, AllocationSiteInNode listAsin) {
+    return getContentsPts(
+        builder, listAsin, PythonSSAPropagationCallGraphBuilder.LIST_OPERATION_CONTENTS_FIELD);
+  }
+
+  /**
+   * Resolves the points-to set of a synthetic contents field on the given allocation.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param listAsin The allocation whose contents to read.
+   * @param field The contents field's name.
+   * @return The field's points-to set, or {@code null} if it is empty.
+   */
+  private static OrdinalSet<InstanceKey> getContentsPts(
+      PropagationCallGraphBuilder builder, AllocationSiteInNode listAsin, String field) {
     FieldReference contentsRef =
         FieldReference.findOrCreate(
-            PythonTypes.Root,
-            findOrCreateAsciiAtom(PythonSSAPropagationCallGraphBuilder.LIST_APPEND_CONTENTS_FIELD),
-            PythonTypes.Root);
+            PythonTypes.Root, findOrCreateAsciiAtom(field), PythonTypes.Root);
     IField f = builder.getClassHierarchy().resolveField(contentsRef);
     if (f == null) return null;
     PointerKey pk = builder.getPointerKeyForInstanceField(listAsin, f);

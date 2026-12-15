@@ -163,4 +163,22 @@ public class TestPositions extends TestJythonCallGraphShape {
   public void testShuffledCopy() throws ClassHierarchyException, CancelException, IOException {
     assertEquals(Set.of("331"), sinkPointees("positions_shuffle_copy.py"));
   }
+
+  /**
+   * A tuple whose length is unknown, a concatenation with a slice, reads its element at position 0
+   * alone after a slice of it, since the slice is a tuple of its own (wala/ML#1487).
+   */
+  @Test
+  public void testSliceHead() throws ClassHierarchyException, CancelException, IOException {
+    assertEquals(Set.of("161"), sinkPointees("positions_slice_head.py"));
+  }
+
+  /**
+   * A constant subscript of a slice of a tuple whose length is unknown reads every element the
+   * tuple holds, never the tuple's element at the same position alone (wala/ML#1487).
+   */
+  @Test
+  public void testSliceElement() throws ClassHierarchyException, CancelException, IOException {
+    assertEquals(Set.of("161", "163"), sinkPointees("positions_slice_element.py"));
+  }
 }
