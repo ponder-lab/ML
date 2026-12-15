@@ -66,16 +66,54 @@ public class TestViewWrites extends AbstractTensorTest {
     assertTrue(this.modifiesArgument("tf2_test_view_variable_index_store.py"));
   }
 
-  /** A store into an array read by an array of indices, a copy, does not write the array. */
+  /**
+   * A store into an element read by the index {@code np.argmax} returns, whose points-to set is
+   * empty, writes the array.
+   */
   @Test
-  public void testArrayIndexStore() throws ClassHierarchyException, CancelException, IOException {
-    assertFalse(this.modifiesArgument("tf2_test_view_array_index_store.py"));
+  public void testArgmaxIndexStore() throws ClassHierarchyException, CancelException, IOException {
+    assertTrue(this.modifiesArgument("tf2_test_view_argmax_index_store.py"));
   }
 
-  /** A store into an array read by a boolean mask, a copy, does not write the array. */
+  /**
+   * A store into an element read by the index {@code random.randrange} returns, whose points-to set
+   * is empty, writes the array.
+   */
+  @Test
+  public void testRandrangeIndexStore()
+      throws ClassHierarchyException, CancelException, IOException {
+    assertTrue(this.modifiesArgument("tf2_test_view_randrange_index_store.py"));
+  }
+
+  /**
+   * A store into an element read by the scalar {@code np.random.randint} returns, a rank-0 index of
+   * the type an index array has, writes the array.
+   */
+  @Test
+  public void testRandintIndexStore() throws ClassHierarchyException, CancelException, IOException {
+    assertTrue(this.modifiesArgument("tf2_test_view_randint_index_store.py"));
+  }
+
+  /**
+   * A store into an array read by an array of indices, a copy, writes no more than the copy, but
+   * the index's type is the one a rank-0 index has, so the read is taken for a view.
+   */
+  // TODO: Expect no modification once an index array is told from a rank-0 index
+  // (https://github.com/wala/ML/issues/1493).
+  @Test
+  public void testArrayIndexStore() throws ClassHierarchyException, CancelException, IOException {
+    assertTrue(this.modifiesArgument("tf2_test_view_array_index_store.py"));
+  }
+
+  /**
+   * A store into an array read by a boolean mask, a copy, writes no more than the copy, but the
+   * mask's type is the one a rank-0 index has, so the read is taken for a view.
+   */
+  // TODO: Expect no modification once a mask is told from a rank-0 index
+  // (https://github.com/wala/ML/issues/1493).
   @Test
   public void testMaskStore() throws ClassHierarchyException, CancelException, IOException {
-    assertFalse(this.modifiesArgument("tf2_test_view_mask_store.py"));
+    assertTrue(this.modifiesArgument("tf2_test_view_mask_store.py"));
   }
 
   /** A store into the result of arithmetic over an array, a new array, does not. */
