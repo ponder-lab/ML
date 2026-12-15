@@ -5170,10 +5170,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
 
   /**
    * Flows the values of one attribute of an object into the field of the same name of a {@code
-   * vars} dictionary, and the name into its catalog once a value arrives. A bound method that a
-   * synthesized constructor stamps on the instance is not one of its attributes, since Python keeps
-   * methods on the class and not in the instance's {@code __dict__}, so it is not copied, and a
-   * field that holds nothing else adds no name. Equal for the same object, field and dictionary.
+   * vars} dictionary, and the name into its catalog once a value arrives. A bound method is taken
+   * for one a synthesized constructor stamps on the instance, which is not one of its attributes,
+   * since Python keeps methods on the class and not in the instance's {@code __dict__}, so it is
+   * not copied, and a field that holds nothing else adds no name. A bound method the program itself
+   * stores on the instance, as {@code self.callback = self.on_done}, is in the {@code __dict__} but
+   * is dropped the same way, since the two cannot be told apart here. Equal for the same object,
+   * field and dictionary.
    */
   private final class VarsAttributeOperator extends UnaryOperator<PointsToSetVariable> {
     private final InstanceKey object;
