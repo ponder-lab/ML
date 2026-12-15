@@ -5,7 +5,7 @@ import numpy as np
 
 
 def store(a):
-    rows = a[np.asarray(json.loads("[0, 1]"))]
+    rows = a[np.array(json.loads("[0, 1]"))]
     rows[0] = 0.0
 
 
