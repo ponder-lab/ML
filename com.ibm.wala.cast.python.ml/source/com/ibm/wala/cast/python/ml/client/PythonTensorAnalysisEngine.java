@@ -6527,6 +6527,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
 
       recordDepthLimitedResults(tt, builder.getClassHierarchy());
       recordShapeAnnotationCandidates(builder);
+      retractCopyViews(builder);
 
       // The wala/ML#753 replay diagnostic runs last, when every demanded query has settled, so
       // its recomputations read only final values and cannot perturb the evaluation order under
@@ -6555,6 +6556,65 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       if (builder instanceof PythonSSAPropagationCallGraphBuilder python) python.freezePointsTo();
       reportAndResetInterpreterUnavailableMisses();
     }
+  }
+
+  /**
+   * Retracts the bases of the element reads that copy (wala/ML#1493). The call-graph builder takes
+   * a read of an array by an index held in a value for a view of the array, since the index may be
+   * an integer, or an integer array of rank zero, either of which selects a row; a store into the
+   * view is then a store into the array (wala/ML#1491). A read by an integer array of rank one or
+   * more, or by a mask, which has the rank of the array it is made from, copies instead. A read is
+   * taken for a copy only on proof: every key its index may be is an array or a tensor, and an
+   * exact read of the index's shapes resolves every one of them to a rank of one or more. An index
+   * whose shape is unknown, partly unknown or empty stays a view.
+   *
+   * @param builder The builder.
+   */
+  private static void retractCopyViews(PropagationCallGraphBuilder builder) {
+    if (!(builder instanceof PythonSSAPropagationCallGraphBuilder python)) return;
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    List<InstanceKey> copies = new ArrayList<>();
+    for (Map.Entry<InstanceKey, Set<Pair<CGNode, Integer>>> view :
+        python.getViewIndices().entrySet()) {
+      boolean copy = true;
+      for (Pair<CGNode, Integer> index : view.getValue()) {
+        OrdinalSet<InstanceKey> keys =
+            pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(index.fst, index.snd));
+        if (!isArrayIndex(builder, index.fst, keys)) {
+          copy = false;
+          break;
+        }
+      }
+      if (copy) copies.add(view.getKey());
+    }
+    for (InstanceKey view : copies) {
+      LOGGER.fine(() -> "Retracting the bases of " + view + ", a copy (wala/ML#1493).");
+      python.retractViewBases(view);
+    }
+  }
+
+  /**
+   * Whether an index is proven an array of rank one or more: every key it may be is an array or a
+   * tensor, and an exact read of its shapes resolves every one of them to a rank of one or more.
+   *
+   * @param builder The builder.
+   * @param node The node of the read.
+   * @param index The index's points-to set.
+   * @return {@code true} iff the read by the index copies.
+   */
+  private static boolean isArrayIndex(
+      PropagationCallGraphBuilder builder, CGNode node, OrdinalSet<InstanceKey> index) {
+    if (index == null || index.isEmpty()) return false;
+    for (InstanceKey key : index) {
+      TypeReference type = key.concreteType().getReference();
+      if (!type.equals(NumpyTypes.NDARRAY_TYPE)
+          && !TensorFlowTypes.KERAS_DATASET_ARRAYS.contains(type)
+          && !type.equals(TensorFlowTypes.TENSOR_TYPE)) return false;
+    }
+    ShapeResult shapes = new IndexShapeReader(node).read(builder, index);
+    if (shapes.hasUnknown() || shapes.members().isEmpty()) return false;
+    for (List<Dimension<?>> shape : shapes.members()) if (shape.isEmpty()) return false;
+    return true;
   }
 
   /**
