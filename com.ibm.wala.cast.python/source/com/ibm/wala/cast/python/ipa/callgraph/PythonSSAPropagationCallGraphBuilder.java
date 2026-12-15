@@ -4882,6 +4882,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       TypeReference targetClass = target.getMethod().getDeclaringClass().getReference();
       if (targetClass.equals(DICT_BUILTIN) || targetClass.equals(ORDERED_DICT_FUNCTION))
         processDictResult(caller, call, constParams);
+      if (targetClass.equals(VARS_BUILTIN)) processVarsResult(caller, call, constParams);
     }
   }
 
@@ -5030,6 +5031,205 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     InstanceKey[] constants = argumentConstants(caller, use, constParams, index);
     if (constants != null) for (InstanceKey key : constants) operator.read(key);
     else getSystem().newSideEffect(operator, getPointerKeyForLocal(caller, use));
+  }
+
+  /** The {@code vars} builtin. */
+  private static final TypeReference VARS_BUILTIN =
+      TypeReference.findOrCreate(
+          PythonTypes.pythonLoader, TypeName.findOrCreate("Lwala/builtin/vars"));
+
+  /**
+   * Supplies the result of a {@code vars(obj)} call (<a
+   * href="https://github.com/wala/ML/issues/1497">wala/ML#1497</a>): a dictionary allocated at the
+   * call that holds <a href="https://docs.python.org/3/library/functions.html#vars">{@code obj}'s
+   * attributes</a>, each under its name, so that {@code **vars(obj)} passes them by name and {@code
+   * vars(obj)[name]} reads one. The attributes are the fields each object the argument may be has
+   * catalogued under a string, the names its attribute writes give it. A call without an argument,
+   * which returns the caller's locals, gets no result, as before.
+   *
+   * @param caller The node containing the call.
+   * @param call The {@code vars} call.
+   * @param constParams The call's constant arguments, indexed by argument, or {@code null}.
+   */
+  private void processVarsResult(
+      CGNode caller, PythonInvokeInstruction call, InstanceKey[][] constParams) {
+    if (!call.hasDef() || call.getNumberOfPositionalParameters() < 2) return;
+    int pc = call.iIndex();
+    InstanceKey dict =
+        getInstanceKeyForAllocation(caller, TypedSiteReference.at(pc, PythonTypes.dict));
+    if (dict == null) return;
+    getSystem().newConstraint(getPointerKeyForLocal(caller, call.getDef()), dict);
+    VarsSourceOperator operator = new VarsSourceOperator(dict);
+    int use = call.getUse(1);
+    InstanceKey[] constants = argumentConstants(caller, use, constParams, 1);
+    if (constants != null) for (InstanceKey key : constants) operator.read(key);
+    else getSystem().newSideEffect(operator, getPointerKeyForLocal(caller, use));
+  }
+
+  /**
+   * Reads the catalog of each object a {@code vars} call's argument may be into the dictionary the
+   * call builds; see {@link #processVarsResult}. Equal for the same dictionary.
+   */
+  private final class VarsSourceOperator extends UnaryOperator<PointsToSetVariable> {
+    private final InstanceKey dict;
+    private final Set<InstanceKey> read = HashSetFactory.make();
+
+    private VarsSourceOperator(InstanceKey dict) {
+      this.dict = dict;
+    }
+
+    @Override
+    public byte evaluate(PointsToSetVariable lhs, PointsToSetVariable rhs) {
+      // A side effect: the attributes reach the dictionary through the constraints registered here.
+      if (rhs.getValue() != null) rhs.getValue().foreach(i -> read(getSystem().getInstanceKey(i)));
+      return NOT_CHANGED;
+    }
+
+    /**
+     * Registers the reads of one object's attributes.
+     *
+     * @param object An object the argument may be.
+     */
+    private void read(InstanceKey object) {
+      if (isNoneConstant(object) || !read.add(object)) return;
+      getSystem()
+          .newSideEffect(
+              new VarsNamesOperator(object, dict),
+              ((AstPointerKeyFactory) getPointerKeyFactory())
+                  .getPointerKeyForObjectCatalog(object));
+    }
+
+    @Override
+    public int hashCode() {
+      return dict.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof VarsSourceOperator other && dict.equals(other.dict);
+    }
+
+    @Override
+    public String toString() {
+      return "vars into " + dict;
+    }
+  }
+
+  /**
+   * Reads each attribute name an object's catalog gains into a {@code vars} dictionary, through
+   * {@link VarsAttributeOperator}. Equal for the same object and dictionary.
+   */
+  private final class VarsNamesOperator extends UnaryOperator<PointsToSetVariable> {
+    private final InstanceKey object;
+    private final InstanceKey dict;
+    private final Set<String> names = HashSetFactory.make();
+
+    private VarsNamesOperator(InstanceKey object, InstanceKey dict) {
+      this.object = object;
+      this.dict = dict;
+    }
+
+    @Override
+    public byte evaluate(PointsToSetVariable lhs, PointsToSetVariable catalog) {
+      if (catalog.getValue() == null) return NOT_CHANGED;
+      catalog
+          .getValue()
+          .foreach(
+              c -> {
+                // An attribute is named by a string; an integer names a container's position.
+                if (!(getSystem().getInstanceKey(c) instanceof ConstantKey<?> name)
+                    || !(name.getValue() instanceof String value)
+                    || !names.add(value)) return;
+                IField field = resolveRootField(getClassHierarchy(), value);
+                if (field == null) return;
+                getSystem()
+                    .newSideEffect(
+                        new VarsAttributeOperator(object, name, field, dict),
+                        getPointerKeyForInstanceField(object, field));
+              });
+      return NOT_CHANGED;
+    }
+
+    @Override
+    public int hashCode() {
+      return object.hashCode() * 31 + dict.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof VarsNamesOperator other
+          && object.equals(other.object)
+          && dict.equals(other.dict);
+    }
+
+    @Override
+    public String toString() {
+      return "attribute names of " + object + " into " + dict;
+    }
+  }
+
+  /**
+   * Flows the values of one attribute of an object into the field of the same name of a {@code
+   * vars} dictionary, and the name into its catalog once a value arrives. A bound method that a
+   * synthesized constructor stamps on the instance is not one of its attributes, since Python keeps
+   * methods on the class and not in the instance's {@code __dict__}, so it is not copied, and a
+   * field that holds nothing else adds no name. Equal for the same object, field and dictionary.
+   */
+  private final class VarsAttributeOperator extends UnaryOperator<PointsToSetVariable> {
+    private final InstanceKey object;
+    private final InstanceKey name;
+    private final IField field;
+    private final InstanceKey dict;
+    private boolean named;
+
+    private VarsAttributeOperator(
+        InstanceKey object, InstanceKey name, IField field, InstanceKey dict) {
+      this.object = object;
+      this.name = name;
+      this.field = field;
+      this.dict = dict;
+    }
+
+    @Override
+    public byte evaluate(PointsToSetVariable lhs, PointsToSetVariable values) {
+      if (values.getValue() == null) return NOT_CHANGED;
+      PointerKey slot = getPointerKeyForInstanceField(dict, field);
+      values
+          .getValue()
+          .foreach(
+              i -> {
+                InstanceKey value = getSystem().getInstanceKey(i);
+                if (value.concreteType() instanceof PythonInstanceMethodTrampoline) return;
+                if (!named) {
+                  named = true;
+                  getSystem()
+                      .newConstraint(
+                          ((AstPointerKeyFactory) getPointerKeyFactory())
+                              .getPointerKeyForObjectCatalog(dict),
+                          name);
+                }
+                getSystem().newConstraint(slot, value);
+              });
+      return NOT_CHANGED;
+    }
+
+    @Override
+    public int hashCode() {
+      return (object.hashCode() * 31 + field.hashCode()) * 31 + dict.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof VarsAttributeOperator other
+          && object.equals(other.object)
+          && field.equals(other.field)
+          && dict.equals(other.dict);
+    }
+
+    @Override
+    public String toString() {
+      return "attribute " + field.getName() + " of " + object + " into " + dict;
+    }
   }
 
   /**
