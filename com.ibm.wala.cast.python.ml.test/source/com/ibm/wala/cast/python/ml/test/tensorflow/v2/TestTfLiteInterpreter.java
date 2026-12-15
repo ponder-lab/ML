@@ -87,16 +87,13 @@ public class TestTfLiteInterpreter extends AbstractTensorTest {
   }
 
   /**
-   * The array {@code tensor(index)()} returns is the interpreter's tensors, which the interpreter's
-   * constructor allocates, outside the function that stores into it. A store into a slice of it
-   * lowers to a call of the {@code slice} builtin, which writes nothing, so it modifies nothing
-   * outside the function.
+   * A store into a slice of the array {@code tensor(index)()} returns writes the interpreter's
+   * tensors, which the interpreter's constructor allocates, outside the function that stores
+   * (wala/ML#1130).
    */
-  // TODO: Expect TENSORS once a slice store is a store (https://github.com/wala/ML/issues/1130).
   @Test
   public void testViewStore() throws ClassHierarchyException, CancelException, IOException {
-    Set<String> modified = this.modifiedOutside("tf2_test_tflite_view_store.py", "fill_input");
-    assertFalse(modified.toString(), modified.contains(TENSORS));
+    this.assertModifies("tf2_test_tflite_view_store.py", "fill_input", TENSORS);
   }
 
   /**
