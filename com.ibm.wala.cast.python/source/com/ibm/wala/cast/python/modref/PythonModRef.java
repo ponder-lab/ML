@@ -5,8 +5,11 @@ import com.ibm.wala.cast.ipa.callgraph.AstHeapModel;
 import com.ibm.wala.cast.ipa.modref.AstModRef;
 import com.ibm.wala.cast.ir.ssa.AstGlobalWrite;
 import com.ibm.wala.cast.ir.ssa.AstPropertyWrite;
+import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.ssa.PythonInstructionVisitor;
+import com.ibm.wala.cast.python.types.PythonTypes;
 import com.ibm.wala.classLoader.IField;
+import com.ibm.wala.core.util.strings.Atom;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.ConstantKey;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceFieldPointerKey;
@@ -15,13 +18,18 @@ import com.ibm.wala.ipa.callgraph.propagation.PointerAnalysis;
 import com.ibm.wala.ipa.callgraph.propagation.PointerKey;
 import com.ibm.wala.ipa.callgraph.propagation.StaticFieldKey;
 import com.ibm.wala.ipa.modref.ExtendedHeapModel;
+import com.ibm.wala.types.FieldReference;
 import com.ibm.wala.util.collections.HashMapFactory;
+import com.ibm.wala.util.collections.HashSetFactory;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class PythonModRef extends AstModRef<InstanceKey> {
 
@@ -127,6 +135,44 @@ public class PythonModRef extends AstModRef<InstanceKey> {
           InstanceKey instanceKey = instanceFieldPointerKey.getInstanceKey();
 
           if (instanceKey instanceof ConstantKey) it.remove();
+        }
+      }
+
+      this.writeViewBases(instruction);
+    }
+
+    /**
+     * Adds the store's locations in each base of a view it stores into (wala/ML#1491): a view, such
+     * as an element read off an array, shares its base's storage, which the call-graph builder
+     * records in the view's {@value PythonSSAPropagationCallGraphBuilder#VIEW_BASE_FIELD} field, so
+     * a store into the view stores into the base, and into the base's own base in turn.
+     *
+     * @param instruction The store.
+     */
+    private void writeViewBases(AstPropertyWrite instruction) {
+      IField base =
+          this.pa
+              .getClassHierarchy()
+              .resolveField(
+                  FieldReference.findOrCreate(
+                      PythonTypes.Root,
+                      Atom.findOrCreateUnicodeAtom(
+                          PythonSSAPropagationCallGraphBuilder.VIEW_BASE_FIELD),
+                      PythonTypes.Root));
+      if (base == null) return;
+      PointerKey member = this.h.getPointerKeyForLocal(this.n, instruction.getMemberRef());
+      Set<T> seen = HashSetFactory.make();
+      Deque<T> work = new ArrayDeque<>();
+      this.pa
+          .getPointsToSet(this.h.getPointerKeyForLocal(this.n, instruction.getObjectRef()))
+          .forEach(work::push);
+      while (!work.isEmpty()) {
+        T view = work.pop();
+        for (T b : this.pa.getPointsToSet(this.h.getPointerKeyForInstanceField(view, base))) {
+          if (!seen.add(b)) continue;
+          work.push(b);
+          for (T key : this.pa.getPointsToSet(member))
+            this.h.getPointerKeysForReflectedFieldWrite(b, key).forEachRemaining(this.result::add);
         }
       }
     }
