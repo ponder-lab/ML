@@ -13,7 +13,6 @@ package com.ibm.wala.cast.python.ipa.callgraph;
 import static com.ibm.wala.cast.python.types.PythonTypes.CALLABLE_METHOD_NAME;
 import static com.ibm.wala.cast.python.types.PythonTypes.CALLABLE_METHOD_NAME_FOR_KERAS_MODELS;
 import static com.ibm.wala.cast.python.types.PythonTypes.DO_METHOD_NAME;
-import static com.ibm.wala.cast.python.types.PythonTypes.INIT_METHOD_NAME;
 import static com.ibm.wala.cast.python.types.PythonTypes.KERAS_CALL_INPUT_NAME;
 import static com.ibm.wala.cast.python.types.PythonTypes.PYTHON_BOOL;
 import static com.ibm.wala.cast.python.types.PythonTypes.PYTHON_FLOAT;
@@ -14264,8 +14263,10 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * <entity>_defaults_<i>} for a Python default, {@code <entity>_click_defaults_<i>} for a {@code
    * @click.option} default (wala/ML#971). A synthesized constructor's trailing formal i mirrors
    * {@code __init__}'s parameter i + 1, and the default globals are written under {@code
-   * __init__}'s entity name, so the lookup follows that mapping (wala/ML#762). Every other target
-   * reads its own entity's global.
+   * __init__}'s entity name, so the lookup follows that mapping (wala/ML#762). That entity is the
+   * {@code __init__} the constructor runs, which for a class that defines none is the one it
+   * inherits, not one named after the constructed class (wala/ML#1496). Every other target reads
+   * its own entity's global.
    *
    * @param target The callee.
    * @param i The zero-based parameter index in the callee's formals.
@@ -14273,12 +14274,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * @return The global's name, without the {@code global } prefix.
    */
   private static String defaultsGlobalName(CGNode target, int i, String infix) {
-    return target.getMethod() instanceof PythonConstructorFunction
-        ? target.getMethod().getDeclaringClass().getName()
-            + "/"
-            + INIT_METHOD_NAME
-            + infix
-            + (i + 1)
+    return target.getMethod() instanceof PythonConstructorFunction constructor
+        ? constructor.getInitName() + infix + (i + 1)
         : target.getMethod().getDeclaringClass().getName() + infix + i;
   }
 

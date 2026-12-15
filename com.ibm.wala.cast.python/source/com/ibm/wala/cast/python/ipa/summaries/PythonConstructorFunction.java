@@ -14,6 +14,7 @@ import com.ibm.wala.cast.python.loader.StarFormalDeclaration;
 import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.ipa.summaries.MethodSummary;
 import com.ibm.wala.types.MethodReference;
+import com.ibm.wala.types.TypeName;
 
 /**
  * The synthesized constructor of a source-defined Python class (see {@code
@@ -54,12 +55,16 @@ public class PythonConstructorFunction extends PythonSummarizedFunction
    */
   private final int keywordsParameter;
 
+  /** The name of the wrapped {@code __init__}'s function class; see {@link #getInitName()}. */
+  private final TypeName initName;
+
   /**
    * Constructs a {@link PythonConstructorFunction}.
    *
    * @param ref The constructor's method reference.
    * @param summary The synthesized constructor body.
    * @param declaringClass The class being constructed.
+   * @param initName The name of the wrapped {@code __init__}'s function class.
    * @param initDefaultParameters The wrapped {@code __init__}'s defaulted-parameter count.
    * @param initTrailingNonDefaultableParameters The wrapped {@code __init__}'s count of trailing
    *     formals that cannot take a positional default.
@@ -70,15 +75,30 @@ public class PythonConstructorFunction extends PythonSummarizedFunction
       MethodReference ref,
       MethodSummary summary,
       IClass declaringClass,
+      TypeName initName,
       int initDefaultParameters,
       int initTrailingNonDefaultableParameters,
       int varargsParameter,
       int keywordsParameter) {
     super(ref, summary, declaringClass);
+    this.initName = initName;
     this.initDefaultParameters = initDefaultParameters;
     this.initTrailingNonDefaultableParameters = initTrailingNonDefaultableParameters;
     this.varargsParameter = varargsParameter;
     this.keywordsParameter = keywordsParameter;
+  }
+
+  /**
+   * The name of the function class of the {@code __init__} this constructor runs: the class's own,
+   * or, for a class that defines none, the one it inherits (wala/ML#1048). The translator writes
+   * that initializer's materialized defaults under this name, so an instantiation that leaves a
+   * parameter unpassed reads its default there, not under the constructed class's name, which holds
+   * none for an inherited initializer (wala/ML#1496).
+   *
+   * @return The name.
+   */
+  public TypeName getInitName() {
+    return this.initName;
   }
 
   /**
