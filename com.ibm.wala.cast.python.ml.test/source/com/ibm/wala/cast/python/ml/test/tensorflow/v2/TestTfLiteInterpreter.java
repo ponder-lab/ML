@@ -105,6 +105,15 @@ public class TestTfLiteInterpreter extends AbstractTensorTest {
     this.assertModifies("tf2_test_tflite_view_row_store.py", "set_input_row", TENSORS);
   }
 
+  /**
+   * A store into a slice of a row of the array {@code tensor(index)()} returns, {@code buffer[:, :]
+   * = image}, writes the interpreter's tensors (wala/ML#1489).
+   */
+  @Test
+  public void testSetInputTensor() throws ClassHierarchyException, CancelException, IOException {
+    this.assertModifies("tf2_test_tflite_set_input.py", "set_input_tensor", TENSORS);
+  }
+
   /** {@code get_tensor(index)} reads the interpreter's tensors without changing them. */
   @Test
   public void testGetTensorModifiesNothing()

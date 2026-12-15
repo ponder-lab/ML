@@ -41,6 +41,17 @@ public class TestViewWrites extends AbstractTensorTest {
     assertTrue(this.modifiesArgument("tf2_test_view_slice_store.py"));
   }
 
+  /**
+   * A store into a slice of an element of an array, {@code row = a[0]; row[1:3] = v}, writes the
+   * array: the store is keyed by a slice object (wala/ML#1130), and the element is a view of the
+   * array.
+   */
+  @Test
+  public void testSliceIntoViewStore()
+      throws ClassHierarchyException, CancelException, IOException {
+    assertTrue(this.modifiesArgument("tf2_test_view_slice_into_view_store.py"));
+  }
+
   /** A store into an element of an element of an array writes the array. */
   @Test
   public void testNestedStore() throws ClassHierarchyException, CancelException, IOException {
