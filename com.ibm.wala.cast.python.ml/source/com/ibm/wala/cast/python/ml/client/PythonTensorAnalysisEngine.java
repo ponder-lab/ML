@@ -1314,6 +1314,12 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
     // So is an ndarray's shape's element, `a.shape[k]` (wala/ML#1159).
     elementTypes.put(NumpyTypes.STATIC_ARRAY_SHAPE, PythonTypes.PYTHON_INT);
     builder.setFreshElementTypes(elementTypes);
+    // An array's element, read by an index, and its slice are views sharing the array's memory, so
+    // a store into one stores into the array (wala/ML#1491).
+    Set<TypeReference> viewTypes = HashSetFactory.make();
+    viewTypes.add(NumpyTypes.NDARRAY_TYPE);
+    viewTypes.addAll(TensorFlowTypes.KERAS_DATASET_ARRAYS);
+    builder.setViewTypes(viewTypes);
     // The `dict` that `tf.data.Dataset.map` hands its function beside the receiver exists only when
     // the receiver's element structure may be a dict, so a map function over a dataset of any other
     // element sees no container (wala/ML#1088).
