@@ -62,6 +62,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.MatchResult;
@@ -1355,6 +1356,40 @@ public abstract class AbstractTensorTest extends TestPythonMLCallGraphShape {
    */
   private static Stream<String> getFunctionSignatures(CallGraph CG) {
     return CG.stream().map(CGNode::getMethod).map(IMethod::getSignature);
+  }
+
+  /**
+   * The values the parameter of a fixture's {@code sink} function may take, under the tensor
+   * engine, whose guard validator the builder consults once solved: a constant's value, or the name
+   * of another key's class. The front end's {@code TestJythonCallGraphShape#sinkPointees} reads the
+   * same, without the validator.
+   *
+   * @param file The fixture.
+   * @return The values, sorted.
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the fixture.
+   */
+  protected Set<String> sinkPointees(String file)
+      throws ClassHierarchyException, CancelException, IOException {
+    PythonTensorAnalysisEngine engine =
+        makeEngine(
+            PythonTensorAnalysisEngine.DEFAULT_TARGETED_CFA_DEPTH,
+            this.getPathFiles(""),
+            new String[] {file});
+    PythonSSAPropagationCallGraphBuilder builder = engine.defaultCallGraphBuilder();
+    CallGraph callGraph = builder.makeCallGraph(builder.getOptions());
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    Set<String> values = new TreeSet<>();
+    for (CGNode node : callGraph)
+      if (node.getMethod().getSignature().contains(".sink.do("))
+        // The parameter is value number 2; value number 1 is the function object.
+        for (InstanceKey key : pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, 2)))
+          values.add(
+              key instanceof ConstantKey<?> constant
+                  ? String.valueOf(constant.getValue())
+                  : key.concreteType().getName().toString());
+    return values;
   }
 
   /**
