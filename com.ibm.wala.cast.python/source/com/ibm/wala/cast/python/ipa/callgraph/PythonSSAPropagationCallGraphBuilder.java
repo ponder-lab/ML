@@ -3625,22 +3625,10 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       if (object <= 0 || symtab.isConstant(object)) return;
       PointerKey resultKey = getPointerKeyForLocal(read.getDef());
       // An element and a slice by basic indexing share the array's storage; a read by a list of
-      // indices copies (wala/ML#1491). An index held in a value is basic once it may be one.
+      // indices copies (wala/ML#1491).
       boolean view = !isListLiteral(du, member);
-      BasicIndexGate gate = null;
-      if (view
-          && !isLoopVariable(read.getDef())
-          && !symtab.isConstant(member)
-          && !(du.getDef(member) instanceof SSANewInstruction)) {
-        gate = getBuilder().new BasicIndexGate();
-        PointerKey indexKey = getPointerKeyForLocal(member);
-        if (contentsAreInvariant(symtab, du, member) || system.isImplicit(indexKey))
-          for (InstanceKey ik : getInvariantContents(symtab, du, node, member)) gate.admit(ik);
-        else system.newSideEffect(gate, indexKey);
-      }
       ArrayOperationOperator operator =
-          getBuilder()
-          .new ArrayOperationOperator(node, read.iIndex(), resultKey, types, view, gate);
+          getBuilder().new ArrayOperationOperator(node, read.iIndex(), resultKey, types, view);
       PointerKey key = getPointerKeyForLocal(object);
       if (contentsAreInvariant(symtab, du, object) || system.isImplicit(key))
         for (InstanceKey ik : getInvariantContents(symtab, du, node, object))
@@ -10438,66 +10426,6 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   }
 
   /**
-   * Whether an element read's index, held in a value, may be a basic index, an integer or another
-   * value that is no array of a {@linkplain #setViewTypes view type} and no list (wala/ML#1491).
-   * Indexing by such an array or list, advanced indexing, copies, so its result is no view. Each
-   * view the read allocates waits here until the index's points-to set holds a basic index, and is
-   * recorded from then on, so the views grow with the points-to set. An index whose points-to set
-   * holds none makes no view.
-   */
-  private final class BasicIndexGate extends UnaryOperator<PointsToSetVariable> {
-    private boolean basic;
-    private final Set<Pair<InstanceKey, InstanceKey>> pending = HashSetFactory.make();
-
-    @Override
-    public byte evaluate(PointsToSetVariable lhs, PointsToSetVariable rhs) {
-      if (!basic && rhs.getValue() != null)
-        rhs.getValue().foreach(i -> admit(getSystem().getInstanceKey(i)));
-      return NOT_CHANGED;
-    }
-
-    /**
-     * Admits a key the index may be, which opens the gate when it may be a basic index.
-     *
-     * @param index The key.
-     */
-    private void admit(InstanceKey index) {
-      if (basic) return;
-      TypeReference type = index.concreteType().getReference();
-      if (viewTypes.contains(type) || type.equals(PythonTypes.list)) return;
-      basic = true;
-      for (Pair<InstanceKey, InstanceKey> view : pending) recordViewBase(view.fst, view.snd);
-      pending.clear();
-    }
-
-    /**
-     * Records a view's base once the gate is open.
-     *
-     * @param view The view.
-     * @param base Its base.
-     */
-    private void record(InstanceKey view, InstanceKey base) {
-      if (basic) recordViewBase(view, base);
-      else pending.add(Pair.make(view, base));
-    }
-
-    @Override
-    public int hashCode() {
-      return System.identityHashCode(this);
-    }
-
-    @Override
-    public boolean equals(Object o) {
-      return this == o;
-    }
-
-    @Override
-    public String toString() {
-      return "basic index gate";
-    }
-  }
-
-  /**
    * The result of a binary operator over an array (wala/ML#1009), attached to an operand: each
    * operand key of a type {@link #freshBinaryOpResultTypes} names yields a fresh key of the mapped
    * type at the operator's instruction index, added to the result's points-to set by an instance
@@ -10512,35 +10440,26 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     /** Whether each result is a view of the operand it comes from; see {@link #VIEW_BASE_FIELD}. */
     private final boolean views;
 
-    /**
-     * The gate a view waits on until its index may be a basic one, or {@code null} when the index
-     * is one, a constant or a literal, so the view is recorded at once.
-     */
-    private final BasicIndexGate gate;
-
     private ArrayOperationOperator(
         CGNode node, int pc, PointerKey resultKey, Map<TypeReference, TypeReference> types) {
-      this(node, pc, resultKey, types, false, null);
+      this(node, pc, resultKey, types, false);
     }
 
     /**
      * @param views Whether each result is a view of the operand it comes from, as an element read
-     *     off an array by a basic index is (wala/ML#1491).
-     * @param gate The gate a view waits on until its index may be a basic one, or {@code null}.
+     *     off an array is (wala/ML#1491).
      */
     private ArrayOperationOperator(
         CGNode node,
         int pc,
         PointerKey resultKey,
         Map<TypeReference, TypeReference> types,
-        boolean views,
-        BasicIndexGate gate) {
+        boolean views) {
       this.node = node;
       this.pc = pc;
       this.resultKey = resultKey;
       this.types = types;
       this.views = views;
-      this.gate = gate;
     }
 
     @Override
@@ -10563,9 +10482,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       if (fresh == null) return;
       getSystem().newConstraint(resultKey, fresh);
       attachArrayAttributes(node, pc, fresh);
-      if (!views) return;
-      if (gate == null) recordViewBase(fresh, key);
-      else gate.record(fresh, key);
+      if (views) recordViewBase(fresh, key);
     }
 
     @Override
@@ -10582,8 +10499,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
           && pc == other.pc
           && resultKey.equals(other.resultKey)
           && types.equals(other.types)
-          && views == other.views
-          && Objects.equals(gate, other.gate);
+          && views == other.views;
     }
 
     @Override
