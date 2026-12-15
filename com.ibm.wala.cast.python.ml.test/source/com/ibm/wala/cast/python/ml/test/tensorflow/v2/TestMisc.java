@@ -2089,4 +2089,43 @@ public class TestMisc extends AbstractTensorTest {
   public void testFireMain() throws Exception {
     test("tf2_test_fire_main.py", "consume", 1, 1, Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
   }
+
+  /**
+   * The arm a flag that {@code fire.Fire} binds selects is reached, though the flag's default does
+   * not select it: the command line may pass the flag, so no guard is decided from its default (<a
+   * href="https://github.com/wala/ML/issues/1498">wala/ML#1498</a>).
+   *
+   * @throws Exception On analysis error.
+   */
+  @Test
+  public void testFireFlagArm() throws Exception {
+    test("tf2_test_fire_flag.py", "consume_records", 1, 1, Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
+  }
+
+  /**
+   * The arm the flag's default selects is reached as well.
+   *
+   * @throws Exception On analysis error.
+   */
+  @Test
+  public void testFireFlagDefaultArm() throws Exception {
+    test("tf2_test_fire_flag.py", "consume_slices", 1, 1, Map.of(2, Set.of(TENSOR_4_FLOAT32)));
+  }
+
+  /**
+   * What a component that {@code fire.Fire} runs returns from the arm its flag selects reaches the
+   * caller, though the flag's default does not select that arm: no return is pruned on the default
+   * either (<a href="https://github.com/wala/ML/issues/1498">wala/ML#1498</a>).
+   *
+   * @throws Exception On analysis error.
+   */
+  @Test
+  public void testFireFlagReturn() throws Exception {
+    test(
+        "tf2_test_fire_flag_return.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_FLOAT32, TENSOR_4_FLOAT32)));
+  }
 }
