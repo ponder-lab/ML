@@ -474,6 +474,38 @@ public class TestEinsum extends AbstractTensorTest {
   }
 
   /**
+   * Operands whose members exceed the composition cap ({@code tf.einsum("BFH,HO->BFO", x, w)} with
+   * three {@code x} and three {@code w} members) are coarsened before they are given up on: each
+   * axis keeps the size its members agree on, or the {@code None} batch of {@code x}'s Keras input,
+   * and widens to {@link UnresolvedDim} otherwise. The output keeps the agreed {@code F = 4} and
+   * the dynamic batch beside the fixed one, where degrading every operand would read every axis as
+   * unresolved.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testEinsumOverCap()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_einsum_cap.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(
+                    FLOAT_32,
+                    asList(DynamicDim.INSTANCE, new NumericDim(4), UnresolvedDim.INSTANCE)),
+                new TensorType(
+                    FLOAT_32,
+                    asList(UnresolvedDim.INSTANCE, new NumericDim(4), UnresolvedDim.INSTANCE)))));
+  }
+
+  /**
    * Witness for <a href="https://github.com/wala/ML/issues/878">wala/ML#878</a>: a matmul's BATCH
    * axes broadcast, rather than being taken from the higher-rank operand.
    *
