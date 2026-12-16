@@ -44,6 +44,23 @@ def ones_of(n):
     consume_param_len(tf.ones([n]))
 
 
+def consume_nested_len(t):
+    assert t.shape in ((10,), (3,))
+    assert t.dtype == tf.float32
+
+
+def ones_nested(n):
+    consume_nested_len(tf.ones([n]))
+
+
+def wrap_inner(m):
+    ones_nested(m)
+
+
+def wrap(m):
+    wrap_inner(m)
+
+
 def consume_dataset_len(t):
     assert t.shape == (5,)
     assert t.dtype == tf.float32
@@ -103,3 +120,8 @@ Maker().ones(len(a))
 
 # A length passed by a starred argument.
 ones_starred(*[len(a)])
+
+# A literal and a length reach one node of `ones_nested`, which two-deep call strings cannot tell
+# apart, each through its own nodes of `wrap_inner` and `wrap`.
+wrap(10)
+wrap(len(a))

@@ -1918,9 +1918,12 @@ public abstract class TensorGenerator implements Cloneable {
    *
    * <p>A parameter resolves through its callers, as in {@code make(len(labels))}, where the length
    * is computed in the caller and reaches the shape through {@code make}'s parameter. Every
-   * caller's argument must be an integer literal or a {@code len} result this arm resolves, and at
-   * least one must be the latter; otherwise the arm declines, and a parameter only literals reach
-   * keeps the points-to analysis's reading.
+   * caller's argument must be an integer literal or a {@code len} result this arm resolves, and a
+   * {@code len} result must reach the shape somewhere on the walk; otherwise the arm declines, and
+   * a parameter only literals reach keeps the points-to analysis's reading. The {@code len} need
+   * not be at the same level as the literals: in {@code def wrap(m): make(m)} called as {@code
+   * wrap(10)} and {@code wrap(len(a))}, one {@code make} node is reached from two {@code wrap}
+   * nodes, one of which only a literal reaches.
    *
    * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
    * @param node The {@link CGNode} whose IR defines {@code vn}.
@@ -1930,7 +1933,10 @@ public abstract class TensorGenerator implements Cloneable {
    */
   private Set<Dimension<?>> resolveLenOfTensorDims(
       PropagationCallGraphBuilder builder, CGNode node, int vn) {
-    return this.resolveLenOfTensorDims(builder, node, vn, HashSetFactory.make());
+    boolean[] sawLen = {false};
+    Set<Dimension<?>> sizes =
+        this.resolveLenOfTensorDims(builder, node, vn, HashSetFactory.make(), sawLen);
+    return sawLen[0] ? sizes : null;
   }
 
   /**
@@ -1941,43 +1947,47 @@ public abstract class TensorGenerator implements Cloneable {
    * @param node The {@link CGNode} whose IR defines {@code vn}.
    * @param vn The value number of the candidate {@code len} result.
    * @param visited The {@code (node, vn)} pairs already on this walk, breaking cycles.
-   * @return The leading sizes, or {@code null} when the arm declines.
+   * @param sawLen Set when the walk resolves a {@code len} result.
+   * @return The sizes, or {@code null} when the arm declines.
    */
   private Set<Dimension<?>> resolveLenOfTensorDims(
       PropagationCallGraphBuilder builder,
       CGNode node,
       int vn,
-      Set<Pair<CGNode, Integer>> visited) {
+      Set<Pair<CGNode, Integer>> visited,
+      boolean[] sawLen) {
     if (vn <= 0 || node.getIR() == null || node.getDU() == null) return null;
     // The pair is on the walk only while its own resolution runs, so it breaks a cycle without
     // declining a second, acyclic route to the same value, such as a diamond of callers.
     Pair<CGNode, Integer> frame = Pair.make(node, vn);
     if (!visited.add(frame)) return null;
     try {
-      return this.resolveLenOfTensorDimsOnWalk(builder, node, vn, visited);
+      return this.resolveLenOfTensorDimsOnWalk(builder, node, vn, visited, sawLen);
     } finally {
       visited.remove(frame);
     }
   }
 
   /**
-   * The body of {@link #resolveLenOfTensorDims(PropagationCallGraphBuilder, CGNode, int, Set)}, run
-   * with {@code (node, vn)} on the walk.
+   * The body of {@link #resolveLenOfTensorDims(PropagationCallGraphBuilder, CGNode, int, Set,
+   * boolean[])}, with {@code (node, vn)} on the walk.
    *
    * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
    * @param node The {@link CGNode} whose IR defines {@code vn}.
    * @param vn The value number of the candidate {@code len} result.
    * @param visited The {@code (node, vn)} pairs on this walk.
-   * @return The leading sizes, or {@code null} when the arm declines.
+   * @param sawLen Set when the walk resolves a {@code len} result.
+   * @return The sizes, or {@code null} when the arm declines.
    */
   private Set<Dimension<?>> resolveLenOfTensorDimsOnWalk(
       PropagationCallGraphBuilder builder,
       CGNode node,
       int vn,
-      Set<Pair<CGNode, Integer>> visited) {
+      Set<Pair<CGNode, Integer>> visited,
+      boolean[] sawLen) {
     SSAInstruction def = node.getDU().getDef(vn);
     if (def == null && !node.getIR().getSymbolTable().isConstant(vn))
-      return this.resolveLenOfTensorDimsViaCallers(builder, node, vn, visited);
+      return this.resolveLenOfTensorDimsViaCallers(builder, node, vn, visited, sawLen);
     if (!(def instanceof PythonInvokeInstruction invoke)) return null;
     // Exactly `len(x)`: the callable plus one positional argument.
     if (invoke.getNumberOfUses() != 2 || !callsOnlyLen(builder, node, invoke)) return null;
@@ -2030,33 +2040,37 @@ public abstract class TensorGenerator implements Cloneable {
                 + " to "
                 + leading
                 + " (wala/ML#1254).");
+    sawLen[0] = true;
     return leading;
   }
 
   /**
    * The parameter arm of {@link #resolveLenOfTensorDims(PropagationCallGraphBuilder, CGNode, int,
-   * Set)}: the union of what every caller passes, each an integer literal or a {@code len} result
-   * the arm resolves, with at least one of the latter.
+   * Set, boolean[])}: the union of what every caller passes, each an integer literal or a value the
+   * arm resolves.
    *
    * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
    * @param node The {@link CGNode} whose parameter {@code vn} is.
    * @param vn The parameter's value number.
    * @param visited The {@code (node, vn)} pairs already on this walk, breaking cycles.
-   * @return The sizes the callers pass, or {@code null} when some caller's argument declines or no
-   *     caller passes a {@code len} result.
+   * @param sawLen Set when the walk resolves a {@code len} result.
+   * @return The sizes the callers pass, or {@code null} when some caller's argument declines or the
+   *     parameter has no caller.
    */
   private Set<Dimension<?>> resolveLenOfTensorDimsViaCallers(
       PropagationCallGraphBuilder builder,
       CGNode node,
       int vn,
-      Set<Pair<CGNode, Integer>> visited) {
+      Set<Pair<CGNode, Integer>> visited,
+      boolean[] sawLen) {
     int paramPos = parameterPosition(node, vn);
     if (paramPos < 0) return null;
     Set<Dimension<?>> sizes = HashSetFactory.make();
-    boolean anyLen = false;
+    boolean anyCaller = false;
     for (Pair<CGNode, SSAAbstractInvokeInstruction> callerInvoke :
         getCallerInvokes(builder, node)) {
       CGNode caller = callerInvoke.fst;
+      anyCaller = true;
       // A defaulted, keyword-passed or starred-over argument is not mapped (wala/ML#751): decline.
       int argVn = callerArgumentValueNumber(callerInvoke.snd, paramPos);
       if (argVn <= 0 || caller.getIR() == null) return null;
@@ -2067,12 +2081,12 @@ public abstract class TensorGenerator implements Cloneable {
         sizes.add(new NumericDim(literal.intValue()));
         continue;
       }
-      Set<Dimension<?>> passed = this.resolveLenOfTensorDims(builder, caller, argVn, visited);
+      Set<Dimension<?>> passed =
+          this.resolveLenOfTensorDims(builder, caller, argVn, visited, sawLen);
       if (passed == null) return null;
       sizes.addAll(passed);
-      anyLen = true;
     }
-    return anyLen ? sizes : null;
+    return anyCaller ? sizes : null;
   }
 
   /**

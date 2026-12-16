@@ -64,6 +64,17 @@ public class TestLenLeadingSize extends AbstractTensorTest {
   }
 
   /**
+   * A literal 10 and the length of an ndarray of shape {@code (3, 4)}, each passed to {@code wrap},
+   * which passes it through {@code wrap_inner} to {@code ones_nested}. Call strings two deep give
+   * {@code ones_nested} one node for both, reached from two nodes of {@code wrap_inner}: the
+   * literal's branch of the walk reaches no {@code len}, which the other branch does.
+   */
+  @Test
+  public void testNestedLen() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_nested_len", 1, 1, Map.of(2, Set.of(TENSOR_10_FLOAT32, TENSOR_3_FLOAT32)));
+  }
+
+  /**
    * The length of a dataset of five elements of shape {@code (3,)}: its number of elements, which
    * the engine does not read from the dataset's element type, so the size stays unresolved rather
    * than reading as the element's 3.
