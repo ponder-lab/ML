@@ -570,6 +570,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * @param node The node holding the read.
    * @param pc The read's instruction index.
    * @param receiver The dictionary's value number.
+   * @param key The read's key's value number.
    * @param result The read's result.
    * @param defaultKeys The default's keys when it is invariant, or {@code null}.
    * @param defaultKey The default's pointer key otherwise, or {@code null}.
@@ -578,6 +579,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       CGNode node,
       int pc,
       int receiver,
+      int key,
       PointerKey result,
       InstanceKey[] defaultKeys,
       PointerKey defaultKey) {}
@@ -3330,7 +3332,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
             .unseenDefaultReads
             .add(
                 new UnseenDefaultRead(
-                    node, inst.iIndex(), receiverVn, resultKey, argumentKeys, argumentKey));
+                    node,
+                    inst.iIndex(),
+                    receiverVn,
+                    inst.getUse(1),
+                    resultKey,
+                    argumentKeys,
+                    argumentKey));
       PointerKey receiverKey = getPointerKeyForLocal(receiverVn);
       if (contentsAreInvariant(symtab, du, receiverVn) || system.isImplicit(receiverKey)) {
         operator.apply(getInvariantContents(symtab, du, node, receiverVn));
@@ -13704,6 +13712,20 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     boolean mayTakeUnseenValue(CGNode node, int vn);
 
     /**
+     * Whether a dictionary the analysis allocates may hold, under a key, a value no points-to set
+     * holds, as a copy of a parsed configuration's items may (<a
+     * href="https://github.com/wala/ML/issues/1339">wala/ML#1339</a>).
+     *
+     * @param node The node whose IR holds the dictionary's value and the key's.
+     * @param receiver The dictionary's value number.
+     * @param key The key's value number.
+     * @return {@code true} iff such an entry may be read under the key.
+     */
+    default boolean mayHoldUnseenEntry(CGNode node, int receiver, int key) {
+      return false;
+    }
+
+    /**
      * Whether an object is an instance of a class an {@code isinstance} test names (<a
      * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>), read off the current
      * points-to sets. Without an answer, the test decides nothing.
@@ -14580,11 +14602,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
 
   /**
    * Revises each {@code d.pop(key, default)} and {@code d.get(key, default)} whose dictionary may
-   * be one the analysis doesn't allocate, such as a parsed configuration, once the analysis is
-   * solved (wala/ML#1339): the read yields its default, since the key may be absent, and a key of
-   * {@link PythonTypes#unknownValue}, since the dictionary may hold any value under the key.
-   * Without the second, a reader would take the default as the only value. A read is revised once;
-   * one whose dictionary is not yet found unseen is checked again after the next solve.
+   * be one the analysis doesn't allocate, such as a parsed configuration, or one it allocates but
+   * may hold an entry no points-to set holds under the key, as a copy of such a configuration's
+   * items does ({@link GuardValidator#mayHoldUnseenEntry}), once the analysis is solved
+   * (wala/ML#1339): the read yields its default, since the key may be absent, and a key of {@link
+   * PythonTypes#unknownValue}, since the dictionary may hold any value under the key. Without the
+   * second, a reader would take the default as the only value. A read is revised once; one whose
+   * dictionary is not yet found unseen is checked again after the next solve.
    *
    * @return {@code true} iff a read was revised, so the analysis must be solved again.
    */
@@ -14593,7 +14617,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     boolean revised = false;
     for (Iterator<UnseenDefaultRead> reads = unseenDefaultReads.iterator(); reads.hasNext(); ) {
       UnseenDefaultRead read = reads.next();
-      if (!guardValidator.mayTakeUnseenValue(read.node(), read.receiver())) continue;
+      if (!guardValidator.mayTakeUnseenValue(read.node(), read.receiver())
+          && !guardValidator.mayHoldUnseenEntry(read.node(), read.receiver(), read.key())) continue;
       reads.remove();
       revised = true;
       if (read.defaultKeys() != null) {

@@ -37,4 +37,23 @@ public class TestParsedDefaults extends AbstractTensorTest {
     assertEquals(
         Set.of("768", "Lunknown_value"), sinkPointees("dict_get_nested_parsed_default.py"));
   }
+
+  /**
+   * A {@code get} with a default on a dictionary the analysis allocates but fills from a parsed
+   * dictionary's items: the copy's keys are the parsed ones, so it may hold the read's key.
+   */
+  @Test
+  public void testGetCopied() throws ClassHierarchyException, CancelException, IOException {
+    assertEquals(
+        Set.of("4096", "Lunknown_value"), sinkPointees("dict_get_copied_parsed_default.py"));
+  }
+
+  /**
+   * A {@code get} with a default on a dictionary filled under names the analysis reads: every key
+   * it may hold is seen, so the read takes the stored value and the default alone.
+   */
+  @Test
+  public void testGetNamed() throws ClassHierarchyException, CancelException, IOException {
+    assertEquals(Set.of("3", "4096"), sinkPointees("dict_get_named_default.py"));
+  }
 }

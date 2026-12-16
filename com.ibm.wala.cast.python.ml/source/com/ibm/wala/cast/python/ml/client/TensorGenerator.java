@@ -5696,6 +5696,27 @@ public abstract class TensorGenerator implements Cloneable {
   }
 
   /**
+   * Whether a dictionary may hold an entry no points-to set holds under a key ({@link
+   * #mayHoldUnseenEntry}), asked by the call-graph builder of a read with a default between solves
+   * (wala/ML#1339), as {@link #mayTakeUnseenValueDuringBuild} is of a value.
+   *
+   * @param builder The builder.
+   * @param node The node whose IR holds the dictionary's value and the key's.
+   * @param receiver The dictionary's value number.
+   * @param key The key's value number.
+   * @return Whether such an entry may be read under the key.
+   */
+  public static boolean mayHoldUnseenEntryDuringBuild(
+      PropagationCallGraphBuilder builder, CGNode node, int receiver, int key) {
+    GUARD_CHECK_DURING_BUILD.set(true);
+    try {
+      return mayHoldUnseenEntry(builder, node, receiver, key, HashSetFactory.make());
+    } finally {
+      GUARD_CHECK_DURING_BUILD.set(false);
+    }
+  }
+
+  /**
    * Clears what {@link #mayTakeUnseenValue} reads off the pointer analysis and keeps, for a builder
    * whose analysis has grown since (wala/ML#1256): its write indexes and its callees' exits.
    *
@@ -5770,7 +5791,9 @@ public abstract class TensorGenerator implements Cloneable {
       // such as a parsed configuration, may take whatever value that dictionary holds, beside the
       // default its set holds (wala/ML#1339, wala/ML#1495).
       int receiver = dictDefaultReadReceiver(node, call);
-      if (receiver > 0 && mayTakeUnseenValue(builder, node, receiver, visited)) return true;
+      if (receiver > 0
+          && (mayTakeUnseenValue(builder, node, receiver, visited)
+              || mayHoldUnseenEntry(builder, node, receiver, call.getUse(1), visited))) return true;
       return mayReturnUnseenValue(builder, node, call, HashSetFactory.make());
     }
     if (def instanceof SSAPhiInstruction phi) {
@@ -5806,6 +5829,45 @@ public abstract class TensorGenerator implements Cloneable {
           if (argument > 0 && mayTakeUnseenValue(builder, caller, argument, visited)) return true;
         }
     }
+    return false;
+  }
+
+  /**
+   * Decides whether a dictionary a read with a default reads ({@link #dictDefaultReadReceiver}) may
+   * hold, under the read's key, a value no points-to set holds, though the dictionary itself is one
+   * the analysis allocates: a write of the key on it stores such a value ({@link
+   * #unseenWriteTargets}), or a write on it through a member that is not a constant stores under a
+   * key that may be unseen, which may be the read's, as a copy of a parsed configuration's items
+   * does (wala/ML#1339). The latter's stored value is then none the read sees, since the pointer
+   * analysis stores nothing under a key whose set is empty.
+   *
+   * @param builder The builder.
+   * @param node The node whose IR holds the read.
+   * @param receiver The dictionary's value number.
+   * @param key The read's key's value number.
+   * @param visited The values already read; grown.
+   * @return Whether such an entry may reach the read.
+   */
+  private static boolean mayHoldUnseenEntry(
+      PropagationCallGraphBuilder builder,
+      CGNode node,
+      int receiver,
+      int key,
+      Set<Pair<CGNode, Integer>> visited) {
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    Set<InstanceKey> objects = HashSetFactory.make();
+    pointsToSet(pa, node, receiver).forEach(objects::add);
+    if (objects.isEmpty()) return false;
+    String field = constantMemberName(node.getIR().getSymbolTable(), key);
+    if (field != null && !Collections.disjoint(objects, unseenWriteTargets(builder, field)))
+      return true;
+    for (PropertyWriteSite write : propertyWriteIndex(builder).nonConstantMember())
+      if (write.member() > 0)
+        for (InstanceKey object : pointsToSet(pa, write.node(), write.object()))
+          if (objects.contains(object)) {
+            if (mayTakeUnseenValue(builder, write.node(), write.member(), visited)) return true;
+            break;
+          }
     return false;
   }
 
@@ -12479,8 +12541,11 @@ public abstract class TensorGenerator implements Cloneable {
     return interim ? ShapeResult.bottom() : ShapeResult.of(combined);
   }
 
-  /** A property write: the writing node, its object's value number and the stored value's. */
-  private record PropertyWriteSite(CGNode node, int object, int value) {}
+  /**
+   * A property write: the writing node, its object's value number, the stored value's and the
+   * member's.
+   */
+  private record PropertyWriteSite(CGNode node, int object, int value, int member) {}
 
   /**
    * Every property write in the final call graph, those with a string-constant member by attribute
@@ -12506,7 +12571,8 @@ public abstract class TensorGenerator implements Cloneable {
             for (SSAInstruction inst : ir.getInstructions()) {
               if (!(inst instanceof PythonPropertyWrite write)) continue;
               PropertyWriteSite site =
-                  new PropertyWriteSite(candidate, write.getObjectRef(), write.getValue());
+                  new PropertyWriteSite(
+                      candidate, write.getObjectRef(), write.getValue(), write.getMemberRef());
               String member = constantMemberName(st, write.getMemberRef());
               if (member == null) nonConstantMember.add(site);
               else if (write.getValue() > 0)
