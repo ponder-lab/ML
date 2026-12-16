@@ -606,12 +606,16 @@ public class Concat extends TensorGenerator {
       // unknown.
       // An element that may hold this concatenation's own result is one a loop carries back to it:
       // its shapes are those of the rounds the analysis has joined so far, never every round the
-      // loop runs, so enumerating them adds one more round's sizes each time and asserts the rest
-      // absent (wala/ML#1507).
-      if (elemResult.members().size() > 1
+      // loop runs, so enumerating their axis extents adds one more round's sizes each time and
+      // asserts the rest absent (wala/ML#1507). Every round shares its operands' rank and non-axis
+      // extents, though, so its shapes still fix those, and only its axis extent is unknown.
+      if (elemResult.members().size() > 1 && this.mayHoldOwnResult(builder, elemPts)) {
+        anyUnknown = true;
+        candidates.add(this.promoteElementShapes(elemResult.members()));
+      } else if (elemResult.members().size() > 1
           && (WorklistTypeResolver.active(builder) == null
-              || this.getShapeResultOfValue(builder, elemPts, true).hasUnknown()
-              || this.mayHoldOwnResult(builder, elemPts))) anyUnknown = true;
+              || this.getShapeResultOfValue(builder, elemPts, true).hasUnknown()))
+        anyUnknown = true;
       else if (elemResult.hasUnknown() || elemResult.members().isEmpty()) anyUnknown = true;
       else candidates.add(this.promoteElementShapes(elemResult.members()));
     }

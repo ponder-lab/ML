@@ -3874,6 +3874,34 @@ public class TestShapeOps extends AbstractTensorTest {
   }
 
   /**
+   * {@code np.hstack} extending a buffer with each chunk read from bytes, then trimming it: the
+   * buffer operand may hold the call's own result, and the chunk's shape is unknown, so the stacked
+   * extent is unknown, but every round shares the buffer's rank, so the result is a vector with a
+   * {@code Dynamic} length rather than a tensor of unknown rank (wala/ML#1507). The trim reads the
+   * initial buffer's {@code (2400)} and, for the stacked buffer, {@code (Unresolved)}.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpHstackBuffer()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_hstack_buffer.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_64, asList(DynamicDim.INSTANCE)),
+                new TensorType(FLOAT_64, asList(UnresolvedDim.INSTANCE)),
+                TensorType.of(FLOAT_64, 2400))));
+  }
+
+  /**
    * {@code np.vstack} over two 1-D arrays raises each to a row first: {@code (2, 3)} of {@code
    * float64}, not the {@code (6,)} a concatenation gives (wala/ML#1159).
    *
