@@ -27,4 +27,14 @@ public class TestParsedDefaults extends AbstractTensorTest {
   public void testPop() throws ClassHierarchyException, CancelException, IOException {
     assertEquals(Set.of("411", "Lunknown_value"), sinkPointees("dict_pop_parsed_default.py"));
   }
+
+  /**
+   * A {@code get} with a default on the section a {@code get} with a default yields: the section
+   * may be the parsed one, so its read is no more decided by its default than the outer one.
+   */
+  @Test
+  public void testGetNested() throws ClassHierarchyException, CancelException, IOException {
+    assertEquals(
+        Set.of("768", "Lunknown_value"), sinkPointees("dict_get_nested_parsed_default.py"));
+  }
 }
