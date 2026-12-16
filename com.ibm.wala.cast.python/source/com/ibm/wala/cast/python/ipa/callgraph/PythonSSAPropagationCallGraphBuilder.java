@@ -4877,7 +4877,17 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
                       + " field "
                       + f);
           PointerKey lval = getPointerKeyForLocal(target, i + 1);
-          getSystem().newConstraint(lval, assignOperator, new StaticFieldKey(f));
+          // A component that `fire.Fire` runs takes its parameters from the command line, so its
+          // default is, like a `@click.option` default, the value of the one invocation that passes
+          // no flag, and binds under the click default's class so that no guard is decided from it
+          // (wala/ML#1498).
+          getSystem()
+              .newConstraint(
+                  lval,
+                  caller.getMethod().getDeclaringClass().getReference().equals(FIRE_FUNCTION)
+                      ? new ClickDefaultOperator()
+                      : assignOperator,
+                  new StaticFieldKey(f));
           // A `@click.option` default is written under a global of its own and binds under a
           // constant key of its own class (wala/ML#971); the global of a parameter with no click
           // option holds nothing and contributes nothing. Globals are dynamic fields of `Root`, so
@@ -4911,21 +4921,24 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       TypeReference targetClass = target.getMethod().getDeclaringClass().getReference();
       if (targetClass.equals(DICT_BUILTIN) || targetClass.equals(ORDERED_DICT_FUNCTION))
         processDictResult(caller, call, constParams);
+      if (targetClass.equals(VARS_BUILTIN)) processVarsResult(caller, call, constParams);
     }
   }
 
   /**
    * Supplies the result of a {@code slice} builtin call (wala/ML#916). The builtin's body returns
    * nothing; the result is the first argument's points-to set, as the body used to return, except
-   * that a key whose concrete type is one of the {@link #freshSliceResultTypes} becomes a fresh
-   * allocation of the type it maps to at this call, so a tensor's slice is a tensor of its own
-   * rather than an alias of its receiver. The result is a unary constraint from the receiver to the
-   * result, an edge of the assignment graph like the one the body used to make through its
-   * parameter and return, because the tensor dataflow analysis uses that graph as its flow graph: a
-   * side effect would supply the same keys but sever the edge, and every value flowing through a
-   * slice of a pass-through receiver (an array's dtype state, a named tuple's element types) would
-   * stop at the call. A constant first argument (the {@code slice(None, n, None)} form a
-   * subscript's bounds lower to) flows as the constant, as before.
+   * that a list or tuple the program allocates becomes a fresh one of the same type at this call
+   * (wala/ML#993, wala/ML#1487), and a key whose concrete type is one of the {@link
+   * #freshSliceResultTypes} becomes a fresh allocation of the type it maps to at this call, so a
+   * tensor's slice is a tensor of its own rather than an alias of its receiver; see {@link
+   * SliceResultOperator}. The result is a unary constraint from the receiver to the result, an edge
+   * of the assignment graph like the one the body used to make through its parameter and return,
+   * because the tensor dataflow analysis uses that graph as its flow graph: a side effect would
+   * supply the same keys but sever the edge, and every value flowing through a slice of a
+   * pass-through receiver (an array's dtype state, a named tuple's element types) would stop at the
+   * call. A constant first argument (the {@code slice(None, n, None)} form a subscript's bounds
+   * lower to) flows as the constant, as before.
    *
    * @param caller The node containing the call.
    * @param call The {@code slice} call.
@@ -4954,6 +4967,10 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     getSystem().newConstraint(def, new SliceResultOperator(caller, call.iIndex(), view), receiver);
     getSystem().newSideEffect(new SliceResultDemotion(), def);
   }
+
+  /** The {@code fire.Fire} summary, which calls the component it is given (wala/ML#1336). */
+  private static final TypeReference FIRE_FUNCTION =
+      TypeReference.findOrCreate(PythonTypes.pythonLoader, TypeName.findOrCreate("Lfire/Fire"));
 
   /** The {@code dict} builtin. */
   private static final TypeReference DICT_BUILTIN =
@@ -5059,6 +5076,208 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     InstanceKey[] constants = argumentConstants(caller, use, constParams, index);
     if (constants != null) for (InstanceKey key : constants) operator.read(key);
     else getSystem().newSideEffect(operator, getPointerKeyForLocal(caller, use));
+  }
+
+  /** The {@code vars} builtin. */
+  private static final TypeReference VARS_BUILTIN =
+      TypeReference.findOrCreate(
+          PythonTypes.pythonLoader, TypeName.findOrCreate("Lwala/builtin/vars"));
+
+  /**
+   * Supplies the result of a {@code vars(obj)} call (<a
+   * href="https://github.com/wala/ML/issues/1497">wala/ML#1497</a>): a dictionary allocated at the
+   * call that holds <a href="https://docs.python.org/3/library/functions.html#vars">{@code obj}'s
+   * attributes</a>, each under its name, so that {@code **vars(obj)} passes them by name and {@code
+   * vars(obj)[name]} reads one. The attributes are the fields each object the argument may be has
+   * catalogued under a string, the names its attribute writes give it. A call without an argument,
+   * which returns the caller's locals, gets no result, as before.
+   *
+   * @param caller The node containing the call.
+   * @param call The {@code vars} call.
+   * @param constParams The call's constant arguments, indexed by argument, or {@code null}.
+   */
+  private void processVarsResult(
+      CGNode caller, PythonInvokeInstruction call, InstanceKey[][] constParams) {
+    if (!call.hasDef() || call.getNumberOfPositionalParameters() < 2) return;
+    int pc = call.iIndex();
+    InstanceKey dict =
+        getInstanceKeyForAllocation(caller, TypedSiteReference.at(pc, PythonTypes.dict));
+    if (dict == null) return;
+    getSystem().newConstraint(getPointerKeyForLocal(caller, call.getDef()), dict);
+    VarsSourceOperator operator = new VarsSourceOperator(dict);
+    int use = call.getUse(1);
+    InstanceKey[] constants = argumentConstants(caller, use, constParams, 1);
+    if (constants != null) for (InstanceKey key : constants) operator.read(key);
+    else getSystem().newSideEffect(operator, getPointerKeyForLocal(caller, use));
+  }
+
+  /**
+   * Reads the catalog of each object a {@code vars} call's argument may be into the dictionary the
+   * call builds; see {@link #processVarsResult}. Equal for the same dictionary.
+   */
+  private final class VarsSourceOperator extends UnaryOperator<PointsToSetVariable> {
+    private final InstanceKey dict;
+    private final Set<InstanceKey> read = HashSetFactory.make();
+
+    private VarsSourceOperator(InstanceKey dict) {
+      this.dict = dict;
+    }
+
+    @Override
+    public byte evaluate(PointsToSetVariable lhs, PointsToSetVariable rhs) {
+      // A side effect: the attributes reach the dictionary through the constraints registered here.
+      if (rhs.getValue() != null) rhs.getValue().foreach(i -> read(getSystem().getInstanceKey(i)));
+      return NOT_CHANGED;
+    }
+
+    /**
+     * Registers the reads of one object's attributes.
+     *
+     * @param object An object the argument may be.
+     */
+    private void read(InstanceKey object) {
+      if (isNoneConstant(object) || !read.add(object)) return;
+      getSystem()
+          .newSideEffect(
+              new VarsNamesOperator(object, dict),
+              ((AstPointerKeyFactory) getPointerKeyFactory())
+                  .getPointerKeyForObjectCatalog(object));
+    }
+
+    @Override
+    public int hashCode() {
+      return dict.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof VarsSourceOperator other && dict.equals(other.dict);
+    }
+
+    @Override
+    public String toString() {
+      return "vars into " + dict;
+    }
+  }
+
+  /**
+   * Reads each attribute name an object's catalog gains into a {@code vars} dictionary, through
+   * {@link VarsAttributeOperator}. Equal for the same object and dictionary.
+   */
+  private final class VarsNamesOperator extends UnaryOperator<PointsToSetVariable> {
+    private final InstanceKey object;
+    private final InstanceKey dict;
+    private final Set<String> names = HashSetFactory.make();
+
+    private VarsNamesOperator(InstanceKey object, InstanceKey dict) {
+      this.object = object;
+      this.dict = dict;
+    }
+
+    @Override
+    public byte evaluate(PointsToSetVariable lhs, PointsToSetVariable catalog) {
+      if (catalog.getValue() == null) return NOT_CHANGED;
+      catalog
+          .getValue()
+          .foreach(
+              c -> {
+                // An attribute is named by a string; an integer names a container's position.
+                if (!(getSystem().getInstanceKey(c) instanceof ConstantKey<?> name)
+                    || !(name.getValue() instanceof String value)
+                    || !names.add(value)) return;
+                IField field = resolveRootField(getClassHierarchy(), value);
+                if (field == null) return;
+                getSystem()
+                    .newSideEffect(
+                        new VarsAttributeOperator(object, name, field, dict),
+                        getPointerKeyForInstanceField(object, field));
+              });
+      return NOT_CHANGED;
+    }
+
+    @Override
+    public int hashCode() {
+      return object.hashCode() * 31 + dict.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof VarsNamesOperator other
+          && object.equals(other.object)
+          && dict.equals(other.dict);
+    }
+
+    @Override
+    public String toString() {
+      return "attribute names of " + object + " into " + dict;
+    }
+  }
+
+  /**
+   * Flows the values of one attribute of an object into the field of the same name of a {@code
+   * vars} dictionary, and the name into its catalog once a value arrives. A bound method is taken
+   * for one a synthesized constructor stamps on the instance, which is not one of its attributes,
+   * since Python keeps methods on the class and not in the instance's {@code __dict__}, so it is
+   * not copied, and a field that holds nothing else adds no name. A bound method the program itself
+   * stores on the instance, as {@code self.callback = self.on_done}, is in the {@code __dict__} but
+   * is dropped the same way, since the two cannot be told apart here. Equal for the same object,
+   * field and dictionary.
+   */
+  private final class VarsAttributeOperator extends UnaryOperator<PointsToSetVariable> {
+    private final InstanceKey object;
+    private final InstanceKey name;
+    private final IField field;
+    private final InstanceKey dict;
+    private boolean named;
+
+    private VarsAttributeOperator(
+        InstanceKey object, InstanceKey name, IField field, InstanceKey dict) {
+      this.object = object;
+      this.name = name;
+      this.field = field;
+      this.dict = dict;
+    }
+
+    @Override
+    public byte evaluate(PointsToSetVariable lhs, PointsToSetVariable values) {
+      if (values.getValue() == null) return NOT_CHANGED;
+      PointerKey slot = getPointerKeyForInstanceField(dict, field);
+      values
+          .getValue()
+          .foreach(
+              i -> {
+                InstanceKey value = getSystem().getInstanceKey(i);
+                if (value.concreteType() instanceof PythonInstanceMethodTrampoline) return;
+                if (!named) {
+                  named = true;
+                  getSystem()
+                      .newConstraint(
+                          ((AstPointerKeyFactory) getPointerKeyFactory())
+                              .getPointerKeyForObjectCatalog(dict),
+                          name);
+                }
+                getSystem().newConstraint(slot, value);
+              });
+      return NOT_CHANGED;
+    }
+
+    @Override
+    public int hashCode() {
+      return (object.hashCode() * 31 + field.hashCode()) * 31 + dict.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof VarsAttributeOperator other
+          && object.equals(other.object)
+          && field.equals(other.field)
+          && dict.equals(other.dict);
+    }
+
+    @Override
+    public String toString() {
+      return "attribute " + field.getName() + " of " + object + " into " + dict;
+    }
   }
 
   /**
@@ -13068,9 +13287,10 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
 
   /**
    * The assignment from a {@code slice} call's receiver to its result (wala/ML#916): every key
-   * passes through except one of a {@link #freshSliceResultTypes fresh type}, which becomes the
-   * fresh allocation of the type it maps to at the call. Equal for the same call, so the constraint
-   * is idempotent like an assignment.
+   * passes through except a list or a tuple, which becomes a fresh one of the same type at the call
+   * ({@link #sliceOfLiteral}, {@link #sliceOfContainer}), and one of a {@link
+   * #freshSliceResultTypes fresh type}, which becomes the fresh allocation of the type it maps to
+   * at the call. Equal for the same call, so the constraint is idempotent like an assignment.
    *
    * <p>Every key of a fresh type in the receiver's set maps to the ONE allocation of that type at
    * this call, so two distinct tensors reaching the slice through a merge are one object after it.
@@ -13108,6 +13328,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
               i -> {
                 InstanceKey key = getSystem().getInstanceKey(i);
                 InstanceKey slice = sliceOfLiteral(key);
+                if (slice == null) slice = sliceOfContainer(key);
                 if (slice != null) {
                   out.add(getSystem().findOrCreateIndexForInstanceKey(slice));
                   return;
@@ -13148,8 +13369,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
      *
      * @param key A key the sliced object may be.
      * @return The slice's key, or {@code null} when the key is not a list or tuple literal of known
-     *     length, the bounds are not constants, or the step is not one; the caller then aliases the
-     *     receiver as before.
+     *     length, the bounds are not constants, or the step is not one; the caller then slices it
+     *     as a container ({@link #sliceOfContainer}).
      */
     private InstanceKey sliceOfLiteral(InstanceKey key) {
       if (sliced.containsKey(key)) return sliced.get(key);
@@ -13163,6 +13384,85 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       }
       sliced.put(key, slice);
       return slice;
+    }
+
+    /** The list and tuple keys already sliced as containers, mapped to their slice's key. */
+    private final Map<InstanceKey, InstanceKey> containerSlices = HashMapFactory.make();
+
+    /**
+     * The slice of a list or tuple that {@link #sliceOfLiteral} does not slice, as a fresh
+     * collection of the same type allocated at the slice's call holding every element the receiver
+     * may hold in its operation contents, whose positions are not known (wala/ML#1487). A slice of
+     * a list or a tuple is a new one, so the result no longer aliases its receiver: a constant
+     * subscript of the slice reads every element rather than the receiver's element at the same
+     * index, and the receiver keeps its own positions, which a slice result that was the receiver
+     * demoted (wala/ML#1486).
+     *
+     * <p>A list or tuple a summary allocates stands in for a value whose length the summary does
+     * not model, such as a shape, so its slice stays the receiver, as {@link #literalLength} keeps
+     * it from being a literal (wala/ML#993).
+     *
+     * @param key A key the sliced object may be.
+     * @return The slice's key, or {@code null} when the key is not a list or a tuple the program's
+     *     code allocates, or the instance-key factory declines the allocation; the caller then
+     *     aliases the receiver as before.
+     */
+    private InstanceKey sliceOfContainer(InstanceKey key) {
+      if (containerSlices.containsKey(key)) return containerSlices.get(key);
+      InstanceKey slice = null;
+      TypeReference type = key.concreteType().getReference();
+      if ((type.equals(PythonTypes.list) || type.equals(PythonTypes.tuple))
+          && isProgramAllocation(key)) {
+        slice = getInstanceKeyForAllocation(caller, TypedSiteReference.at(pc, type));
+        if (slice != null) copyContents(key, slice);
+      }
+      containerSlices.put(key, slice);
+      return slice;
+    }
+
+    /**
+     * Whether the program's code allocates a key, rather than a summary. A copy {@code
+     * Layer.__call__} makes of a structure in its input is judged by its source (wala/ML#1428).
+     *
+     * @param key A key.
+     * @return {@code true} iff the key is allocated in a method that is not synthetic.
+     */
+    private boolean isProgramAllocation(InstanceKey key) {
+      if (key instanceof CallInputKey copy && !copy.isLeaf())
+        return isProgramAllocation(copy.getSource());
+      return key instanceof AllocationSiteInNode asin
+          && !asin.getNode().getMethod().isWalaSynthetic();
+    }
+
+    /**
+     * Flows every element a list or tuple may hold, its catalogued fields as their names arrive and
+     * its appended and operation contents, into a slice's operation contents.
+     */
+    private void copyContents(InstanceKey from, InstanceKey slice) {
+      AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
+      IClassHierarchy cha = getClassHierarchy();
+      IField contents = resolveRootField(cha, LIST_OPERATION_CONTENTS_FIELD);
+      if (contents == null) return;
+      PointerKey sliceContents = factory.getPointerKeyForInstanceField(slice, contents);
+      // Catalogued, as a slice store's write of the field is, so a reader of the slice's fields
+      // reads them.
+      getSystem()
+          .newConstraint(
+              factory.getPointerKeyForObjectCatalog(slice),
+              getInstanceKeyForConstant(PythonTypes.string, LIST_OPERATION_CONTENTS_FIELD));
+      for (String name : List.of(LIST_APPEND_CONTENTS_FIELD, LIST_OPERATION_CONTENTS_FIELD)) {
+        IField field = resolveRootField(cha, name);
+        if (field != null)
+          getSystem()
+              .newConstraint(
+                  sliceContents,
+                  assignOperator,
+                  factory.getPointerKeyForInstanceField(from, field));
+      }
+      getSystem()
+          .newSideEffect(
+              new ElementCopyOperator(from, sliceContents, pc),
+              factory.getPointerKeyForObjectCatalog(from));
     }
 
     /**
@@ -14397,7 +14697,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    *
    * <p>The operator is wired on every unpassed defaulted parameter, not only on those with a click
    * option, because the reader cannot tell them apart by name: a parameter without a click option
-   * has an empty click-defaults global, so the operator contributes nothing there.
+   * has an empty click-defaults global, so the operator contributes nothing there. It also binds
+   * the Python default of a parameter of a component that {@code fire.Fire} runs, which the command
+   * line supplies the same way (wala/ML#1498).
    */
   private final class ClickDefaultOperator extends UnaryOperator<PointsToSetVariable> {
     @Override

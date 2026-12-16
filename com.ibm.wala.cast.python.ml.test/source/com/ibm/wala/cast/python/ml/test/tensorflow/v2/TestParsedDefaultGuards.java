@@ -10,6 +10,7 @@ import org.junit.Test;
 /**
  * A guard on a value read by {@code pop} or {@code get} with a default from a parsed configuration
  * is not decided from the default: the dictionary may hold any value under the key (<a
+ * href="https://github.com/wala/ML/issues/1495">wala/ML#1495</a>, <a
  * href="https://github.com/wala/ML/issues/1339">wala/ML#1339</a>). Each fixture's {@code consume}
  * receives the {@code (2, 3)} tensor of the arm the configuration selects as well as the {@code
  * (4,)} one of the arm the default selects.

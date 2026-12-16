@@ -5712,12 +5712,34 @@ public abstract class TensorGenerator implements Cloneable {
   private static final int UNSEEN_VALUE_WALK_LIMIT = 64;
 
   /**
+   * The dictionary a read with a default reads, {@code d.pop(key, default)} or {@code d.get(key,
+   * default)}, by its value number in the call's node: such a read yields the default whatever the
+   * dictionary is, so its set is not empty even when the dictionary is one the analysis doesn't
+   * allocate (wala/ML#1339), and whether it may take an unseen value is the dictionary's question.
+   *
+   * @param node The node whose IR holds the call.
+   * @param call The call.
+   * @return The dictionary's value number, or {@code -1} when the call is no such read.
+   */
+  private static int dictDefaultReadReceiver(CGNode node, SSAAbstractInvokeInstruction call) {
+    if (!(call instanceof PythonInvokeInstruction python)
+        || python.getNumberOfPositionalParameters() != 3
+        || node.getIR() == null) return -1;
+    if (!(node.getDU().getDef(call.getUse(0)) instanceof AstPropertyRead read)) return -1;
+    SymbolTable st = node.getIR().getSymbolTable();
+    if (!st.isStringConstant(read.getMemberRef())) return -1;
+    String member = st.getStringValue(read.getMemberRef());
+    return "pop".equals(member) || "get".equals(member) ? read.getObjectRef() : -1;
+  }
+
+  /**
    * Decides whether a value may take a value no points-to set holds, so that its points-to set does
    * not stand for every value it takes (wala/ML#1320, wala/ML#1321): a property read with a write
    * of such a value ({@link #readMayTakeUnseenValue}), a global read with one ({@link
-   * #globalHasUnseenWrite}), a call whose callee may return one ({@link #mayReturnUnseenValue}), a
-   * φ with such an operand, a lexical read whose definer frame holds one, or a parameter for which
-   * a caller passes one. A caller that passes a {@code **} argument and no keyword of the
+   * #globalHasUnseenWrite}), a dictionary read with a default whose dictionary may take one ({@link
+   * #dictDefaultReadReceiver}), a call whose callee may return one ({@link #mayReturnUnseenValue}),
+   * a φ with such an operand, a lexical read whose definer frame holds one, or a parameter for
+   * which a caller passes one. A caller that passes a {@code **} argument and no keyword of the
    * parameter's name may pass it in the spread, so its default does not stand for every value the
    * parameter takes. A walk longer than {@link #UNSEEN_VALUE_WALK_LIMIT} values answers that one
    * may be.
@@ -5743,8 +5765,14 @@ public abstract class TensorGenerator implements Cloneable {
       return readMayTakeUnseenValue(builder, node, read, visited);
     if (def instanceof AstGlobalRead global)
       return globalHasUnseenWrite(builder, global.getGlobalName());
-    if (def instanceof SSAAbstractInvokeInstruction call)
+    if (def instanceof SSAAbstractInvokeInstruction call) {
+      // A read with a default from a dictionary that may be one the analysis doesn't allocate,
+      // such as a parsed configuration, may take whatever value that dictionary holds, beside the
+      // default its set holds (wala/ML#1339, wala/ML#1495).
+      int receiver = dictDefaultReadReceiver(node, call);
+      if (receiver > 0 && mayTakeUnseenValue(builder, node, receiver, visited)) return true;
       return mayReturnUnseenValue(builder, node, call, HashSetFactory.make());
+    }
     if (def instanceof SSAPhiInstruction phi) {
       for (int i = 0; i < phi.getNumberOfUses(); i++)
         if (mayTakeUnseenValue(builder, node, phi.getUse(i), visited)) return true;
@@ -5825,7 +5853,8 @@ public abstract class TensorGenerator implements Cloneable {
    * value no points-to set holds ({@link #mayTakeUnseenValue}), such as a parameter's default that
    * a {@code **} argument may replace. Unlike {@link #hasUnseenWrite}, which asks only whether the
    * stored value's set is empty, this follows a stored value that is a parameter or a lexical read
-   * back to its callers or its definer frames.
+   * back to its callers or its definer frames, and one that a dictionary read with a default
+   * returns back to the dictionary ({@link #dictDefaultReadReceiver}).
    *
    * @param builder The builder.
    * @param objects The objects whose field is read.
@@ -5843,10 +5872,15 @@ public abstract class TensorGenerator implements Cloneable {
         propertyWriteIndex(builder).byAttribute().getOrDefault(field, List.of()))
       for (InstanceKey object : pointsToSet(pa, write.node(), write.object()))
         if (objects.contains(object)) {
-          // Only a parameter or a lexical read is followed: any other stored value's set stands
-          // for what it holds unless it is empty, which hasUnseenWrite already answers.
+          // Only a parameter, a lexical read and a dictionary read with a default are followed:
+          // any other stored value's set stands for what it holds unless it is empty, which
+          // hasUnseenWrite already answers. A read with a default holds the default even when its
+          // dictionary is one the analysis doesn't allocate (wala/ML#1339).
           SSAInstruction def = write.node().getDU().getDef(write.value());
-          if ((def == null || def instanceof AstLexicalRead)
+          if ((def == null
+                  || def instanceof AstLexicalRead
+                  || (def instanceof SSAAbstractInvokeInstruction call
+                      && dictDefaultReadReceiver(write.node(), call) > 0))
               && mayTakeUnseenValue(builder, write.node(), write.value(), visited)) return true;
           break;
         }
@@ -10988,11 +11022,39 @@ public abstract class TensorGenerator implements Cloneable {
    */
   protected static OrdinalSet<InstanceKey> getAppendedContentsPts(
       PropagationCallGraphBuilder builder, AllocationSiteInNode listAsin) {
+    return getContentsPts(
+        builder, listAsin, PythonSSAPropagationCallGraphBuilder.LIST_APPEND_CONTENTS_FIELD);
+  }
+
+  /**
+   * Resolves the points-to set of the synthetic {@code __list_operation_contents__} field on the
+   * given list or tuple allocation: the union of the elements an operation such as a slice or a
+   * concatenation put there without positions (wala/ML#1487). As with {@link
+   * #getAppendedContentsPts}, the result is an unordered value union.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param listAsin The list or tuple allocation whose operation contents to read.
+   * @return The union points-to set of the contents, or {@code null} if the allocation has none.
+   */
+  protected static OrdinalSet<InstanceKey> getOperationContentsPts(
+      PropagationCallGraphBuilder builder, AllocationSiteInNode listAsin) {
+    return getContentsPts(
+        builder, listAsin, PythonSSAPropagationCallGraphBuilder.LIST_OPERATION_CONTENTS_FIELD);
+  }
+
+  /**
+   * Resolves the points-to set of a synthetic contents field on the given allocation.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param listAsin The allocation whose contents to read.
+   * @param field The contents field's name.
+   * @return The field's points-to set, or {@code null} if it is empty.
+   */
+  private static OrdinalSet<InstanceKey> getContentsPts(
+      PropagationCallGraphBuilder builder, AllocationSiteInNode listAsin, String field) {
     FieldReference contentsRef =
         FieldReference.findOrCreate(
-            PythonTypes.Root,
-            findOrCreateAsciiAtom(PythonSSAPropagationCallGraphBuilder.LIST_APPEND_CONTENTS_FIELD),
-            PythonTypes.Root);
+            PythonTypes.Root, findOrCreateAsciiAtom(field), PythonTypes.Root);
     IField f = builder.getClassHierarchy().resolveField(contentsRef);
     if (f == null) return null;
     PointerKey pk = builder.getPointerKeyForInstanceField(listAsin, f);

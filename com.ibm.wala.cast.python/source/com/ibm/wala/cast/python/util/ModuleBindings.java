@@ -34,8 +34,9 @@ public final class ModuleBindings {
    * module's whole namespace, whether read by name or as a member, such as {@code builtins.getattr}
    * or {@code operator.attrgetter}: the builtins {@code getattr}, {@code vars}, {@code globals},
    * {@code locals} (a module's namespace at its top level), {@code eval} and {@code exec}, and the
-   * library functions {@code attrgetter} and {@code getmembers}. None is modeled, so a call of one
-   * reaches nothing the analysis sees.
+   * library functions {@code attrgetter} and {@code getmembers}. None but {@code vars} is modeled,
+   * and {@code vars} only through the names its argument's attribute writes give it (wala/ML#1497),
+   * so a read by a computed name through one may reach a value the analysis does not see.
    */
   private static final Set<String> DYNAMIC_READ_FUNCTIONS =
       Set.of("getattr", "vars", "globals", "locals", "eval", "exec", "attrgetter", "getmembers");

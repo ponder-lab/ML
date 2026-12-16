@@ -3705,6 +3705,44 @@ public class TestShapeOps extends AbstractTensorTest {
   }
 
   /**
+   * The head of a tuple whose tail is a slice of another, {@code (outputs[0],) + outputs[1:]} as an
+   * attention layer returns it, stays its own after a slice of the tuple (wala/ML#1487): the slice
+   * is a tuple of its own, so the attention probabilities in the tail never reach {@code
+   * outputs[0]}.
+   */
+  @Test
+  public void testTupleConcatSliceHead()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_tuple_concat_slice_head.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_4_FLOAT32)));
+  }
+
+  /**
+   * A {@code tf.concat} of a value that may be a boolean mask's result, whose batch is
+   * data-dependent, or a tensor whose batch is a fixed size the analysis cannot compute, keeps both
+   * batches (wala/ML#1501). The axis fill (wala/ML#1382) used to read the second's batch as dynamic
+   * because the first's was, losing it.
+   */
+  @Test
+  public void testConcatMixedBatch()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_concat_mixed_batch.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_32, asList(DynamicDim.INSTANCE, new NumericDim(6))),
+                new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(6))))));
+  }
+
+  /**
    * {@code np.vstack} over two matrices joins them along their first axis: {@code (6, 3)} of {@code
    * float64} (wala/ML#1159).
    *

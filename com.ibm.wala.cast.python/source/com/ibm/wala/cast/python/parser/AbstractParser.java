@@ -93,7 +93,7 @@ public abstract class AbstractParser {
         "set",
         "super",
         // No `tuple`: it is a builtin with a summary in `BuiltinFunctions` (wala/ML#1129).
-        "vars",
+        // No `vars`: it is a builtin with a summary in `BuiltinFunctions` (wala/ML#1497).
 
         // names found in recent IPython
         "NotImplementedError",
