@@ -542,6 +542,9 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       int boundCount = 0;
       int inertCount = 0;
       int conflictCount = 0;
+      // Every binding is collected before any is merged, since whether a named axis may keep a
+      // number depends on what all of them hold there (wala/ML#1506).
+      List<PointsToSetVariable> bindings = new ArrayList<>();
       for (CGNode node : builder.getCallGraph()) {
         if (!node.getMethod().getSignature().equals(target)) continue;
         IR ir = node.getIR();
@@ -578,80 +581,51 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
           PointsToSetVariable var = builder.getPropagationSystem().findOrCreatePointsToSet(pk);
           matched = true;
           boundCount++;
-          Set<TensorType> inferred = init.get(var);
-          if (inferred != null && !inferred.isEmpty()) {
-            // Fill-only, per axis (wala/ML#771): the annotation refines exactly the axes where
-            // inference holds no information; a definite inferred axis wins, and a definite
-            // disagreement is reported rather than applied.
-            Set<TensorType> merged = mergeAnnotationIntoInferredTypes(inferred, entry.type());
-            if (merged == null) {
-              LOGGER.warning(
-                  "Type annotation "
-                      + entry.anchor()
-                      + " = "
-                      + entry.type()
-                      + " conflicts with the inferred "
-                      + inferred
-                      + "; the annotation is not applied (wala/ML#370)"
-                      + entry.attributionSuffix()
-                      + ".");
-              conflictCount++;
-              continue;
-            }
-            if (merged == inferred) {
-              // Inert at this binding: the value is already typed and the annotation refines none
-              // of its axes. Reported per entry below rather than here, since being inert at one
-              // definition says nothing about the entry as a whole.
-              inertCount++;
-              continue;
-            }
-            init.put(var, HashSetFactory.make(merged));
-            EnumSet<TensorOrigin> origins = EnumSet.of(TensorOrigin.ANNOTATION);
-            Set<TensorOrigin> priorOrigins = initOrigins.get(var);
-            if (priorOrigins != null) origins.addAll(priorOrigins);
-            initOrigins.put(var, origins);
-            mergeAnnotationIntoUpstreamSeeds(
-                dataflow,
-                init,
-                initOrigins,
-                var,
-                entry.type(),
-                entry.anchor(),
-                entry.attributionSuffix());
-            mergeAnnotationIntoDownstreamSeeds(
-                builder,
-                dataflow,
-                init,
-                initOrigins,
-                var,
-                entry.type(),
-                entry.anchor(),
-                entry.attributionSuffix());
-            LOGGER.fine(
-                () ->
-                    "Refined the inferred "
-                        + inferred
-                        + " with type annotation "
-                        + entry.anchor()
-                        + " = "
-                        + entry.type()
-                        + " at "
-                        + describe(var.getPointerKey())
-                        + " (wala/ML#771)"
-                        + entry.attributionSuffix()
-                        + ".");
-            applied = true;
+          bindings.add(var);
+        }
+      }
+      Set<Integer> varyingAxes = varyingAxes(bindings, init, entry.type());
+      for (PointsToSetVariable var : bindings) {
+        Set<TensorType> inferred = init.get(var);
+        if (inferred != null && !inferred.isEmpty()) {
+          // Fill-only, per axis (wala/ML#771): the annotation refines exactly the axes where
+          // inference holds no information; a definite inferred axis wins, and a definite
+          // disagreement is reported rather than applied.
+          Set<TensorType> merged =
+              mergeAnnotationIntoInferredTypes(inferred, entry.type(), varyingAxes);
+          if (merged == null) {
+            LOGGER.warning(
+                "Type annotation "
+                    + entry.anchor()
+                    + " = "
+                    + entry.type()
+                    + " conflicts with the inferred "
+                    + inferred
+                    + "; the annotation is not applied (wala/ML#370)"
+                    + entry.attributionSuffix()
+                    + ".");
+            conflictCount++;
             continue;
           }
-          if (!dataflow.containsNode(var)) dataflow.addNode(var);
-          init.put(var, HashSetFactory.make(Set.of(entry.type())));
-          initOrigins.put(var, EnumSet.of(TensorOrigin.ANNOTATION));
+          if (merged == inferred) {
+            // Inert at this binding: the value is already typed and the annotation refines none
+            // of its axes. Reported per entry below rather than here, since being inert at one
+            // definition says nothing about the entry as a whole.
+            inertCount++;
+            continue;
+          }
+          init.put(var, HashSetFactory.make(merged));
+          EnumSet<TensorOrigin> origins = EnumSet.of(TensorOrigin.ANNOTATION);
+          Set<TensorOrigin> priorOrigins = initOrigins.get(var);
+          if (priorOrigins != null) origins.addAll(priorOrigins);
+          initOrigins.put(var, origins);
           mergeAnnotationIntoUpstreamSeeds(
               dataflow,
               init,
               initOrigins,
               var,
               entry.type(),
+              varyingAxes,
               entry.anchor(),
               entry.attributionSuffix());
           mergeAnnotationIntoDownstreamSeeds(
@@ -661,21 +635,59 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
               initOrigins,
               var,
               entry.type(),
+              varyingAxes,
               entry.anchor(),
               entry.attributionSuffix());
           LOGGER.fine(
               () ->
-                  "Applied type annotation "
+                  "Refined the inferred "
+                      + inferred
+                      + " with type annotation "
                       + entry.anchor()
                       + " = "
                       + entry.type()
                       + " at "
                       + describe(var.getPointerKey())
-                      + " (wala/ML#370)"
+                      + " (wala/ML#771)"
                       + entry.attributionSuffix()
                       + ".");
           applied = true;
+          continue;
         }
+        if (!dataflow.containsNode(var)) dataflow.addNode(var);
+        init.put(var, HashSetFactory.make(Set.of(entry.type())));
+        initOrigins.put(var, EnumSet.of(TensorOrigin.ANNOTATION));
+        mergeAnnotationIntoUpstreamSeeds(
+            dataflow,
+            init,
+            initOrigins,
+            var,
+            entry.type(),
+            varyingAxes,
+            entry.anchor(),
+            entry.attributionSuffix());
+        mergeAnnotationIntoDownstreamSeeds(
+            builder,
+            dataflow,
+            init,
+            initOrigins,
+            var,
+            entry.type(),
+            varyingAxes,
+            entry.anchor(),
+            entry.attributionSuffix());
+        LOGGER.fine(
+            () ->
+                "Applied type annotation "
+                    + entry.anchor()
+                    + " = "
+                    + entry.type()
+                    + " at "
+                    + describe(var.getPointerKey())
+                    + " (wala/ML#370)"
+                    + entry.attributionSuffix()
+                    + ".");
+        applied = true;
       }
       if (!matched)
         LOGGER.warning(
@@ -714,11 +726,13 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
    *
    * @param inferred The inferred members at the annotated binding.
    * @param annotation The annotation's declared type.
+   * @param varyingAxes The axes on which the entry's bindings hold more than one extent; see {@link
+   *     #varyingAxes}.
    * @return The merged members; {@code inferred} itself (same reference) when the annotation adds
    *     no information; or {@code null} on an axis conflict.
    */
   private static Set<TensorType> mergeAnnotationIntoInferredTypes(
-      Set<TensorType> inferred, TensorType annotation) {
+      Set<TensorType> inferred, TensorType annotation, Set<Integer> varyingAxes) {
     Set<TensorType> merged = HashSetFactory.make();
     boolean changed = false;
     for (TensorType member : inferred) {
@@ -729,7 +743,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       List<Dimension<?>> dims = member.getDims();
       if (dims == null) dims = annotation.getDims();
       else if (annotation.getDims() != null) {
-        dims = mergeAnnotationDims(dims, annotation.getDims());
+        dims = mergeAnnotationDims(dims, annotation.getDims(), varyingAxes);
         if (dims == null) return null;
       }
       TensorType mergedMember = TensorType.of(dtype, dims, member.layout());
@@ -842,6 +856,8 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
    * @param initOrigins The seed-origin map to stamp.
    * @param var The matched binding's variable.
    * @param annotation The annotation's type.
+   * @param varyingAxes The axes on which the entry's bindings hold more than one extent; see {@link
+   *     #varyingAxes}.
    * @param anchor The annotation's anchor, for logging.
    * @param attributionSuffix The annotation's attribution suffix, for logging.
    */
@@ -851,6 +867,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       Map<PointsToSetVariable, Set<TensorOrigin>> initOrigins,
       PointsToSetVariable var,
       TensorType annotation,
+      Set<Integer> varyingAxes,
       String anchor,
       String attributionSuffix) {
     if (!dataflow.containsNode(var)) return;
@@ -869,7 +886,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
           if (visited.size() < UPSTREAM_ANNOTATION_MERGE_CAP) work.add(pred);
           continue;
         }
-        Set<TensorType> merged = mergeAnnotationIntoInferredTypes(seed, annotation);
+        Set<TensorType> merged = mergeAnnotationIntoInferredTypes(seed, annotation, varyingAxes);
         if (merged == null) {
           LOGGER.warning(
               "Type annotation "
@@ -929,6 +946,8 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
    * @param initOrigins The seed-origin map to stamp.
    * @param var The matched binding's variable.
    * @param annotation The annotation's type.
+   * @param varyingAxes The axes on which the entry's bindings hold more than one extent; see {@link
+   *     #varyingAxes}.
    * @param anchor The annotation's anchor, for logging.
    * @param attributionSuffix The annotation's attribution suffix, for logging.
    */
@@ -939,6 +958,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       Map<PointsToSetVariable, Set<TensorOrigin>> initOrigins,
       PointsToSetVariable var,
       TensorType annotation,
+      Set<Integer> varyingAxes,
       String anchor,
       String attributionSuffix) {
     if (!dataflow.containsNode(var)) return;
@@ -973,7 +993,7 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
           continue;
         }
         if (!holdsOnly(pa, succ, held)) continue; // A different value: stop this path.
-        Set<TensorType> merged = mergeAnnotationIntoInferredTypes(seed, annotation);
+        Set<TensorType> merged = mergeAnnotationIntoInferredTypes(seed, annotation, varyingAxes);
         if (merged == null) {
           LOGGER.warning(
               "Type annotation "
@@ -1037,6 +1057,45 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
   private static final int UPSTREAM_ANNOTATION_MERGE_CAP = 64;
 
   /**
+   * The axes on which the bindings of a sidecar entry hold more than one extent (<a
+   * href="https://github.com/wala/ML/issues/1506">wala/ML#1506</a>).
+   *
+   * <p>An entry names an axis whose size changes from call to call. The analysis can resolve such
+   * an axis to a number at each call, as a batch read from configuration at two call sites, and
+   * then no single binding shows the variation: each holds its own number, or a context-insensitive
+   * one holds them all. So the variation is judged over every member of every binding the entry
+   * matched, and an axis whose members do not all hold the same dimension is a varying one. Only
+   * members of the entry's rank count, as a member of another rank conflicts whatever its axes
+   * hold.
+   *
+   * @param bindings The variables the entry matched.
+   * @param init The seeds at those variables; a binding with none contributes nothing.
+   * @param annotation The entry's declared type.
+   * @return The indices of the varying axes; empty when the entry declares an unknown rank.
+   */
+  private static Set<Integer> varyingAxes(
+      List<PointsToSetVariable> bindings,
+      Map<PointsToSetVariable, Set<TensorType>> init,
+      TensorType annotation) {
+    List<Dimension<?>> annotated = annotation.getDims();
+    if (annotated == null) return Collections.emptySet();
+    List<Set<Dimension<?>>> held = new ArrayList<>(annotated.size());
+    for (int i = 0; i < annotated.size(); i++) held.add(HashSetFactory.make());
+    for (PointsToSetVariable var : bindings) {
+      Set<TensorType> inferred = init.get(var);
+      if (inferred == null) continue;
+      for (TensorType member : inferred) {
+        List<Dimension<?>> dims = member.getDims();
+        if (dims == null || dims.size() != annotated.size()) continue;
+        for (int i = 0; i < dims.size(); i++) held.get(i).add(dims.get(i));
+      }
+    }
+    Set<Integer> varying = HashSetFactory.make();
+    for (int i = 0; i < held.size(); i++) if (held.get(i).size() > 1) varying.add(i);
+    return varying;
+  }
+
+  /**
    * Merges an annotation's dims into an inferred member's dims per axis (wala/ML#800). An axis
    * agrees when equal; an inferred {@link UnresolvedDim} accepts the annotation's {@link
    * NumericDim}, since {@code Unresolved} asserts precisely that the size is a fixed runtime
@@ -1052,8 +1111,11 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
    * of the three keeps its inferred axis against it (wala/ML#1045). Against an inferred {@link
    * NumericDim} a name still conflicts: an author names an axis whose size changes from call to
    * call, and the analysis holding one fixed extent there says the entry describes a different
-   * value than the one it matched. Names are not checked against each other, so an entry repeating
-   * a name across axes asserts no equality between them. Every other disagreement still conflicts.
+   * value than the one it matched. That holds only where every binding of the entry holds that one
+   * number: where they hold different extents, the axis is one whose size changes from call to call
+   * and the name keeps each number (wala/ML#1506). Names are not checked against each other, so an
+   * entry repeating a name across axes asserts no equality between them. Every other disagreement
+   * still conflicts.
    *
    * <p>Rank mismatch remains a conflict under any rule. Filling an extent is recoverable; changing
    * a value's rank on a stale entry is not, and it is the change most likely to produce a shape no
@@ -1061,10 +1123,12 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
    *
    * @param inferred The inferred member's dims.
    * @param annotated The annotation's dims.
+   * @param varyingAxes The axes on which the entry's bindings hold more than one extent; see {@link
+   *     #varyingAxes}.
    * @return The merged dims, or {@code null} on a rank or axis conflict.
    */
   private static List<Dimension<?>> mergeAnnotationDims(
-      List<Dimension<?>> inferred, List<Dimension<?>> annotated) {
+      List<Dimension<?>> inferred, List<Dimension<?>> annotated, Set<Integer> varyingAxes) {
     if (inferred.size() != annotated.size()) return null;
     List<Dimension<?>> out = new ArrayList<>(inferred.size());
     for (int i = 0; i < inferred.size(); i++) {
@@ -1088,6 +1152,11 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
               || inf instanceof DynamicDim
               || isExtentPlaceholder(inf))
           && ann instanceof SymbolicDim) out.add(inf);
+      // A number the entry's bindings do not all agree on is a size that changes from call to
+      // call, which is what a name says (wala/ML#1506), so the name keeps it. Only a number every
+      // binding holds is one fixed extent that the name contradicts.
+      else if (inf instanceof NumericDim && ann instanceof SymbolicDim && varyingAxes.contains(i))
+        out.add(inf);
       else return null;
     }
     return out;

@@ -192,6 +192,22 @@
       "dtype": "uint8",
       "shape": "4830 2900 3",
       "attribution": "fixture: mirrors the decoded-JPEG entry; the crop of the array and its numpy() result must keep the annotated dtype and channel"
+    },
+    {
+      "module": "driver_named_batch.py",
+      "function": "make",
+      "variable": "x",
+      "dtype": "float32",
+      "shape": "b 4",
+      "attribution": "fixture: names the batch, which differs between the two calls, and states the label count read from the data (wala/ML#1506)"
+    },
+    {
+      "module": "driver_fixed_batch.py",
+      "function": "make",
+      "variable": "x",
+      "dtype": "float32",
+      "shape": "b 4",
+      "attribution": "fixture: names a batch the analysis holds as one fixed size, which still conflicts (wala/ML#1506)"
     }
   ]
 }
