@@ -3722,6 +3722,27 @@ public class TestShapeOps extends AbstractTensorTest {
   }
 
   /**
+   * A {@code tf.concat} of a value that may be a boolean mask's result, whose batch is
+   * data-dependent, or a tensor whose batch is a fixed size the analysis cannot compute, keeps both
+   * batches (wala/ML#1501). The axis fill (wala/ML#1382) used to read the second's batch as dynamic
+   * because the first's was, losing it.
+   */
+  @Test
+  public void testConcatMixedBatch()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_concat_mixed_batch.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_32, asList(DynamicDim.INSTANCE, new NumericDim(6))),
+                new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(6))))));
+  }
+
+  /**
    * {@code np.vstack} over two matrices joins them along their first axis: {@code (6, 3)} of {@code
    * float64} (wala/ML#1159).
    *
