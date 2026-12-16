@@ -3937,6 +3937,33 @@ public class TestShapeOps extends AbstractTensorTest {
   }
 
   /**
+   * {@code tf.concat} in a decoding loop that appends each step's token, of a shape the analysis
+   * does not know, to the tokens so far: the tokens operand may hold the call's own result, so the
+   * stacked extent is unknown, but every round shares the operand's rank and first axis, so the
+   * result is {@code (1, Dynamic)} rather than a tensor of unknown rank (wala/ML#1507). The {@code
+   * (1, 3)} is the initial tokens, for a loop that runs no rounds.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testConcatDecodeLoop()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_concat_decode_loop.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(INT_32, 1, 3),
+                new TensorType(INT_32, asList(new NumericDim(1), DynamicDim.INSTANCE)))));
+  }
+
+  /**
    * {@code np.vstack} over two 1-D arrays raises each to a row first: {@code (2, 3)} of {@code
    * float64}, not the {@code (6,)} a concatenation gives (wala/ML#1159).
    *
