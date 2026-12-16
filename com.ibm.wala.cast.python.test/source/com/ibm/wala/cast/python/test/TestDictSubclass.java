@@ -40,4 +40,16 @@ public class TestDictSubclass extends TestJythonCallGraphShape {
   public void testItems() throws ClassHierarchyException, CancelException, IOException {
     assertEquals(Set.of("491"), sinkPointees("dict_subclass_items.py"));
   }
+
+  /** A copy holds the stored entry, not the class's method. */
+  @Test
+  public void testCopy() throws ClassHierarchyException, CancelException, IOException {
+    assertEquals(Set.of("501"), sinkPointees("dict_subclass_copy.py"));
+  }
+
+  /** The items' keys include an integer key, which no attribute name matches. */
+  @Test
+  public void testItemsIntegerKey() throws ClassHierarchyException, CancelException, IOException {
+    assertEquals(Set.of("7"), sinkPointees("dict_subclass_int_key.py"));
+  }
 }
