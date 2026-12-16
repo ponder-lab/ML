@@ -49,6 +49,16 @@ public class TestParsedDefaults extends AbstractTensorTest {
   }
 
   /**
+   * A {@code get} with a default on an instance of a class that extends {@code dict}, filled from a
+   * parsed dictionary's items as a configuration loader does (wala/ML#1500): the instance's keys
+   * are the parsed ones, so it may hold the read's key.
+   */
+  @Test
+  public void testGetSubclassCopied() throws ClassHierarchyException, CancelException, IOException {
+    assertEquals(Set.of("4096", "Lunknown_value"), sinkPointees("dict_subclass_parsed_default.py"));
+  }
+
+  /**
    * A {@code get} with a default on a dictionary filled under names the analysis reads: every key
    * it may hold is seen, so the read takes the stored value and the default alone.
    */
