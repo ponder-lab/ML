@@ -1916,6 +1916,12 @@ public abstract class TensorGenerator implements Cloneable {
    * could not compute), when a member is a scalar, which {@code len} rejects, or when some member's
    * shape does not resolve.
    *
+   * <p>A parameter resolves through its callers, as in {@code make(len(labels))}, where the length
+   * is computed in the caller and reaches the shape through {@code make}'s parameter. Every
+   * caller's argument must be an integer literal or a {@code len} result this arm resolves, and at
+   * least one must be the latter; otherwise the arm declines, and a parameter only literals reach
+   * keeps the points-to analysis's reading.
+   *
    * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
    * @param node The {@link CGNode} whose IR defines {@code vn}.
    * @param vn The value number of the candidate {@code len} result.
@@ -1924,7 +1930,30 @@ public abstract class TensorGenerator implements Cloneable {
    */
   private Set<Dimension<?>> resolveLenOfTensorDims(
       PropagationCallGraphBuilder builder, CGNode node, int vn) {
-    if (!(node.getDU().getDef(vn) instanceof PythonInvokeInstruction invoke)) return null;
+    return this.resolveLenOfTensorDims(builder, node, vn, HashSetFactory.make());
+  }
+
+  /**
+   * {@link #resolveLenOfTensorDims(PropagationCallGraphBuilder, CGNode, int)}, on a walk through
+   * callers.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param node The {@link CGNode} whose IR defines {@code vn}.
+   * @param vn The value number of the candidate {@code len} result.
+   * @param visited The {@code (node, vn)} pairs already on this walk, breaking cycles.
+   * @return The leading sizes, or {@code null} when the arm declines.
+   */
+  private Set<Dimension<?>> resolveLenOfTensorDims(
+      PropagationCallGraphBuilder builder,
+      CGNode node,
+      int vn,
+      Set<Pair<CGNode, Integer>> visited) {
+    if (vn <= 0 || node.getIR() == null || node.getDU() == null) return null;
+    if (!visited.add(Pair.make(node, vn))) return null;
+    SSAInstruction def = node.getDU().getDef(vn);
+    if (def == null && !node.getIR().getSymbolTable().isConstant(vn))
+      return this.resolveLenOfTensorDimsViaCallers(builder, node, vn, visited);
+    if (!(def instanceof PythonInvokeInstruction invoke)) return null;
     // Exactly `len(x)`: the callable plus one positional argument.
     if (invoke.getNumberOfUses() != 2 || !callsOnlyLen(builder, node, invoke)) return null;
     int argVn = invoke.getUse(1);
@@ -1977,6 +2006,50 @@ public abstract class TensorGenerator implements Cloneable {
                 + leading
                 + " (wala/ML#1254).");
     return leading;
+  }
+
+  /**
+   * The parameter arm of {@link #resolveLenOfTensorDims(PropagationCallGraphBuilder, CGNode, int,
+   * Set)}: the union of what every caller passes, each an integer literal or a {@code len} result
+   * the arm resolves, with at least one of the latter.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param node The {@link CGNode} whose parameter {@code vn} is.
+   * @param vn The parameter's value number.
+   * @param visited The {@code (node, vn)} pairs already on this walk, breaking cycles.
+   * @return The sizes the callers pass, or {@code null} when some caller's argument declines or no
+   *     caller passes a {@code len} result.
+   */
+  private Set<Dimension<?>> resolveLenOfTensorDimsViaCallers(
+      PropagationCallGraphBuilder builder,
+      CGNode node,
+      int vn,
+      Set<Pair<CGNode, Integer>> visited) {
+    int paramPos = parameterPosition(node, vn);
+    if (paramPos < 0) return null;
+    Set<Dimension<?>> sizes = HashSetFactory.make();
+    boolean anyLen = false;
+    for (Pair<CGNode, SSAAbstractInvokeInstruction> callerInvoke :
+        getCallerInvokes(builder, node)) {
+      CGNode caller = callerInvoke.fst;
+      if (!(callerInvoke.snd instanceof PythonInvokeInstruction call)) return null;
+      // A keyword-passed or defaulted argument is not mapped here: decline.
+      if (paramPos >= call.getNumberOfPositionalParameters() - 1) return null;
+      int argVn = call.getUse(paramPos + 1);
+      if (argVn <= 0 || caller.getIR() == null) return null;
+      SymbolTable st = caller.getIR().getSymbolTable();
+      if (st.isNumberConstant(argVn)) {
+        Number literal = (Number) st.getConstantValue(argVn);
+        if (literal.doubleValue() != literal.intValue()) return null;
+        sizes.add(new NumericDim(literal.intValue()));
+        continue;
+      }
+      Set<Dimension<?>> passed = this.resolveLenOfTensorDims(builder, caller, argVn, visited);
+      if (passed == null) return null;
+      sizes.addAll(passed);
+      anyLen = true;
+    }
+    return anyLen ? sizes : null;
   }
 
   /**

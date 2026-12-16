@@ -49,6 +49,20 @@ public class TestLenLeadingSize extends AbstractTensorTest {
     test(FILE, "consume_list_len", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
   }
 
+  /**
+   * A parameter that one call passes 10 and others the lengths of ndarrays of lengths 3 and 2, one
+   * size per call.
+   */
+  @Test
+  public void testParameterLen() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        FILE,
+        "consume_param_len",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_10_FLOAT32, TENSOR_3_FLOAT32, TENSOR_2_FLOAT32)));
+  }
+
   /** A {@code Dense} layer whose units are the length of an ndarray of shape {@code (3, 4)}. */
   @Test
   public void testDenseUnits() throws ClassHierarchyException, CancelException, IOException {

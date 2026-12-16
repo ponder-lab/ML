@@ -35,6 +35,15 @@ def consume_dense_units(t):
     assert t.dtype == tf.float32
 
 
+def consume_param_len(t):
+    assert t.shape in ((10,), (3,), (2,))
+    assert t.dtype == tf.float32
+
+
+def ones_of(n):
+    consume_param_len(tf.ones([n]))
+
+
 a = np.zeros((3, 4), dtype=np.float32)
 assert len(a) == 3
 consume_array_len(tf.ones([len(a)]))
@@ -54,3 +63,8 @@ xs = [1, 2, 3]
 consume_list_len(tf.ones([len(xs)]))
 
 consume_dense_units(tf.keras.layers.Dense(len(a))(tf.ones([2, 4])))
+
+# A length computed in the caller reaches the shape through a parameter, beside a literal.
+ones_of(10)
+for x in [np.zeros((3, 4)), np.zeros((2, 4))]:
+    ones_of(len(x))
