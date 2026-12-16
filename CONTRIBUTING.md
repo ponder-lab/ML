@@ -79,6 +79,8 @@ pip install pre-commit && pre-commit install
 
 After install, every `git commit` triggers `mvn spotless:apply` (which formats the whole repo) and `black --fast` (which formats touched Python files), so CI's `spotless:check` and `black --check` stay green. To run all hooks ad-hoc against the whole tree: `pre-commit run --all-files`.
 
+In Markdown files, Spotless indents with tabs, except inside a fenced code block that starts at the beginning of a line: there, an example keeps the indentation it is written with, as a YAML or two-space JSON example needs. Close each such block with a bare ```` ``` ```` line, since fences pair in order and any other closing line shifts every later pair in the file.
+
 If you prefer to run the formatters manually instead, the equivalent commands from the project root are:
 
 ```bash
