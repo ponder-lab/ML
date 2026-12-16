@@ -612,18 +612,40 @@ public class Concat extends TensorGenerator {
       else candidates.add(this.promoteElementShapes(elemResult.members()));
     }
 
+    if (candidates.isEmpty()) return ShapeResult.unknown();
     long combinations = 1;
     for (Set<List<Dimension<?>>> shapes : candidates) combinations *= shapes.size();
-    if (combinations > MAX_COMPOSITION_COMBINATIONS) {
+    // The cap bounds the result, not the combinations: most combinations of elements with several
+    // shapes cannot run, as one whose elements disagree on a non-axis extent, so their results are
+    // few although the combinations are many (wala/ML#1503). Past either bound, such an element
+    // counts as unknown, as before.
+    Set<List<Dimension<?>>> outShapes =
+        combinations <= MAX_ENUMERATED_COMBINATIONS
+            ? this.compose(candidates, anyUnknown, axis)
+            : null;
+    if (outShapes == null || outShapes.size() > MAX_COMPOSITION_COMBINATIONS) {
       int before = candidates.size();
       candidates.removeIf(shapes -> shapes.size() > 1);
       if (candidates.size() < before) anyUnknown = true;
+      if (candidates.isEmpty()) return ShapeResult.unknown();
+      outShapes = this.compose(candidates, anyUnknown, axis);
     }
-    if (candidates.isEmpty()) return ShapeResult.unknown();
+    if (outShapes.isEmpty()) return ShapeResult.unknown();
+    return ShapeResult.of(outShapes);
+  }
 
-    // A combination whose elements disagree on the rank or on a non-axis extent cannot run, since
-    // `tf.concat` raises on it, so it contributes nothing; the result is unknown only when no
-    // combination can run.
+  /**
+   * Concatenates each combination of one shape per element and collects the results. A combination
+   * whose elements disagree on the rank or on a non-axis extent cannot run, since {@code tf.concat}
+   * raises on it, so it contributes nothing.
+   *
+   * @param candidates The known elements' possible shapes, in order.
+   * @param anyUnknown Whether some element's shape is unknown, so its axis extent is too.
+   * @param axis The axis argument.
+   * @return The results, empty when no combination can run.
+   */
+  private Set<List<Dimension<?>>> compose(
+      List<Set<List<Dimension<?>>>> candidates, boolean anyUnknown, int axis) {
     Set<List<Dimension<?>>> outShapes = HashSetFactory.make();
     List<List<List<Dimension<?>>>> combos = new ArrayList<>();
     combos.add(new ArrayList<>());
@@ -642,12 +664,20 @@ public class Concat extends TensorGenerator {
           concatenate(known, anyUnknown, this.concatenationAxis(axis, known.get(0).size()));
       if (outShape != null) outShapes.add(outShape);
     }
-    if (outShapes.isEmpty()) return ShapeResult.unknown();
-    return ShapeResult.of(outShapes);
+    return outShapes;
   }
 
-  /** The cross-product cap for multi-shape elements, as for Einsum's inputs (wala/ML#737). */
+  /**
+   * The cap on a concatenation's results from multi-shape elements, as for Einsum's inputs
+   * (wala/ML#737).
+   */
   private static final int MAX_COMPOSITION_COMBINATIONS = 8;
+
+  /**
+   * The most combinations of multi-shape elements enumerated to find the results, most of which may
+   * not run (wala/ML#1503).
+   */
+  private static final int MAX_ENUMERATED_COMBINATIONS = 64;
 
   /**
    * Concatenates one shape per known element along an axis.

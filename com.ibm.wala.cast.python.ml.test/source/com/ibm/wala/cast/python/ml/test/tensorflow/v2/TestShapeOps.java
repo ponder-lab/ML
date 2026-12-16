@@ -3722,6 +3722,27 @@ public class TestShapeOps extends AbstractTensorTest {
   }
 
   /**
+   * A {@code tf.concat} of a value that may have one of three batches with itself: of its nine
+   * combinations, only the three whose batches agree can run, so the result is their three shapes
+   * rather than unknown (wala/ML#1503).
+   */
+  @Test
+  public void testConcatManyBatches()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_concat_many_batches.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(FLOAT_32, 1, 6),
+                TensorType.of(FLOAT_32, 2, 6),
+                TensorType.of(FLOAT_32, 4, 6))));
+  }
+
+  /**
    * {@code np.vstack} over two matrices joins them along their first axis: {@code (6, 3)} of {@code
    * float64} (wala/ML#1159).
    *
