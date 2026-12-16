@@ -1370,6 +1370,7 @@ public abstract class AbstractTensorTest extends TestPythonMLCallGraphShape {
    * @throws CancelException On analysis cancellation.
    * @throws IOException On I/O error reading the fixture.
    */
+  @Override
   protected Set<String> sinkPointees(String file)
       throws ClassHierarchyException, CancelException, IOException {
     PythonTensorAnalysisEngine engine =
