@@ -3821,10 +3821,11 @@ public class TestShapeOps extends AbstractTensorTest {
    * round's size per evaluation, {@code 100} through {@code 450} and {@code 10} through {@code 45},
    * until the union passed the member-set cap and read unknown rank. Read as unknown, it gives the
    * runtime's {@code (50, 1)}, {@code (100, 1)} and {@code (5, 1)}, a {@code Dynamic} leading axis
-   * that covers {@code (15, 1)}, and {@code (10, 1)}, the operand after one round, which the
-   * analysis cannot rule out because it does not bound the loop's trip count (wala/ML#1507). The
-   * {@code (0, 1)} comes from the initializer's {@code groups is None} arm, which the analysis does
-   * not prune for the call that passes {@code groups}.
+   * that covers {@code (15, 1)}, and {@code (10, 1)}, the result of one round: the operand's first
+   * read had a single shape, which is enumerated, since only an operand with several shapes is read
+   * as unknown when it may hold the call's own result (wala/ML#1507). The {@code (0, 1)} comes from
+   * the initializer's {@code groups is None} arm, which the analysis does not prune for the call
+   * that passes {@code groups}.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -3848,6 +3849,28 @@ public class TestShapeOps extends AbstractTensorTest {
                 TensorType.of(INT_32, 5, 1),
                 TensorType.of(INT_32, 0, 1),
                 new TensorType(INT_32, asList(DynamicDim.INSTANCE, new NumericDim(1))))));
+  }
+
+  /**
+   * {@code np.vstack} in a helper called twice, the outer call stacking the inner one's result:
+   * each call has its own allocation, so the outer operand's two shapes, {@code (5, 1)} and {@code
+   * (9, 1)}, are enumerated rather than read as the call's own result, giving {@code (9, 1)} and
+   * {@code (13, 1)} (wala/ML#1507).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpVstackNestedCalls()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_vstack_nested_calls.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 9, 1), TensorType.of(FLOAT_64, 13, 1))));
   }
 
   /**
