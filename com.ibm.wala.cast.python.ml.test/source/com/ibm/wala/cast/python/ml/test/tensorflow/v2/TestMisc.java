@@ -1915,6 +1915,90 @@ public class TestMisc extends AbstractTensorTest {
   }
 
   /**
+   * Witness for <a href="https://github.com/wala/ML/issues/1506">wala/ML#1506</a>: an annotation
+   * that names an axis the analysis resolves to a different number at each call still fills another
+   * axis.
+   *
+   * <p>{@code make} is called with a batch of 10 and a batch of 1, so the analysis holds its
+   * leading axis as 10 and as 1, and the entry, covering both calls, names it. Before this the name
+   * conflicted with each number and the whole entry was discarded, leaving the second axis open.
+   *
+   * @throws Exception On analysis error.
+   */
+  @Test
+  public void testNamedAnnotationAxisKeepsVaryingNumericAxis() throws Exception {
+    List<String> warnings =
+        sidecarWarnings(
+            "driver_named_batch.py",
+            "consume",
+            Map.of(2, Set.of(TensorType.of(FLOAT_32, 10, 4), TensorType.of(FLOAT_32, 1, 4))));
+    assertTrue(
+        "A named axis must not conflict with an axis whose extent differs between calls"
+            + " (wala/ML#1506). Warnings: "
+            + warnings,
+        warnings.stream()
+            .noneMatch(w -> w.contains("driver_named_batch") && w.contains("conflicts")));
+  }
+
+  /**
+   * A named entry axis still conflicts with an axis the analysis holds as one fixed number (<a
+   * href="https://github.com/wala/ML/issues/1506">wala/ML#1506</a>, keeping the <a
+   * href="https://github.com/wala/ML/issues/1045">wala/ML#1045</a> rule).
+   *
+   * <p>{@code make} is only called with a batch of 10. A name says the size changes from call to
+   * call, which the one size the analysis holds contradicts, so the entry is reported in conflict
+   * and not applied.
+   *
+   * @throws Exception On analysis error.
+   */
+  @Test
+  public void testNamedAnnotationAxisConflictsWithFixedNumericAxis() throws Exception {
+    List<String> warnings =
+        sidecarWarnings(
+            "driver_fixed_batch.py",
+            "consume",
+            Map.of(
+                2,
+                Set.of(new TensorType(FLOAT_32, asList(new NumericDim(10), DynamicDim.INSTANCE)))));
+    assertTrue(
+        "A named axis must still conflict with an axis held as one fixed number (wala/ML#1506)."
+            + " Warnings: "
+            + warnings,
+        warnings.stream()
+            .anyMatch(w -> w.contains("driver_fixed_batch") && w.contains("conflicts")));
+  }
+
+  /**
+   * A named entry axis keeps a number when the other binding's extent there is {@code Unresolved}
+   * (<a href="https://github.com/wala/ML/issues/1506">wala/ML#1506</a>).
+   *
+   * <p>{@code make} is called with a batch of 10 and with a length the analysis cannot compute.
+   * {@code Unresolved} is a fixed size that may or may not be 10 (wala/ML#721), so nothing shows
+   * the axis is one fixed size, and the entry applies at both calls: the name keeps each batch and
+   * the entry fills the second axis.
+   *
+   * @throws Exception On analysis error.
+   */
+  @Test
+  public void testNamedAnnotationAxisKeepsNumericBesideUnresolvedAxis() throws Exception {
+    List<String> warnings =
+        sidecarWarnings(
+            "driver_unresolved_batch.py",
+            "consume",
+            Map.of(
+                2,
+                Set.of(
+                    TensorType.of(FLOAT_32, 10, 4),
+                    new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(4))))));
+    assertTrue(
+        "A named axis must not conflict with a number beside an Unresolved extent"
+            + " (wala/ML#1506). Warnings: "
+            + warnings,
+        warnings.stream()
+            .noneMatch(w -> w.contains("driver_unresolved_batch") && w.contains("conflicts")));
+  }
+
+  /**
    * Witness for <a href="https://github.com/wala/ML/issues/1046">wala/ML#1046</a>: an annotation on
    * a binding its function returns reaches the caller.
    *
