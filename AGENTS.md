@@ -125,13 +125,13 @@ When debugging why a tensor variable isn't recognized, check the `TensorTypeAnal
 
 **Critical.** See the class-level Javadoc on `TensorGenerator` and the "Tensor Type Generators" section of `CONTRIBUTING.md`. The short version:
 
-| Meaning | shapes | dtypes |
-|---|---|---|
-| Not a tensor (⊥) | `Collections.emptySet()` | `Collections.emptySet()` |
-| Tensor, both unknown | `null` | `EnumSet.of(DType.UNKNOWN)` |
-| Tensor, shape known, dtype unknown | `{shapes…}` | `EnumSet.of(DType.UNKNOWN)` |
-| Tensor, shape unknown, dtype known | `null` | `{dtypes…}` |
-| Tensor, both known | `{shapes…}` | `{dtypes…}` |
+Meaning | shapes | dtypes
+--|--|--
+Not a tensor (⊥) | `Collections.emptySet()` | `Collections.emptySet()`
+Tensor, both unknown | `null` | `EnumSet.of(DType.UNKNOWN)`
+Tensor, shape known, dtype unknown | `{shapes…}` | `EnumSet.of(DType.UNKNOWN)`
+Tensor, shape unknown, dtype known | `null` | `{dtypes…}`
+Tensor, both known | `{shapes…}` | `{dtypes…}`
 
 Empty set on one axis **must** be paired with empty set on the other (you can't have "not a tensor for shape but a tensor for dtype"). The most common mistake is returning `Collections.emptySet()` when you meant "unknown" (⊤) — that silently drops the variable from downstream analysis.
 
