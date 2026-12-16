@@ -401,7 +401,16 @@ public class TestCorpusFixtures extends AbstractTensorTest {
                 // `sample_sequence`'s `batch_size` default, `None`, beside the configuration's
                 // unseen value (wala/ML#1339).
                 new TensorType(UNKNOWN, asList(DynamicDim.INSTANCE, new NumericDim(1))),
-                new TensorType(INT_32, asList(DynamicDim.INSTANCE, new NumericDim(1)))),
+                new TensorType(INT_32, asList(DynamicDim.INSTANCE, new NumericDim(1))),
+                // The batches the program writes to the configuration (wala/ML#1500): the loader's
+                // `gpt_param.batch_size = 1` and the generation script's `param.batch_size = 10`.
+                new TensorType(UNKNOWN, asList(new NumericDim(1), new NumericDim(1))),
+                new TensorType(INT_32, asList(new NumericDim(1), new NumericDim(1))),
+                new TensorType(UNKNOWN, asList(new NumericDim(10), new NumericDim(1))),
+                new TensorType(INT_32, asList(new NumericDim(10), new NumericDim(1))),
+                // `samples.py`'s `__main__` block calls `top_p_logits` on three rows, which joins
+                // the loop's call through the one analysis of that function.
+                new TensorType(INT_32, asList(new NumericDim(3), new NumericDim(1)))),
             4,
             Set.of(
                 new TensorType(
@@ -436,6 +445,43 @@ public class TestCorpusFixtures extends AbstractTensorTest {
                     FLOAT_32,
                     asList(
                         DynamicDim.INSTANCE,
+                        UnresolvedDim.INSTANCE,
+                        new NumericDim(2),
+                        UnresolvedDim.INSTANCE,
+                        UnresolvedDim.INSTANCE,
+                        UnresolvedDim.INSTANCE)),
+                // The configuration's written batches, 1 and 10 (wala/ML#1500).
+                new TensorType(
+                    FLOAT_32,
+                    asList(
+                        new NumericDim(1),
+                        UnresolvedDim.INSTANCE,
+                        new NumericDim(2),
+                        UnresolvedDim.INSTANCE,
+                        new SymbolicDim("?"),
+                        UnresolvedDim.INSTANCE)),
+                new TensorType(
+                    FLOAT_32,
+                    asList(
+                        new NumericDim(1),
+                        UnresolvedDim.INSTANCE,
+                        new NumericDim(2),
+                        UnresolvedDim.INSTANCE,
+                        UnresolvedDim.INSTANCE,
+                        UnresolvedDim.INSTANCE)),
+                new TensorType(
+                    FLOAT_32,
+                    asList(
+                        new NumericDim(10),
+                        UnresolvedDim.INSTANCE,
+                        new NumericDim(2),
+                        UnresolvedDim.INSTANCE,
+                        new SymbolicDim("?"),
+                        UnresolvedDim.INSTANCE)),
+                new TensorType(
+                    FLOAT_32,
+                    asList(
+                        new NumericDim(10),
                         UnresolvedDim.INSTANCE,
                         new NumericDim(2),
                         UnresolvedDim.INSTANCE,
@@ -1013,7 +1059,16 @@ public class TestCorpusFixtures extends AbstractTensorTest {
                 // `sample_sequence`'s `batch_size` default, `None`, beside the configuration's
                 // unseen value (wala/ML#1339).
                 new TensorType(UNKNOWN, asList(DynamicDim.INSTANCE, new NumericDim(1))),
-                new TensorType(INT_32, asList(DynamicDim.INSTANCE, new NumericDim(1)))),
+                new TensorType(INT_32, asList(DynamicDim.INSTANCE, new NumericDim(1))),
+                // The batches the program writes to the configuration (wala/ML#1500): the loader's
+                // `gpt_param.batch_size = 1` and the generation script's `param.batch_size = 10`.
+                new TensorType(UNKNOWN, asList(new NumericDim(1), new NumericDim(1))),
+                new TensorType(INT_32, asList(new NumericDim(1), new NumericDim(1))),
+                new TensorType(UNKNOWN, asList(new NumericDim(10), new NumericDim(1))),
+                new TensorType(INT_32, asList(new NumericDim(10), new NumericDim(1))),
+                // `samples.py`'s `__main__` block calls `top_p_logits` on three rows, which joins
+                // the loop's call through the one analysis of that function.
+                new TensorType(INT_32, asList(new NumericDim(3), new NumericDim(1)))),
             4,
             Set.of(
                 new TensorType(
@@ -1048,6 +1103,43 @@ public class TestCorpusFixtures extends AbstractTensorTest {
                     FLOAT_32,
                     asList(
                         DynamicDim.INSTANCE,
+                        UnresolvedDim.INSTANCE,
+                        new NumericDim(2),
+                        UnresolvedDim.INSTANCE,
+                        UnresolvedDim.INSTANCE,
+                        UnresolvedDim.INSTANCE)),
+                // The configuration's written batches, 1 and 10 (wala/ML#1500).
+                new TensorType(
+                    FLOAT_32,
+                    asList(
+                        new NumericDim(1),
+                        UnresolvedDim.INSTANCE,
+                        new NumericDim(2),
+                        UnresolvedDim.INSTANCE,
+                        new SymbolicDim("?"),
+                        UnresolvedDim.INSTANCE)),
+                new TensorType(
+                    FLOAT_32,
+                    asList(
+                        new NumericDim(1),
+                        UnresolvedDim.INSTANCE,
+                        new NumericDim(2),
+                        UnresolvedDim.INSTANCE,
+                        UnresolvedDim.INSTANCE,
+                        UnresolvedDim.INSTANCE)),
+                new TensorType(
+                    FLOAT_32,
+                    asList(
+                        new NumericDim(10),
+                        UnresolvedDim.INSTANCE,
+                        new NumericDim(2),
+                        UnresolvedDim.INSTANCE,
+                        new SymbolicDim("?"),
+                        UnresolvedDim.INSTANCE)),
+                new TensorType(
+                    FLOAT_32,
+                    asList(
+                        new NumericDim(10),
                         UnresolvedDim.INSTANCE,
                         new NumericDim(2),
                         UnresolvedDim.INSTANCE,
