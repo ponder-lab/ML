@@ -3764,6 +3764,22 @@ public class TestShapeOps extends AbstractTensorTest {
   }
 
   /**
+   * A {@code tf.concat} of three elements with five possible batches each has 125 combinations,
+   * more than the analysis enumerates, so the elements with several shapes read unknown and so does
+   * the result (wala/ML#1503).
+   */
+  @Test
+  public void testConcatOverEnumeration()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_concat_over_enumeration.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
    * {@code np.vstack} over two matrices joins them along their first axis: {@code (6, 3)} of {@code
    * float64} (wala/ML#1159).
    *
