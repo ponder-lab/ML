@@ -2,8 +2,8 @@
 # cannot compute at another (wala/ML#1506).
 #
 # `make` is called with a batch of 10 and with the length of each label array, which the analysis
-# holds as `Unresolved`: a fixed size it could not compute, which may be 10 itself. That is no
-# evidence the axis varies, so an entry naming it still conflicts with the 10.
+# holds as `Unresolved`: a fixed size it could not compute, which may or may not be 10. Nothing shows
+# the axis is one fixed size, so an entry naming it keeps the 10 and fills the other axis.
 import numpy as np
 
 

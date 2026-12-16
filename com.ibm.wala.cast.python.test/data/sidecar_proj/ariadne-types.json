@@ -215,7 +215,7 @@
       "variable": "x",
       "dtype": "float32",
       "shape": "b 4",
-      "attribution": "fixture: names a batch held as 10 at one call and Unresolved at another, which is no evidence of variation and still conflicts (wala/ML#1506)"
+      "attribution": "fixture: names a batch held as 10 at one call and Unresolved at another, which does not show the axis is fixed, so the entry applies (wala/ML#1506)"
     }
   ]
 }

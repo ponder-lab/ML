@@ -47,7 +47,6 @@ import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
 import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
-import com.ibm.wala.cast.python.ml.types.TensorType.RaggedDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.SymbolicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import com.ibm.wala.cast.python.ssa.PythonInvokeInstruction;
@@ -1065,12 +1064,13 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
    * an axis to a number at each call, as a batch read from configuration at two call sites, and
    * then no single binding shows the variation: each holds its own number, or a context-insensitive
    * one holds them all. So the variation is judged over every member of every binding the entry
-   * matched. An axis is varying only on evidence that its size changes: two different numbers, or a
-   * number beside a {@link DynamicDim} or {@link RaggedDim}, whose runtime {@code None} says the
-   * size depends on the feed. An {@link UnresolvedDim} beside a number is no such evidence, since
-   * it is a fixed size the analysis could not compute and may be that very number (wala/ML#721), so
-   * a name still conflicts there. Only members of the entry's rank count, as a member of another
-   * rank conflicts whatever its axes hold.
+   * matched, and an axis whose members do not all hold the same dimension is a varying one. A name
+   * conflicts with a number only on evidence that the axis is one fixed size, every member holding
+   * that number, since an entry applies unless the analysis contradicts it. An {@link
+   * UnresolvedDim} beside a number is a fixed size the analysis could not compute (wala/ML#721),
+   * which may or may not be that number, so it is no such evidence and the axis counts as varying.
+   * Only members of the entry's rank count, as a member of another rank conflicts whatever its axes
+   * hold.
    *
    * @param bindings The variables the entry matched.
    * @param init The seeds at those variables; a binding with none contributes nothing.
@@ -1083,27 +1083,19 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
       TensorType annotation) {
     List<Dimension<?>> annotated = annotation.getDims();
     if (annotated == null) return Collections.emptySet();
-    List<Set<Dimension<?>>> numbers = new ArrayList<>(annotated.size());
-    for (int i = 0; i < annotated.size(); i++) numbers.add(HashSetFactory.make());
-    Set<Integer> feedDependent = HashSetFactory.make();
+    List<Set<Dimension<?>>> held = new ArrayList<>(annotated.size());
+    for (int i = 0; i < annotated.size(); i++) held.add(HashSetFactory.make());
     for (PointsToSetVariable var : bindings) {
       Set<TensorType> inferred = init.get(var);
       if (inferred == null) continue;
       for (TensorType member : inferred) {
         List<Dimension<?>> dims = member.getDims();
         if (dims == null || dims.size() != annotated.size()) continue;
-        for (int i = 0; i < dims.size(); i++) {
-          Dimension<?> dim = dims.get(i);
-          if (dim instanceof NumericDim) numbers.get(i).add(dim);
-          else if (dim instanceof DynamicDim || dim instanceof RaggedDim) feedDependent.add(i);
-        }
+        for (int i = 0; i < dims.size(); i++) held.get(i).add(dims.get(i));
       }
     }
     Set<Integer> varying = HashSetFactory.make();
-    for (int i = 0; i < numbers.size(); i++) {
-      int count = numbers.get(i).size();
-      if (count > 1 || (count == 1 && feedDependent.contains(i))) varying.add(i);
-    }
+    for (int i = 0; i < held.size(); i++) if (held.get(i).size() > 1) varying.add(i);
     return varying;
   }
 
