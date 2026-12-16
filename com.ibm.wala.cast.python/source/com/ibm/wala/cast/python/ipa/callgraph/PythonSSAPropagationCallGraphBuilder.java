@@ -564,6 +564,30 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   private final List<LiteralSlice> literalSlices = new ArrayList<>();
 
   /**
+   * A {@code d.pop(key, default)} or {@code d.get(key, default)} read, kept until a solve shows
+   * whether {@code d} may be a dictionary the analysis doesn't allocate (wala/ML#1339).
+   *
+   * @param node The node holding the read.
+   * @param pc The read's instruction index.
+   * @param receiver The dictionary's value number.
+   * @param key The read's key's value number.
+   * @param result The read's result.
+   * @param defaultKeys The default's keys when it is invariant, or {@code null}.
+   * @param defaultKey The default's pointer key otherwise, or {@code null}.
+   */
+  private record UnseenDefaultRead(
+      CGNode node,
+      int pc,
+      int receiver,
+      int key,
+      PointerKey result,
+      InstanceKey[] defaultKeys,
+      PointerKey defaultKey) {}
+
+  /** The reads with a default not yet revised; see {@link #reviseUnseenDefaults}. */
+  private final List<UnseenDefaultRead> unseenDefaultReads = new ArrayList<>();
+
+  /**
    * Names the element types whose slice results get an allocation of their own (wala/ML#916); see
    * {@link #freshSliceResultTypes}.
    *
@@ -3301,6 +3325,20 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
           .new DictMethodOperator(
               node, inst.iIndex(), kind, key, resultKey, argumentKeys, argumentKey);
       int receiverVn = read.getObjectRef();
+      // Whether the dictionary is one the analysis doesn't allocate is known only once the analysis
+      // is solved, so the read is revised then (wala/ML#1339).
+      if (kind == DictMethodOperator.Kind.FIELD && argument >= 0)
+        getBuilder()
+            .unseenDefaultReads
+            .add(
+                new UnseenDefaultRead(
+                    node,
+                    inst.iIndex(),
+                    receiverVn,
+                    inst.getUse(1),
+                    resultKey,
+                    argumentKeys,
+                    argumentKey));
       PointerKey receiverKey = getPointerKeyForLocal(receiverVn);
       if (contentsAreInvariant(symtab, du, receiverVn) || system.isImplicit(receiverKey)) {
         operator.apply(getInvariantContents(symtab, du, node, receiverVn));
@@ -12848,7 +12886,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         boolean lists = reviseForChangedLists();
         boolean contexts = reviseTrainingContexts();
         boolean guards = validateGuards();
-        if (!lists && !contexts && !guards) break;
+        boolean defaults = reviseUnseenDefaults();
+        if (!lists && !contexts && !guards && !defaults) break;
         solver.solve(monitor);
         solves++;
       }
@@ -13779,6 +13818,20 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     boolean mayTakeUnseenValue(CGNode node, int vn);
 
     /**
+     * Whether a dictionary the analysis allocates may hold, under a key, a value no points-to set
+     * holds, as a copy of a parsed configuration's items may (<a
+     * href="https://github.com/wala/ML/issues/1339">wala/ML#1339</a>).
+     *
+     * @param node The node whose IR holds the dictionary's value and the key's.
+     * @param receiver The dictionary's value number.
+     * @param key The key's value number.
+     * @return {@code true} iff such an entry may be read under the key.
+     */
+    default boolean mayHoldUnseenEntry(CGNode node, int receiver, int key) {
+      return false;
+    }
+
+    /**
      * Whether an object is an instance of a class an {@code isinstance} test names (<a
      * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>), read off the current
      * points-to sets. Without an answer, the test decides nothing.
@@ -14394,7 +14447,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     if (objects.isEmpty()) return Truth.NEITHER;
     Truth truth = Truth.NEITHER;
     for (InstanceKey object : objects) {
-      truth = truth.or(guardValidator.isTensor(object));
+      // A value the analysis does not see may or may not be a tensor (wala/ML#1339).
+      truth = truth.or(isUnknownValue(object) ? Truth.BOTH : guardValidator.isTensor(object));
       if (truth == Truth.BOTH) break;
     }
     return truth;
@@ -14458,7 +14512,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         guardContents(node, node.getIR().getSymbolTable(), node.getDU(), call.getUse(0));
     if (callees == null || callees.isEmpty()) return null;
     for (InstanceKey callee : callees) if (!guardValidator.isTensorPredicate(callee)) return null;
-    return guardValidator.isTensor(object);
+    return isUnknownValue(object) ? Truth.BOTH : guardValidator.isTensor(object);
   }
 
   /** The type of the {@code isinstance} builtin's function object. */
@@ -14546,6 +14600,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    */
   private Truth instanceOfOneOf(
       InstanceKey object, Collection<InstanceKey> classObjects, SetReader reader) {
+    // A value the analysis does not see may be of any class (wala/ML#1339).
+    if (isUnknownValue(object)) return Truth.BOTH;
     boolean isOne = false, isNotOne = false, pending = false;
     for (InstanceKey classObject : classObjects) {
       Truth answer = guardValidator.isInstance(object, classObject, reader);
@@ -14635,6 +14691,53 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     boolean opened = false;
     for (ArmPruning pruning : new ArrayList<>(armPrunings.values())) opened |= pruning.validate();
     return opened;
+  }
+
+  /**
+   * Whether a key stands for a value the analysis does not see, of {@link PythonTypes#unknownValue}
+   * (wala/ML#1339): no fold decides a type or a value from it.
+   *
+   * @param key The instance key.
+   * @return {@code true} for such a key.
+   */
+  public static boolean isUnknownValue(InstanceKey key) {
+    return key != null
+        && key.concreteType() != null
+        && key.concreteType().getReference().equals(PythonTypes.unknownValue);
+  }
+
+  /**
+   * Revises each {@code d.pop(key, default)} and {@code d.get(key, default)} whose dictionary may
+   * be one the analysis doesn't allocate, such as a parsed configuration, or one it allocates but
+   * may hold an entry no points-to set holds under the key, as a copy of such a configuration's
+   * items does ({@link GuardValidator#mayHoldUnseenEntry}), once the analysis is solved
+   * (wala/ML#1339): the read yields its default, since the key may be absent, and a key of {@link
+   * PythonTypes#unknownValue}, since the dictionary may hold any value under the key. Without the
+   * second, a reader would take the default as the only value. A read is revised once; one whose
+   * dictionary is not yet found unseen is checked again after the next solve.
+   *
+   * @return {@code true} iff a read was revised, so the analysis must be solved again.
+   */
+  private boolean reviseUnseenDefaults() {
+    if (guardValidator == null || unseenDefaultReads.isEmpty()) return false;
+    boolean revised = false;
+    for (Iterator<UnseenDefaultRead> reads = unseenDefaultReads.iterator(); reads.hasNext(); ) {
+      UnseenDefaultRead read = reads.next();
+      if (!guardValidator.mayTakeUnseenValue(read.node(), read.receiver())
+          && !guardValidator.mayHoldUnseenEntry(read.node(), read.receiver(), read.key())) continue;
+      reads.remove();
+      revised = true;
+      if (read.defaultKeys() != null) {
+        for (InstanceKey k : read.defaultKeys())
+          if (k != null) system.newConstraint(read.result(), k);
+      } else if (read.defaultKey() != null && !system.isImplicit(read.defaultKey()))
+        system.newConstraint(read.result(), assignOperator, read.defaultKey());
+      InstanceKey unknown =
+          getInstanceKeyForAllocation(
+              read.node(), TypedSiteReference.at(read.pc(), PythonTypes.unknownValue));
+      if (unknown != null) system.newConstraint(read.result(), unknown);
+    }
+    return revised;
   }
 
   public static class PythonInterestingVisitor extends AstInterestingVisitor

@@ -877,8 +877,9 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
      * number there or one has an unknown rank. On {@link #agreementAxis}, the result's extent is
      * the sum of the operands' there, so its possible extents are the sums of one each operand
      * allows, and any extent once one operand allows any. An axis where the operands allow any
-     * extent keeps the member's own, or reads {@link DynamicDim} if one of their members is dynamic
-     * there.
+     * extent keeps the member's own, and also reads {@link DynamicDim} if one of their members is
+     * dynamic there: a member of another execution being dynamic does not make this member's extent
+     * dynamic (wala/ML#1501).
      *
      * <p>A member whose dtype is unknown, where the operands share the result's dtype, likewise
      * takes the dtypes every operand allows: those its members of the member's rank have, or any
@@ -999,9 +1000,12 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       for (int d = 0; d < rank; d++) {
         List<Dimension<?>> choices = new ArrayList<>();
         if (!isUnsized(dims.get(d))) choices.add(dims.get(d));
-        else if (allowed.get(d) == null)
-          choices.add(dynamic[d] ? DynamicDim.INSTANCE : dims.get(d));
-        else allowed.get(d).stream().sorted().forEach(n -> choices.add(new NumericDim(n)));
+        else if (allowed.get(d) == null) {
+          // The member's own extent is an execution the operands allow, so it stays; a dynamic
+          // operand member adds another beside it rather than replacing it (wala/ML#1501).
+          choices.add(dims.get(d));
+          if (dynamic[d] && !(dims.get(d) instanceof DynamicDim)) choices.add(DynamicDim.INSTANCE);
+        } else allowed.get(d).stream().sorted().forEach(n -> choices.add(new NumericDim(n)));
         if (refinements.size() * choices.size() > MAX_AXIS_REFINEMENTS)
           return Collections.emptySet();
         List<List<Dimension<?>>> extended = new ArrayList<>();

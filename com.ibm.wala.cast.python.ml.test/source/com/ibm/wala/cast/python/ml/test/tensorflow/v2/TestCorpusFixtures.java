@@ -397,7 +397,11 @@ public class TestCorpusFixtures extends AbstractTensorTest {
             3,
             Set.of(
                 new TensorType(UNKNOWN, asList(UnresolvedDim.INSTANCE, new NumericDim(1))),
-                new TensorType(INT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(1)))),
+                new TensorType(INT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(1))),
+                // `sample_sequence`'s `batch_size` default, `None`, beside the configuration's
+                // unseen value (wala/ML#1339).
+                new TensorType(UNKNOWN, asList(DynamicDim.INSTANCE, new NumericDim(1))),
+                new TensorType(INT_32, asList(DynamicDim.INSTANCE, new NumericDim(1)))),
             4,
             Set.of(
                 new TensorType(
@@ -413,6 +417,25 @@ public class TestCorpusFixtures extends AbstractTensorTest {
                     FLOAT_32,
                     asList(
                         UnresolvedDim.INSTANCE,
+                        UnresolvedDim.INSTANCE,
+                        new NumericDim(2),
+                        UnresolvedDim.INSTANCE,
+                        UnresolvedDim.INSTANCE,
+                        UnresolvedDim.INSTANCE)),
+                // The same `None` batch default (wala/ML#1339).
+                new TensorType(
+                    FLOAT_32,
+                    asList(
+                        DynamicDim.INSTANCE,
+                        UnresolvedDim.INSTANCE,
+                        new NumericDim(2),
+                        UnresolvedDim.INSTANCE,
+                        new SymbolicDim("?"),
+                        UnresolvedDim.INSTANCE)),
+                new TensorType(
+                    FLOAT_32,
+                    asList(
+                        DynamicDim.INSTANCE,
                         UnresolvedDim.INSTANCE,
                         new NumericDim(2),
                         UnresolvedDim.INSTANCE,
@@ -514,7 +537,15 @@ public class TestCorpusFixtures extends AbstractTensorTest {
                     asList(UnresolvedDim.INSTANCE, UnresolvedDim.INSTANCE, UnresolvedDim.INSTANCE)),
                 new TensorType(
                     FLOAT_32,
-                    asList(DynamicDim.INSTANCE, UnresolvedDim.INSTANCE, UnresolvedDim.INSTANCE)))));
+                    asList(DynamicDim.INSTANCE, UnresolvedDim.INSTANCE, UnresolvedDim.INSTANCE)),
+                // ALBERT's `hidden_size` default beside the configuration's unseen value
+                // (wala/ML#1339).
+                new TensorType(
+                    FLOAT_32,
+                    asList(UnresolvedDim.INSTANCE, UnresolvedDim.INSTANCE, new NumericDim(4096))),
+                new TensorType(
+                    FLOAT_32,
+                    asList(DynamicDim.INSTANCE, UnresolvedDim.INSTANCE, new NumericDim(4096))))));
   }
 
   /**
@@ -778,6 +809,22 @@ public class TestCorpusFixtures extends AbstractTensorTest {
                         DynamicDim.INSTANCE,
                         UnresolvedDim.INSTANCE,
                         UnresolvedDim.INSTANCE,
+                        UnresolvedDim.INSTANCE)),
+                // The per-head width the defaults give beside the configuration's unseen value
+                // (wala/ML#1339).
+                new TensorType(
+                    FLOAT_32,
+                    Arrays.<Dimension<?>>asList(
+                        UnresolvedDim.INSTANCE,
+                        UnresolvedDim.INSTANCE,
+                        new NumericDim(64),
+                        UnresolvedDim.INSTANCE)),
+                new TensorType(
+                    FLOAT_32,
+                    Arrays.<Dimension<?>>asList(
+                        DynamicDim.INSTANCE,
+                        UnresolvedDim.INSTANCE,
+                        new NumericDim(64),
                         UnresolvedDim.INSTANCE)))));
   }
 
@@ -806,7 +853,9 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    *
    * <p>A size read off {@code get_shape_list}'s result is a scalar {@code int32} tensor among the
    * locals too: the helper stores {@code tf.shape(tensor)[index]} into its list at an index the
-   * analysis cannot read, and that store may replace any element (wala/ML#1394).
+   * analysis cannot read, and that store may replace any element (wala/ML#1394). So is its product
+   * with the layer's {@code embedding_size}, which the model reads from its configuration with a
+   * default and so takes the default beside a value the analysis does not see (wala/ML#1339).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -822,7 +871,7 @@ public class TestCorpusFixtures extends AbstractTensorTest {
         "WDEmbedding.call",
         "nlpgnn_full_proj",
         1,
-        14,
+        15,
         Map.of(
             3,
             Set.of(
@@ -960,7 +1009,11 @@ public class TestCorpusFixtures extends AbstractTensorTest {
             3,
             Set.of(
                 new TensorType(UNKNOWN, asList(UnresolvedDim.INSTANCE, new NumericDim(1))),
-                new TensorType(INT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(1)))),
+                new TensorType(INT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(1))),
+                // `sample_sequence`'s `batch_size` default, `None`, beside the configuration's
+                // unseen value (wala/ML#1339).
+                new TensorType(UNKNOWN, asList(DynamicDim.INSTANCE, new NumericDim(1))),
+                new TensorType(INT_32, asList(DynamicDim.INSTANCE, new NumericDim(1)))),
             4,
             Set.of(
                 new TensorType(
@@ -976,6 +1029,25 @@ public class TestCorpusFixtures extends AbstractTensorTest {
                     FLOAT_32,
                     asList(
                         UnresolvedDim.INSTANCE,
+                        UnresolvedDim.INSTANCE,
+                        new NumericDim(2),
+                        UnresolvedDim.INSTANCE,
+                        UnresolvedDim.INSTANCE,
+                        UnresolvedDim.INSTANCE)),
+                // The same `None` batch default (wala/ML#1339).
+                new TensorType(
+                    FLOAT_32,
+                    asList(
+                        DynamicDim.INSTANCE,
+                        UnresolvedDim.INSTANCE,
+                        new NumericDim(2),
+                        UnresolvedDim.INSTANCE,
+                        new SymbolicDim("?"),
+                        UnresolvedDim.INSTANCE)),
+                new TensorType(
+                    FLOAT_32,
+                    asList(
+                        DynamicDim.INSTANCE,
                         UnresolvedDim.INSTANCE,
                         new NumericDim(2),
                         UnresolvedDim.INSTANCE,
