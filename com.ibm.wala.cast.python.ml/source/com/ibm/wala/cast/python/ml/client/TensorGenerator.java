@@ -1891,12 +1891,92 @@ public abstract class TensorGenerator implements Cloneable {
     if (folded != null) return Collections.singleton(folded);
     Set<Dimension<?>> elements = this.resolveShapeVectorElementDims(builder, node, st, vn);
     if (elements != null) return elements;
+    Set<Dimension<?>> lengths = this.resolveLenOfTensorDims(builder, node, vn);
+    if (lengths != null) return lengths;
     folded = this.resolveArithmeticOverSubscriptDim(builder, node, st, vn);
     if (folded != null) return Collections.singleton(folded);
     Set<Dimension<?>> arithmetic = this.resolveArithmeticOverSubscriptDims(builder, node, st, vn);
     if (arithmetic != null) return arithmetic;
     folded = this.resolveStoredAttributeDim(builder, node, vn);
     return folded == null ? null : Collections.singleton(folded);
+  }
+
+  /**
+   * Resolves {@code len(x)} of a tensor or an ndarray to the size of {@code x}'s leading axis
+   * (wala/ML#1254). Python's {@code len} of either is that size, which the value's static shape
+   * often knows, while the call's points-to set holds only an unknown {@code int}, so without this
+   * arm the size reads as unresolved.
+   *
+   * <p>The argument must be a tensor or an ndarray in every allocation it may be: {@code len} of a
+   * list or a tuple is the points-to analysis's, which gives a literal its length until it may grow
+   * (wala/ML#1246), and reading a list's shape here would bypass that growth check. Each member of
+   * the argument's shapes contributes its leading size as one option, as a subscript of a
+   * multi-member shape vector does (wala/ML#748). The arm declines, leaving the size unresolved,
+   * when a member's leading axis is not a number (a {@code None} batch axis or a size the analysis
+   * could not compute), when a member is a scalar, which {@code len} rejects, or when some member's
+   * shape does not resolve.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param node The {@link CGNode} whose IR defines {@code vn}.
+   * @param vn The value number of the candidate {@code len} result.
+   * @return The leading sizes, or {@code null} when {@code vn} is not {@code len} of a tensor or an
+   *     ndarray whose every shape has a numeric leading size.
+   */
+  private Set<Dimension<?>> resolveLenOfTensorDims(
+      PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    if (!(node.getDU().getDef(vn) instanceof PythonInvokeInstruction invoke)) return null;
+    // Exactly `len(x)`: the callable plus one positional argument.
+    if (invoke.getNumberOfUses() != 2 || !callsOnlyLen(builder, node, invoke)) return null;
+    int argVn = invoke.getUse(1);
+    if (argVn <= 0) return null;
+    OrdinalSet<InstanceKey> argument =
+        excludeClientOnlyKeys(
+            builder
+                .getPointerAnalysis()
+                .getPointsToSet(builder.getPointerKeyForLocal(node, argVn)));
+    if (argument == null || argument.isEmpty()) return null;
+    for (InstanceKey value : argument) {
+      String type = value.concreteType().getName().toString();
+      if (!type.startsWith("Ltensorflow") && !type.startsWith("Lnumpy")) {
+        LOGGER.fine(
+            () -> "The len fold of vn " + argVn + " in " + describe(node) + " meets " + type + ".");
+        return null;
+      }
+    }
+    ShapeResult shapes;
+    try {
+      shapes = this.getShapeResult(builder, node, argVn, true);
+    } catch (IllegalArgumentException e) {
+      LOGGER.log(Level.FINE, "The len fold could not read vn " + argVn + " in " + node + ".", e);
+      return null;
+    }
+    if (shapes == null || shapes.hasUnknown() || shapes.members().isEmpty()) return null;
+    Set<Dimension<?>> leading = HashSetFactory.make();
+    for (List<Dimension<?>> member : shapes.members()) {
+      if (member == null || member.isEmpty() || !(member.get(0) instanceof NumericDim)) {
+        LOGGER.fine(
+            () ->
+                "The len fold of vn "
+                    + argVn
+                    + " in "
+                    + describe(node)
+                    + " declines on "
+                    + shapes
+                    + ".");
+        return null;
+      }
+      leading.add(member.get(0));
+    }
+    LOGGER.fine(
+        () ->
+            "Folded len of vn "
+                + argVn
+                + " in "
+                + describe(node)
+                + " to "
+                + leading
+                + " (wala/ML#1254).");
+    return leading;
   }
 
   /**
@@ -6627,6 +6707,32 @@ public abstract class TensorGenerator implements Cloneable {
   private static final String LEN_BUILTIN_TYPE_NAME = "Lwala/builtin/len";
 
   /**
+   * Whether a call has a target and every target is the {@code len} builtin's summary, so a user
+   * function named {@code len} is not mistaken for it.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose call graph resolves the targets.
+   * @param node The {@link CGNode} whose IR contains the call.
+   * @param invoke The call.
+   * @return Whether the call is a call of the {@code len} builtin.
+   */
+  private static boolean callsOnlyLen(
+      PropagationCallGraphBuilder builder, CGNode node, SSAAbstractInvokeInstruction invoke) {
+    Set<CGNode> targets = builder.getCallGraph().getPossibleTargets(node, invoke.getCallSite());
+    if (targets == null || targets.isEmpty()) {
+      LOGGER.fine(() -> "The len call in " + describe(node) + " has no target.");
+      return false;
+    }
+    for (CGNode target : targets)
+      if (!LEN_BUILTIN_TYPE_NAME.equals(
+          target.getMethod().getDeclaringClass().getReference().getName().toString())) {
+        LOGGER.fine(
+            () -> "The len call in " + describe(node) + " targets " + describe(target) + ".");
+        return false;
+      }
+    return true;
+  }
+
+  /**
    * How many guard folds on this thread have declined because the value they compare read as the
    * engine's interim ⊥ (wala/ML#1020). Such a decline leaves the branch two-way for the evaluation,
    * so a return the guard will prune once its operand converges counts as feasible meanwhile; a
@@ -6792,18 +6898,7 @@ public abstract class TensorGenerator implements Cloneable {
       LOGGER.fine(() -> "The len fold in " + describe(node) + " has no engine.");
       return null;
     }
-    Set<CGNode> targets = builder.getCallGraph().getPossibleTargets(node, invoke.getCallSite());
-    if (targets == null || targets.isEmpty()) {
-      LOGGER.fine(() -> "The len fold in " + describe(node) + " has no target.");
-      return null;
-    }
-    for (CGNode target : targets)
-      if (!LEN_BUILTIN_TYPE_NAME.equals(
-          target.getMethod().getDeclaringClass().getReference().getName().toString())) {
-        LOGGER.fine(
-            () -> "The len fold in " + describe(node) + " targets " + describe(target) + ".");
-        return null;
-      }
+    if (!callsOnlyLen(builder, node, invoke)) return null;
     int argVn = invoke.getUse(1);
     if (argVn <= 0) return null;
     // The operand must be a shape vector by construction: a tensor's `shape`, `tf.shape(x)`, an

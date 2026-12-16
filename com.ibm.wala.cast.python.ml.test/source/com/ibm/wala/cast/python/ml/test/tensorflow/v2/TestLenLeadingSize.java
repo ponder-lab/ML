@@ -1,0 +1,57 @@
+package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
+
+import com.ibm.wala.ipa.cha.ClassHierarchyException;
+import com.ibm.wala.util.CancelException;
+import java.io.IOException;
+import java.util.Map;
+import java.util.Set;
+import org.junit.Test;
+
+/**
+ * {@code len} of a tensor or an ndarray is the size of its leading axis, so a size computed from it
+ * folds where that size is known (<a
+ * href="https://github.com/wala/ML/issues/1254">wala/ML#1254</a>). Where it is not a number, the
+ * size stays unresolved.
+ */
+public class TestLenLeadingSize extends AbstractTensorTest {
+
+  private static final String FILE = "tf2_test_len_leading_size.py";
+
+  /** The length of an ndarray of shape {@code (3, 4)}. */
+  @Test
+  public void testArrayLen() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_array_len", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
+
+  /** The length of a tensor of shape {@code (5, 2)}. */
+  @Test
+  public void testTensorLen() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_tensor_len", 1, 1, Map.of(2, Set.of(TENSOR_5_FLOAT32)));
+  }
+
+  /** The length of a loop variable over ndarrays of lengths 3 and 2, one size per array. */
+  @Test
+  public void testEitherLen() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_either_len", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32, TENSOR_2_FLOAT32)));
+  }
+
+  /**
+   * The length of an ndarray whose leading size the analysis does not compute, still unresolved.
+   */
+  @Test
+  public void testUnknownLen() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_unknown_len", 1, 1, Map.of(2, Set.of(TENSOR_UNRESOLVED_FLOAT32)));
+  }
+
+  /** The length of a list literal, which the points-to analysis gives (wala/ML#1246). */
+  @Test
+  public void testListLen() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_list_len", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
+
+  /** A {@code Dense} layer whose units are the length of an ndarray of shape {@code (3, 4)}. */
+  @Test
+  public void testDenseUnits() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_dense_units", 1, 1, Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
+  }
+}

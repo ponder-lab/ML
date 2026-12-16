@@ -1832,10 +1832,11 @@ public class TestMisc extends AbstractTensorTest {
    * that names one axis still fills another.
    *
    * <p>{@code make}'s leading axis is the length of its argument, a different size at each call,
-   * which inference holds as {@code Unresolved} and an author can only name. Its second axis is a
-   * count computed from the data, held as {@code Dynamic}, which the entry states as 4. The name
-   * asserts no extent, so it keeps the inferred axis; before this it conflicted and the whole entry
-   * was discarded, leaving the second axis open.
+   * which an author can only name; inference reads it as 3 and 2, the lengths of the two label
+   * arrays (<a href="https://github.com/wala/ML/issues/1254">wala/ML#1254</a>). Its second axis is
+   * a count computed from the data, held as {@code Dynamic}, which the entry states as 4. The name
+   * asserts no extent, so it keeps the inferred axis; before wala/ML#1045 it conflicted and the
+   * whole entry was discarded, leaving the second axis open.
    *
    * @throws Exception On analysis error.
    */
@@ -1845,12 +1846,9 @@ public class TestMisc extends AbstractTensorTest {
         sidecarWarnings(
             "driver_named_axis.py",
             "consume",
-            Map.of(
-                2,
-                Set.of(
-                    new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(4))))));
+            Map.of(2, Set.of(TensorType.of(FLOAT_32, 3, 4), TensorType.of(FLOAT_32, 2, 4))));
     assertTrue(
-        "A named axis must not conflict with an Unresolved axis (wala/ML#1045). Warnings: "
+        "A named axis must not conflict with the sizes it names (wala/ML#1045). Warnings: "
             + warnings,
         warnings.stream()
             .noneMatch(w -> w.contains("driver_named_axis") && w.contains("conflicts")));
@@ -2004,7 +2002,8 @@ public class TestMisc extends AbstractTensorTest {
    *
    * <p>The entry fills {@code make}'s {@code x}. The caller's {@code out} holds the same array, but
    * it is seeded on its own from the {@code np.zeros} that created it, so before this the caller
-   * read the unfilled type beside the filled one.
+   * read the unfilled type beside the filled one. The leading axis is each label array's length, 3
+   * or 2 (<a href="https://github.com/wala/ML/issues/1254">wala/ML#1254</a>).
    *
    * @throws Exception On analysis error.
    */
@@ -2013,9 +2012,7 @@ public class TestMisc extends AbstractTensorTest {
     sidecarWarnings(
         "driver_returned_binding.py",
         "consume",
-        Map.of(
-            2,
-            Set.of(new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(4))))));
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3, 4), TensorType.of(FLOAT_32, 2, 4))));
   }
 
   /**

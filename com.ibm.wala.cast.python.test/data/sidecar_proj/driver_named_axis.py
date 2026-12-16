@@ -1,7 +1,7 @@
 # Fixture for an annotation that names an axis whose extent varies with the input.
 #
 # `make` builds one row per label, so its leading axis is a different size for each call: the
-# analysis records it as `Unresolved`, and an author can only name it. The second axis is a count
+# analysis reads it as each label array's length, and an author can only name it. The second axis is a count
 # computed from the loaded labels, which the author can state as a number. Naming the first axis
 # must not stop the number from filling the second.
 import numpy as np
