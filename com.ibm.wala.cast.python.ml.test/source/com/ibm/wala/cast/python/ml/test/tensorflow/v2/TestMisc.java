@@ -1969,6 +1969,38 @@ public class TestMisc extends AbstractTensorTest {
   }
 
   /**
+   * A named entry axis still conflicts with a number when the other binding's extent there is
+   * {@code Unresolved} (<a href="https://github.com/wala/ML/issues/1506">wala/ML#1506</a>).
+   *
+   * <p>{@code make} is called with a batch of 10 and with a length the analysis cannot compute.
+   * {@code Unresolved} is a fixed size that may be 10 itself (wala/ML#721), so it is no evidence
+   * that the axis varies, and the entry is reported in conflict at the call with 10 and not applied
+   * there. At the other call the name keeps the {@code Unresolved} axis, as it did before (<a
+   * href="https://github.com/wala/ML/issues/1045">wala/ML#1045</a>), and the entry fills the
+   * second.
+   *
+   * @throws Exception On analysis error.
+   */
+  @Test
+  public void testNamedAnnotationAxisConflictsWithNumericBesideUnresolvedAxis() throws Exception {
+    List<String> warnings =
+        sidecarWarnings(
+            "driver_unresolved_batch.py",
+            "consume",
+            Map.of(
+                2,
+                Set.of(
+                    new TensorType(FLOAT_32, asList(new NumericDim(10), DynamicDim.INSTANCE)),
+                    new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(4))))));
+    assertTrue(
+        "A named axis must still conflict with a number beside an Unresolved extent"
+            + " (wala/ML#1506). Warnings: "
+            + warnings,
+        warnings.stream()
+            .anyMatch(w -> w.contains("driver_unresolved_batch") && w.contains("conflicts")));
+  }
+
+  /**
    * Witness for <a href="https://github.com/wala/ML/issues/1046">wala/ML#1046</a>: an annotation on
    * a binding its function returns reaches the caller.
    *

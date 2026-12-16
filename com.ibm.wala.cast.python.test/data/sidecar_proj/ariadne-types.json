@@ -208,6 +208,14 @@
       "dtype": "float32",
       "shape": "b 4",
       "attribution": "fixture: names a batch the analysis holds as one fixed size, which still conflicts (wala/ML#1506)"
+    },
+    {
+      "module": "driver_unresolved_batch.py",
+      "function": "make",
+      "variable": "x",
+      "dtype": "float32",
+      "shape": "b 4",
+      "attribution": "fixture: names a batch held as 10 at one call and Unresolved at another, which is no evidence of variation and still conflicts (wala/ML#1506)"
     }
   ]
 }
