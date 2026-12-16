@@ -148,8 +148,9 @@ public class Einsum extends PassThroughUnaryTensorGenerator implements OperandSh
   }
 
   /**
-   * The cross-product cap for multi-shape inputs (wala/ML#737): beyond it, multi-shape inputs
-   * degrade to unresolved rather than enumerating, bounding the composed member count.
+   * The cross-product cap for multi-shape inputs (wala/ML#737): beyond it, multi-shape inputs are
+   * coarsened ({@link #coarsen}) and, if still beyond it, degrade to unresolved rather than
+   * enumerating, bounding the composed member count.
    */
   private static final int MAX_COMPOSITION_COMBINATIONS = 8;
 
@@ -190,8 +191,19 @@ public class Einsum extends PassThroughUnaryTensorGenerator implements OperandSh
       combinations *= shapes.size();
     }
 
-    // Over the cap, multi-shape inputs degrade to unresolved: the singleton inputs' evidence and
-    // the equation's rank proof survive without enumerating.
+    // Over the cap, multi-shape inputs are coarsened, keeping the sizes their members agree on and
+    // their dynamic axes (wala/ML#1502); still over it, they degrade to unresolved: the singleton
+    // inputs' evidence and the equation's rank proof survive without enumerating.
+    if (combinations > MAX_COMPOSITION_COMBINATIONS) {
+      combinations = 1;
+      for (int i = 0; i < inputCount; i++) {
+        Set<List<Dimension<?>>> shapes = inputShapeSets.get(i);
+        if (shapes == null || shapes.size() < 2) continue;
+        Set<List<Dimension<?>>> coarse = coarsen(shapes);
+        inputShapeSets.set(i, coarse);
+        combinations *= coarse.size();
+      }
+    }
     if (combinations > MAX_COMPOSITION_COMBINATIONS)
       for (int i = 0; i < inputCount; i++) {
         Set<List<Dimension<?>>> shapes = inputShapeSets.get(i);
@@ -202,6 +214,42 @@ public class Einsum extends PassThroughUnaryTensorGenerator implements OperandSh
     List<List<Dimension<?>>> combination = new ArrayList<>(Collections.nCopies(inputCount, null));
     if (!composeCombinations(parsed, inputShapeSets, combination, 0, outputs)) return null;
     return outputs.isEmpty() ? null : outputs;
+  }
+
+  /**
+   * Coarsens an operand's shape members for composition over the cap (wala/ML#1502): among the
+   * members of one rank, an axis keeps its dimension where they all agree, a member keeps its own
+   * {@link DynamicDim} or {@link RaggedDim}, and other sizes widen to {@link UnresolvedDim}, which
+   * any fixed size the member had is one of. Each member is widened, so the result covers every
+   * member, and keeping the dynamic axes keeps their {@code None} evidence (wala/ML#721).
+   *
+   * @param shapes The operand's members.
+   * @return The coarsened members.
+   */
+  static Set<List<Dimension<?>>> coarsen(Set<List<Dimension<?>>> shapes) {
+    Map<Integer, List<List<Dimension<?>>>> byRank = new TreeMap<>();
+    for (List<Dimension<?>> shape : shapes)
+      byRank.computeIfAbsent(shape.size(), r -> new ArrayList<>()).add(shape);
+    Set<List<Dimension<?>>> ret = HashSetFactory.make();
+    for (List<List<Dimension<?>>> group : byRank.values()) {
+      int rank = group.get(0).size();
+      List<Dimension<?>> agreed = new ArrayList<>(group.get(0));
+      for (List<Dimension<?>> shape : group)
+        for (int d = 0; d < rank; d++)
+          if (agreed.get(d) != null && !agreed.get(d).equals(shape.get(d))) agreed.set(d, null);
+      for (List<Dimension<?>> shape : group) {
+        List<Dimension<?>> coarse = new ArrayList<>(rank);
+        for (int d = 0; d < rank; d++) {
+          Dimension<?> dim = shape.get(d);
+          coarse.add(
+              agreed.get(d) != null || dim instanceof DynamicDim || dim instanceof RaggedDim
+                  ? dim
+                  : UnresolvedDim.INSTANCE);
+        }
+        ret.add(coarse);
+      }
+    }
+    return ret;
   }
 
   /**
