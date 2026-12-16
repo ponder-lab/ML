@@ -1949,7 +1949,32 @@ public abstract class TensorGenerator implements Cloneable {
       int vn,
       Set<Pair<CGNode, Integer>> visited) {
     if (vn <= 0 || node.getIR() == null || node.getDU() == null) return null;
-    if (!visited.add(Pair.make(node, vn))) return null;
+    // The pair is on the walk only while its own resolution runs, so it breaks a cycle without
+    // declining a second, acyclic route to the same value, such as a diamond of callers.
+    Pair<CGNode, Integer> frame = Pair.make(node, vn);
+    if (!visited.add(frame)) return null;
+    try {
+      return this.resolveLenOfTensorDimsOnWalk(builder, node, vn, visited);
+    } finally {
+      visited.remove(frame);
+    }
+  }
+
+  /**
+   * The body of {@link #resolveLenOfTensorDims(PropagationCallGraphBuilder, CGNode, int, Set)}, run
+   * with {@code (node, vn)} on the walk.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param node The {@link CGNode} whose IR defines {@code vn}.
+   * @param vn The value number of the candidate {@code len} result.
+   * @param visited The {@code (node, vn)} pairs on this walk.
+   * @return The leading sizes, or {@code null} when the arm declines.
+   */
+  private Set<Dimension<?>> resolveLenOfTensorDimsOnWalk(
+      PropagationCallGraphBuilder builder,
+      CGNode node,
+      int vn,
+      Set<Pair<CGNode, Integer>> visited) {
     SSAInstruction def = node.getDU().getDef(vn);
     if (def == null && !node.getIR().getSymbolTable().isConstant(vn))
       return this.resolveLenOfTensorDimsViaCallers(builder, node, vn, visited);
@@ -1965,8 +1990,8 @@ public abstract class TensorGenerator implements Cloneable {
                 .getPointsToSet(builder.getPointerKeyForLocal(node, argVn)));
     if (argument == null || argument.isEmpty()) return null;
     for (InstanceKey value : argument) {
-      String type = value.concreteType().getName().toString();
-      if (!type.startsWith("Ltensorflow") && !type.startsWith("Lnumpy")) {
+      TypeReference type = value.concreteType().getReference();
+      if (!LEN_IS_LEADING_SIZE_TYPES.contains(type)) {
         LOGGER.fine(
             () -> "The len fold of vn " + argVn + " in " + describe(node) + " meets " + type + ".");
         return null;
@@ -2032,10 +2057,8 @@ public abstract class TensorGenerator implements Cloneable {
     for (Pair<CGNode, SSAAbstractInvokeInstruction> callerInvoke :
         getCallerInvokes(builder, node)) {
       CGNode caller = callerInvoke.fst;
-      if (!(callerInvoke.snd instanceof PythonInvokeInstruction call)) return null;
-      // A keyword-passed or defaulted argument is not mapped here: decline.
-      if (paramPos >= call.getNumberOfPositionalParameters() - 1) return null;
-      int argVn = call.getUse(paramPos + 1);
+      // A defaulted, keyword-passed or starred-over argument is not mapped (wala/ML#751): decline.
+      int argVn = callerArgumentValueNumber(callerInvoke.snd, paramPos);
       if (argVn <= 0 || caller.getIR() == null) return null;
       SymbolTable st = caller.getIR().getSymbolTable();
       if (st.isNumberConstant(argVn)) {
@@ -6775,6 +6798,16 @@ public abstract class TensorGenerator implements Cloneable {
     LOGGER.fine(() -> "ATTR-FOLD " + fn + " => " + folded + " in " + describe(node) + ".");
     return constant;
   }
+
+  /**
+   * The allocation types whose {@code len} is the size of their leading axis and whose shape the
+   * engine reads as the value's own (wala/ML#1254): a tensor, a variable and an ndarray. A dataset
+   * is excluded, since its {@code len} is its cardinality while the engine types it by its element,
+   * and so is any other object whose {@code len} means something else.
+   */
+  private static final Set<TypeReference> LEN_IS_LEADING_SIZE_TYPES =
+      Set.of(
+          TensorFlowTypes.TENSOR_TYPE, TensorFlowTypes.VARIABLES_VARIABLE, NumpyTypes.NDARRAY_TYPE);
 
   /** The type the {@code len} builtin's summary is declared on. */
   private static final String LEN_BUILTIN_TYPE_NAME = "Lwala/builtin/len";

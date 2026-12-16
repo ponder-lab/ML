@@ -44,6 +44,30 @@ def ones_of(n):
     consume_param_len(tf.ones([n]))
 
 
+def consume_dataset_len(t):
+    assert t.shape == (5,)
+    assert t.dtype == tf.float32
+
+
+def consume_method_len(t):
+    assert t.shape == (3,)
+    assert t.dtype == tf.float32
+
+
+class Maker:
+    def ones(self, n):
+        consume_method_len(tf.ones([n]))
+
+
+def consume_starred_len(t):
+    assert t.shape == (3,)
+    assert t.dtype == tf.float32
+
+
+def ones_starred(n):
+    consume_starred_len(tf.ones([n]))
+
+
 a = np.zeros((3, 4), dtype=np.float32)
 assert len(a) == 3
 consume_array_len(tf.ones([len(a)]))
@@ -68,3 +92,14 @@ consume_dense_units(tf.keras.layers.Dense(len(a))(tf.ones([2, 4])))
 ones_of(10)
 for x in [np.zeros((3, 4)), np.zeros((2, 4))]:
     ones_of(len(x))
+
+# The length of a dataset is its number of elements, 5, not the size of an element's leading axis, 3.
+ds = tf.data.Dataset.from_tensor_slices(np.zeros((5, 3), dtype=np.float32))
+assert len(ds) == 5
+consume_dataset_len(tf.ones([len(ds)]))
+
+# A length passed to a method, through its receiver.
+Maker().ones(len(a))
+
+# A length passed by a starred argument.
+ones_starred(*[len(a)])

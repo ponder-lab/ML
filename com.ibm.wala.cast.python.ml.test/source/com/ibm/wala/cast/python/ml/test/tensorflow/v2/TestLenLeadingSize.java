@@ -63,6 +63,31 @@ public class TestLenLeadingSize extends AbstractTensorTest {
         Map.of(2, Set.of(TENSOR_10_FLOAT32, TENSOR_3_FLOAT32, TENSOR_2_FLOAT32)));
   }
 
+  /**
+   * The length of a dataset of five elements of shape {@code (3,)}: its number of elements, which
+   * the engine does not read from the dataset's element type, so the size stays unresolved rather
+   * than reading as the element's 3.
+   */
+  @Test
+  public void testDatasetLen() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_dataset_len", 1, 1, Map.of(2, Set.of(TENSOR_UNRESOLVED_FLOAT32)));
+  }
+
+  /** The length of an ndarray of shape {@code (3, 4)}, passed to a method through its receiver. */
+  @Test
+  public void testMethodLen() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_method_len", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
+
+  /**
+   * The length of an ndarray of shape {@code (3, 4)}, passed by a starred argument, which the walk
+   * does not map to a parameter (wala/ML#751), so the size stays unresolved.
+   */
+  @Test
+  public void testStarredLen() throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_starred_len", 1, 1, Map.of(2, Set.of(TENSOR_UNRESOLVED_FLOAT32)));
+  }
+
   /** A {@code Dense} layer whose units are the length of an ndarray of shape {@code (3, 4)}. */
   @Test
   public void testDenseUnits() throws ClassHierarchyException, CancelException, IOException {
