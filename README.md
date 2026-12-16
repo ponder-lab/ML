@@ -62,16 +62,16 @@ Tensor values loaded from data files (`np.load`, `pickle.load`, `tf.io.read_file
 
 ```json
 {
-	"types": [
-		{
-			"module": "datas/loader.py",
-			"function": "Planetoid.load",
-			"variable": "allx",
-			"dtype": "float32",
-			"shape": "1708 3703",
-			"attribution": "Extent of the pickled Cora feature matrix."
-		}
-	]
+  "types": [
+    {
+      "module": "datas/loader.py",
+      "function": "Planetoid.load",
+      "variable": "allx",
+      "dtype": "float32",
+      "shape": "1708 3703",
+      "attribution": "Extent of the pickled Cora feature matrix."
+    }
+  ]
 }
 ```
 
@@ -87,20 +87,20 @@ Inside a loop, the analysis may read a value before the loop's iterations have g
 
 Pass these to the JVM with `-D<name>=<value>`, as in `java -Dariadne.typeAnnotations.file=types.json -jar ...`. Settings change what the analysis computes. Diagnostics only log or check its work, for investigating the analysis itself, and leave its results unchanged.
 
-| Property | Kind | Type | Default | Effect |
-|---|---|---|---|---|
-| `ariadne.typeAnnotations.file` | Setting | Path | Unset | Reads type annotations from this file instead of searching the Python-path roots for `ariadne-types.json`; see [Type Annotation Sidecars](#type-annotation-sidecars). |
-| `ariadne.typeResolution.withholdInterimUnknown` | Setting | Boolean | `true` | Holds back an unknown shape computed from a value a loop has not yet fed back; see [Values a Loop Feeds Back](#values-a-loop-feeds-back). |
-| `ariadne.typeResolution.settlementSkip` | Setting | Boolean | `true` | Lets the type resolver's settlement pass keep a cyclic query's settled value without recomputing it when nothing the query read has been written since; `false` recomputes every cyclic query on every pass. |
-| `ariadne.typeResolution.restrictSettlement` | Setting | Boolean | `true` | Limits the settlement and promotion walks to the readers, transitively, of what changed; `false` walks the whole query graph. With `settlementSkip` off, each pass's first sweep walks the whole graph regardless. |
-| `ariadne.typeResolution.checkSettlementSkips` | Diagnostic | Boolean | `false` | Also recomputes each query the settlement pass skips, and checks that the skip was safe. |
-| `ariadne.typeResolution.checkTrackedValues` | Diagnostic | Boolean | `false` | Also recomputes each value the type resolver reuses, and checks that it is unchanged. |
-| `ariadne.typeResolution.reverseSeeds` | Diagnostic | Boolean | `false` | Reverses the order in which the type resolver takes its starting values, to test that results do not depend on that order. The `ARIADNE_REVERSE_SEEDS` environment variable has the same effect. |
-| `ariadne.typeResolution.shuffleCycles` | Diagnostic | Long (a seed) | Unset | Shuffles the type resolver's evaluation orders with this seed, to test that results do not depend on them. Falls back to the `ARIADNE_SHUFFLE_CYCLES` environment variable. |
-| `ariadne.typeResolution.dumpFilter` | Diagnostic | Substring | Unset | Logs the settled value and dependencies of each query whose key contains it. Falls back to the `ARIADNE_WORKLIST_DUMP` environment variable. |
-| `ariadne.typeResolution.replayFilter` | Diagnostic | Substrings separated by `;` | Unset | Re-runs the matching settled shape queries after resolution and logs each one's per-member results. Falls back to the `ARIADNE_REPLAY_FILTER` environment variable. |
-| `ariadne.typeResolution.canonProbe` | Diagnostic | Substring | Unset | Logs the settlement pass's recomputations of the queries whose key contains it. |
-| `wala.ml.import.binding.trace` | Diagnostic | Boolean | `false` | Also prints the trace of how plain imports are bound to standard error, for test harnesses that do not show the log. |
+Property | Kind | Type | Default | Effect
+--|--|--|--|--
+`ariadne.typeAnnotations.file` | Setting | Path | Unset | Reads type annotations from this file instead of searching the Python-path roots for `ariadne-types.json`; see [Type Annotation Sidecars](#type-annotation-sidecars).
+`ariadne.typeResolution.withholdInterimUnknown` | Setting | Boolean | `true` | Holds back an unknown shape computed from a value a loop has not yet fed back; see [Values a Loop Feeds Back](#values-a-loop-feeds-back).
+`ariadne.typeResolution.settlementSkip` | Setting | Boolean | `true` | Lets the type resolver's settlement pass keep a cyclic query's settled value without recomputing it when nothing the query read has been written since; `false` recomputes every cyclic query on every pass.
+`ariadne.typeResolution.restrictSettlement` | Setting | Boolean | `true` | Limits the settlement and promotion walks to the readers, transitively, of what changed; `false` walks the whole query graph. With `settlementSkip` off, each pass's first sweep walks the whole graph regardless.
+`ariadne.typeResolution.checkSettlementSkips` | Diagnostic | Boolean | `false` | Also recomputes each query the settlement pass skips, and checks that the skip was safe.
+`ariadne.typeResolution.checkTrackedValues` | Diagnostic | Boolean | `false` | Also recomputes each value the type resolver reuses, and checks that it is unchanged.
+`ariadne.typeResolution.reverseSeeds` | Diagnostic | Boolean | `false` | Reverses the order in which the type resolver takes its starting values, to test that results do not depend on that order. The `ARIADNE_REVERSE_SEEDS` environment variable has the same effect.
+`ariadne.typeResolution.shuffleCycles` | Diagnostic | Long (a seed) | Unset | Shuffles the type resolver's evaluation orders with this seed, to test that results do not depend on them. Falls back to the `ARIADNE_SHUFFLE_CYCLES` environment variable.
+`ariadne.typeResolution.dumpFilter` | Diagnostic | Substring | Unset | Logs the settled value and dependencies of each query whose key contains it. Falls back to the `ARIADNE_WORKLIST_DUMP` environment variable.
+`ariadne.typeResolution.replayFilter` | Diagnostic | Substrings separated by `;` | Unset | Re-runs the matching settled shape queries after resolution and logs each one's per-member results. Falls back to the `ARIADNE_REPLAY_FILTER` environment variable.
+`ariadne.typeResolution.canonProbe` | Diagnostic | Substring | Unset | Logs the settlement pass's recomputations of the queries whose key contains it.
+`wala.ml.import.binding.trace` | Diagnostic | Boolean | `false` | Also prints the trace of how plain imports are bound to standard error, for test harnesses that do not show the log.
 
 [WALA]: https://github.com/wala/WALA
 [CONTRIBUTING.md]: CONTRIBUTING.md#building
