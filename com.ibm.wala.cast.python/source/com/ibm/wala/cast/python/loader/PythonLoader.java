@@ -845,6 +845,8 @@ public abstract class PythonLoader extends CAstAbstractModuleLoader {
   final PythonCoreClass clickDefaultString =
       new PythonCoreClass(
           PythonTypes.clickDefaultString.getName(), PythonTypes.string.getName(), this, null);
+  final PythonCoreClass unknownValue =
+      new PythonCoreClass(PythonTypes.unknownValue.getName(), PythonTypes.rootTypeName, this, null);
 
   /**
    * The <a href="https://docs.python.org/3/using/cmdline.html#envvar-PYTHONPATH">PYTHONPATH</a> to

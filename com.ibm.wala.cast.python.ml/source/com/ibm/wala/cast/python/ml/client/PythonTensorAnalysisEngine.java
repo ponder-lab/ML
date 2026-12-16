@@ -1195,6 +1195,11 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
           }
 
           @Override
+          public boolean mayHoldUnseenEntry(CGNode node, int receiver, int key) {
+            return TensorGenerator.mayHoldUnseenEntryDuringBuild(builder, node, receiver, key);
+          }
+
+          @Override
           public PythonSSAPropagationCallGraphBuilder.Truth isInstance(
               InstanceKey object,
               InstanceKey classObject,
