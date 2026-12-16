@@ -8368,6 +8368,101 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   }
 
   /**
+   * Whether an object is a dictionary: one of the {@code dict} class or of a subclass, or an
+   * instance of a program class that extends {@code dict} (wala/ML#1500). A program class's
+   * synthesized constructor allocates its instance as an {@code object}, so such an instance's
+   * class is the constructor's.
+   *
+   * @param instance The object.
+   * @param dict The {@code dict} class.
+   * @return {@code true} iff the object is a dictionary.
+   */
+  private boolean isDictionary(InstanceKey instance, IClass dict) {
+    IClassHierarchy cha = getClassHierarchy();
+    if (cha.isSubclassOf(instance.concreteType(), dict)) return true;
+    // An object with no allocation behind it is no instance of a program class (wala/ML#1448).
+    AllocationSiteInNode site =
+        com.ibm.wala.cast.python.util.Util.findAllocationSiteInNode(instance);
+    return site != null
+        && site.getNode().getMethod() instanceof PythonConstructorFunction constructor
+        && cha.isSubclassOf(constructor.getDeclaringClass(), dict);
+  }
+
+  /** The names each synthesized constructor stores on its instance; see {@link #attributeNames}. */
+  private final Map<IMethod, Set<String>> constructorAttributeNames = HashMapFactory.make();
+
+  /**
+   * The names an object's synthesized constructor stores on it: its class's methods and attributes,
+   * which are not entries of a dictionary its class extends (wala/ML#1500). A dictionary's entries
+   * and an instance's attributes share its fields in the model, so a reader of the entries, such as
+   * {@code values()}, leaves these out. Empty for any other object, whose fields are all it holds,
+   * such as a named tuple's, which its constructor stores too (wala/ML#579).
+   *
+   * @param instance The object.
+   * @return The names.
+   */
+  Set<String> attributeNames(InstanceKey instance) {
+    AllocationSiteInNode site =
+        com.ibm.wala.cast.python.util.Util.findAllocationSiteInNode(instance);
+    IClass dict = getClassHierarchy().lookupClass(PythonTypes.dict);
+    if (site == null
+        || dict == null
+        || !(site.getNode().getMethod() instanceof PythonConstructorFunction constructor)
+        || !getClassHierarchy().isSubclassOf(constructor.getDeclaringClass(), dict))
+      return Collections.emptySet();
+    return constructorAttributeNames.computeIfAbsent(
+        site.getNode().getMethod(),
+        method ->
+            Set.copyOf(
+                Arrays.stream(site.getNode().getIR().getInstructions())
+                    .filter(s -> s instanceof SSAPutInstruction)
+                    .map(s -> ((SSAPutInstruction) s).getDeclaredField().getName().toString())
+                    .toList()));
+  }
+
+  /**
+   * An assignment of a catalog that leaves out some names, those an object's constructor stores on
+   * it rather than entries of the dictionary it is (wala/ML#1500); see {@link #attributeNames}.
+   * Equal for the same names.
+   */
+  private final class ExcludingNamesOperator extends UnaryOperator<PointsToSetVariable> {
+    private final Set<String> names;
+
+    private ExcludingNamesOperator(Set<String> names) {
+      this.names = names;
+    }
+
+    @Override
+    public byte evaluate(PointsToSetVariable lhs, PointsToSetVariable rhs) {
+      if (rhs.getValue() == null) return NOT_CHANGED;
+      MutableIntSet kept = IntSetUtil.make();
+      rhs.getValue()
+          .foreach(
+              i -> {
+                if (!(getSystem().getInstanceKey(i) instanceof ConstantKey<?> name)
+                    || !(name.getValue() instanceof String value)
+                    || !names.contains(value)) kept.add(i);
+              });
+      return lhs.addAll(kept) ? CHANGED : NOT_CHANGED;
+    }
+
+    @Override
+    public int hashCode() {
+      return names.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof ExcludingNamesOperator other && names.equals(other.names);
+    }
+
+    @Override
+    public String toString() {
+      return "catalog without " + names;
+    }
+  }
+
+  /**
    * Whether an object was allocated by a constructor that gives its instance a {@code __getitem__}.
    * A constructor gives its instance each method its class declares or inherits, and the other
    * objects it allocates are the methods themselves, which no program subscripts.
@@ -9156,7 +9251,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       IClass dict = cha.lookupClass(PythonTypes.dict);
       if (dict == null) return;
       for (InstanceKey receiver : receivers) {
-        if (receiver == null || !cha.isSubclassOf(receiver.concreteType(), dict)) continue;
+        if (receiver == null || !isDictionary(receiver, dict)) continue;
         if (!read.add(receiver)) continue;
         logger.fine(() -> "dict " + kind + " at " + pc + " in " + node + " on " + receiver);
         switch (kind) {
@@ -9218,11 +9313,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       getSystem().newConstraint(factory.getPointerKeyForInstanceField(list, zero), tuple);
       getSystem().newConstraint(factory.getPointerKeyForObjectCatalog(tuple), zeroKey);
       getSystem().newConstraint(factory.getPointerKeyForObjectCatalog(tuple), oneKey);
-      // The keys are the receiver's catalogued names; the values are the fields they name.
+      // The keys are the receiver's catalogued names, less an instance's attributes
+      // (wala/ML#1500); the values are the fields they name.
+      Set<String> attributes = attributeNames(receiver);
       getSystem()
           .newConstraint(
               factory.getPointerKeyForInstanceField(tuple, zero),
-              assignOperator,
+              attributes.isEmpty() ? assignOperator : new ExcludingNamesOperator(attributes),
               factory.getPointerKeyForObjectCatalog(receiver));
       getSystem()
           .newSideEffect(
@@ -9419,10 +9516,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   private void copyDictInto(InstanceKey other, InstanceKey receiver, int pc) {
     if (other == null || receiver == null) return;
     AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
+    // An instance's attributes are not entries of the dictionary its class extends
+    // (wala/ML#1500).
+    Set<String> attributes = attributeNames(other);
     getSystem()
         .newConstraint(
             factory.getPointerKeyForObjectCatalog(receiver),
-            assignOperator,
+            attributes.isEmpty() ? assignOperator : new ExcludingNamesOperator(attributes),
             factory.getPointerKeyForObjectCatalog(other));
     getSystem()
         .newSideEffect(
@@ -9613,6 +9713,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
                 if (nameKey instanceof ConstantKey<?> constant
                     && (constant.getValue() instanceof String
                         || constant.getValue() instanceof Number)) {
+                  // An instance's attributes are not entries of its dictionary (wala/ML#1500).
+                  if (attributeNames(from).contains(constant.getValue().toString())) return;
                   IField f = resolveRootField(cha, constant.getValue().toString());
                   if (f == null) return;
                   getSystem()
@@ -11998,6 +12100,9 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       if (catalog.getValue() == null) return NOT_CHANGED;
       AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
       IClassHierarchy cha = getClassHierarchy();
+      // An instance's attributes are not the entries of the dictionary its class extends
+      // (wala/ML#1500).
+      Set<String> attributes = attributeNames(dict);
       catalog
           .getValue()
           .foreach(
@@ -12006,6 +12111,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
                 if (key instanceof ConstantKey<?> constant
                     && (constant.getValue() instanceof String
                         || constant.getValue() instanceof Number)) {
+                  if (attributes.contains(constant.getValue().toString())) return;
                   IField f = resolveRootField(cha, constant.getValue().toString());
                   if (f != null)
                     getSystem()
