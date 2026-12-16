@@ -853,7 +853,9 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    *
    * <p>A size read off {@code get_shape_list}'s result is a scalar {@code int32} tensor among the
    * locals too: the helper stores {@code tf.shape(tensor)[index]} into its list at an index the
-   * analysis cannot read, and that store may replace any element (wala/ML#1394).
+   * analysis cannot read, and that store may replace any element (wala/ML#1394). So is its product
+   * with the layer's {@code embedding_size}, which the model reads from its configuration with a
+   * default and so takes the default beside a value the analysis does not see (wala/ML#1339).
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -869,7 +871,7 @@ public class TestCorpusFixtures extends AbstractTensorTest {
         "WDEmbedding.call",
         "nlpgnn_full_proj",
         1,
-        14,
+        15,
         Map.of(
             3,
             Set.of(
