@@ -3763,6 +3763,94 @@ public class TestShapeOps extends AbstractTensorTest {
   }
 
   /**
+   * {@code np.vstack} folded over a tuple's elements in a loop reads the loop-carried operand,
+   * which may hold the call's own result, as unknown rather than enumerating its shapes so far, so
+   * the result's leading axis is {@code Dynamic} beside the first element's {@code (50, 1)}, with
+   * no sum of the rounds the resolver joined (wala/ML#1507).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpVstackLoop()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_vstack_loop.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(INT_32, 50, 1),
+                new TensorType(INT_32, asList(DynamicDim.INSTANCE, new NumericDim(1))))));
+  }
+
+  /**
+   * {@code np.vstack} folded over the {@code groups} fields of a tuple of objects in a class
+   * method, with tuples of two and three objects: each object's own {@code groups} and a {@code
+   * Dynamic} leading axis for the stacked ones, with no sum of the rounds the resolver joined
+   * (wala/ML#1507).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpVstackLoopFields()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_vstack_loop_fields.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(INT_32, 50, 1),
+                TensorType.of(INT_32, 5, 1),
+                new TensorType(INT_32, asList(DynamicDim.INSTANCE, new NumericDim(1))))));
+  }
+
+  /**
+   * {@code np.vstack} folded over the {@code groups} of a tuple of observations in a class method
+   * that builds a new observation from the result. Enumerating the loop-carried operand added one
+   * round's size per evaluation, {@code 100} through {@code 450} and {@code 10} through {@code 45},
+   * until the union passed the member-set cap and read unknown rank. Read as unknown, it gives the
+   * runtime's {@code (50, 1)}, {@code (100, 1)} and {@code (5, 1)}, a {@code Dynamic} leading axis
+   * that covers {@code (15, 1)}, and {@code (10, 1)}, the operand after one round, which the
+   * analysis cannot rule out because it does not bound the loop's trip count (wala/ML#1507). The
+   * {@code (0, 1)} comes from the initializer's {@code groups is None} arm, which the analysis does
+   * not prune for the call that passes {@code groups}.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpVstackLoopStack()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_vstack_loop_stack.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(INT_32, 50, 1),
+                TensorType.of(INT_32, 100, 1),
+                TensorType.of(INT_32, 10, 1),
+                TensorType.of(INT_32, 5, 1),
+                TensorType.of(INT_32, 0, 1),
+                new TensorType(INT_32, asList(DynamicDim.INSTANCE, new NumericDim(1))))));
+  }
+
+  /**
    * {@code np.vstack} over two 1-D arrays raises each to a row first: {@code (2, 3)} of {@code
    * float64}, not the {@code (6,)} a concatenation gives (wala/ML#1159).
    *

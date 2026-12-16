@@ -604,10 +604,14 @@ public class Concat extends TensorGenerator {
       // worklist resolver iterates the cycle; on the null-engine path (wala/ML#753) a recursion
       // guard answers it once and the mark is lost, so there an element with several shapes stays
       // unknown.
+      // An element that may hold this concatenation's own result is one a loop carries back to it:
+      // its shapes are those of the rounds the analysis has joined so far, never every round the
+      // loop runs, so enumerating them adds one more round's sizes each time and asserts the rest
+      // absent (wala/ML#1507).
       if (elemResult.members().size() > 1
           && (WorklistTypeResolver.active(builder) == null
-              || this.getShapeResultOfValue(builder, elemPts, true).hasUnknown()))
-        anyUnknown = true;
+              || this.getShapeResultOfValue(builder, elemPts, true).hasUnknown()
+              || this.mayHoldOwnResult(builder, elemPts))) anyUnknown = true;
       else if (elemResult.hasUnknown() || elemResult.members().isEmpty()) anyUnknown = true;
       else candidates.add(this.promoteElementShapes(elemResult.members()));
     }
@@ -644,6 +648,33 @@ public class Concat extends TensorGenerator {
     }
     if (outShapes.isEmpty()) return ShapeResult.unknown();
     return ShapeResult.of(outShapes);
+  }
+
+  /**
+   * Returns whether a value may hold this concatenation's own result, as an operand a loop carries
+   * back to the concatenation that builds it does (wala/ML#1507). The points-to analysis is final
+   * before any generator runs, so the answer is the same in every round of the resolution, for a
+   * source anchor and a manual one, and on the null-engine path.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose pointer analysis is read.
+   * @param valuePts The value's points-to set.
+   * @return {@code true} iff {@code valuePts} shares an allocation with this concatenation's
+   *     result: the source variable's points-to set for a source anchor, the return value's of the
+   *     anchored node for a manual one.
+   */
+  private boolean mayHoldOwnResult(
+      PropagationCallGraphBuilder builder, OrdinalSet<InstanceKey> valuePts) {
+    PointerKey resultKey =
+        this.getSource() != null
+            ? this.getSource().getPointerKey()
+            : builder
+                .getPointerAnalysis()
+                .getHeapModel()
+                .getPointerKeyForReturnValue(this.getNode());
+    OrdinalSet<InstanceKey> resultPts = builder.getPointerAnalysis().getPointsToSet(resultKey);
+    if (resultPts == null) return false;
+    for (InstanceKey ik : valuePts) if (resultPts.contains(ik)) return true;
+    return false;
   }
 
   /** The cross-product cap for multi-shape elements, as for Einsum's inputs (wala/ML#737). */
