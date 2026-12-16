@@ -3902,6 +3902,41 @@ public class TestShapeOps extends AbstractTensorTest {
   }
 
   /**
+   * {@code np.hstack} extending buffers of nine initial sizes with each chunk read from bytes: the
+   * buffer operand may hold the call's own result and has more shapes than the combinations the
+   * analysis enumerates, but they differ only on the joined axis, so they still fix the result's
+   * rank and it is a vector with a {@code Dynamic} length (wala/ML#1507). The consumer reads the
+   * {@code data} field, which also holds the initial buffers, so their nine lengths are read too.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpHstackBufferSizes()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_hstack_buffer_sizes.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_64, asList(DynamicDim.INSTANCE)),
+                TensorType.of(FLOAT_64, 10),
+                TensorType.of(FLOAT_64, 20),
+                TensorType.of(FLOAT_64, 30),
+                TensorType.of(FLOAT_64, 40),
+                TensorType.of(FLOAT_64, 50),
+                TensorType.of(FLOAT_64, 60),
+                TensorType.of(FLOAT_64, 70),
+                TensorType.of(FLOAT_64, 80),
+                TensorType.of(FLOAT_64, 90))));
+  }
+
+  /**
    * {@code np.vstack} over two 1-D arrays raises each to a row first: {@code (2, 3)} of {@code
    * float64}, not the {@code (6,)} a concatenation gives (wala/ML#1159).
    *
