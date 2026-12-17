@@ -196,6 +196,25 @@ public class TestZip extends AbstractTensorTest {
   }
 
   /**
+   * The first loop variable of {@code for p, q in zip(a, b)}, over the tensors themselves rather
+   * than lists of them, is a row of {@code a} (wala/ML#1509).
+   */
+  @Test
+  public void testTensorsLoopFirst() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_zip_tensors_loop.py", "consume_first", 1, 1, Map.of(2, Set.of(TENSOR_5_FLOAT32)));
+  }
+
+  /**
+   * The second loop variable of {@code for p, q in zip(a, b)}, over the tensors themselves, is a
+   * row of {@code b} (wala/ML#1509).
+   */
+  @Test
+  public void testTensorsLoopSecond() throws ClassHierarchyException, CancelException, IOException {
+    test("tf2_test_zip_tensors_loop.py", "consume_second", 1, 1, Map.of(2, Set.of(TENSOR_4_INT32)));
+  }
+
+  /**
    * Rows of tensors whose last axes differ, transposed by {@code zip(*rows)}, concatenated per
    * column in a comprehension and unpacked: the column of deltas, {@code (1, 80, 4)} at run time,
    * is computed from the second column alone (wala/ML#1486).

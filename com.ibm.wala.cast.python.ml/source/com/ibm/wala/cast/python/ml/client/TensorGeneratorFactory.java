@@ -3120,11 +3120,67 @@ public class TensorGeneratorFactory {
       if (alloc == null) return null;
       TensorGenerator part =
           literalElementGenerator(asin.getNode(), alloc.getDef(), index, builder, visited);
+      // A tuple a builtin's summary holds at one of its positions, as `zip`'s are, has no write
+      // that reads an argument the summary reads no positions of, such as a tensor: such an
+      // argument gives every element it yields at every position, which is what the summary's
+      // order-free tuple holds at the index (wala/ML#1509).
+      if (part == null && asin.getNode().getMethod().isWalaSynthetic())
+        part = orderFreeElementGenerator(asin.getNode(), alloc.getDef(), index, builder, visited);
       if (part == null) return null;
       parts.add(part);
     }
     if (parts.isEmpty()) return null;
     return parts.size() == 1 ? parts.get(0) : new CreatorJoin(source, parts);
+  }
+
+  /**
+   * The generator of the value a builtin's summary holds at a constant index in its order-free
+   * tuple, for a read of one of the summary's position tuples there (wala/ML#1509). The summary of
+   * {@code zip} holds, beside a tuple per position, a tuple whose field {@code j} is any element of
+   * argument {@code j}, under the order-free contents of the list it returns. An argument the
+   * summary reads no positions of, such as a tensor, gives a position only what it gives every
+   * position, so its element there is the order-free tuple's.
+   *
+   * @param node The summary's node.
+   * @param positionRef The value number of the position tuple being read, which is skipped.
+   * @param index The constant index read.
+   * @param builder The propagation call graph builder.
+   * @param visited The sources already being dispatched.
+   * @return The join of the order-free tuples' element generators at the index, or {@code null}
+   *     when the summary holds no such tuple or none of its elements there has a generator.
+   */
+  private static TensorGenerator orderFreeElementGenerator(
+      CGNode node,
+      int positionRef,
+      int index,
+      PropagationCallGraphBuilder builder,
+      DispatchPath visited) {
+    IR ir = node.getIR();
+    DefUse du = node.getDU();
+    if (ir == null || du == null) return null;
+    SymbolTable symtab = ir.getSymbolTable();
+    List<TensorGenerator> parts = new ArrayList<>();
+    for (SSAInstruction instruction : ir.getInstructions()) {
+      if (!(instruction instanceof AstPropertyWrite write)
+          || !symtab.isConstant(write.getMemberRef())
+          || !PythonSSAPropagationCallGraphBuilder.LIST_APPEND_CONTENTS_FIELD.equals(
+              symtab.getConstantValue(write.getMemberRef()))) continue;
+      int held = write.getValue();
+      if (held == positionRef || !(du.getDef(held) instanceof SSANewInstruction)) continue;
+      TensorGenerator part = literalElementGenerator(node, held, index, builder, visited);
+      if (part != null && !parts.contains(part)) parts.add(part);
+    }
+    if (parts.isEmpty()) return null;
+    return parts.size() == 1
+        ? parts.get(0)
+        : new CreatorJoin(
+            getPointsToSetVariable(
+                builder
+                    .getPointerAnalysis()
+                    .getHeapModel()
+                    .getPointerKeyForLocal(node, positionRef),
+                builder),
+            parts);
   }
 
   /**
