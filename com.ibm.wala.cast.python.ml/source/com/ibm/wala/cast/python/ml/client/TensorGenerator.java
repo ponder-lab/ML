@@ -1133,6 +1133,141 @@ public abstract class TensorGenerator implements Cloneable {
   }
 
   /**
+   * What one element of a shape argument may be, read off its points-to set: the dimensions its
+   * constants and nested containers denote, and whether a member may be a scalar tensor or an
+   * element of an ndarray, whose dimension the caller resolves with the element's other members.
+   *
+   * @param dimensions The dimensions the element's constants and nested containers denote.
+   * @param tensorValued Whether a member may be a scalar tensor, such as {@code tf.reduce_max(d)}:
+   *     the element is a dimension whose value TensorFlow's static shape reports as {@code None}.
+   * @param ndarrayValued Whether a member may be an element of an ndarray, such as {@code sizes[0]}
+   *     (wala/ML#1158): a fixed runtime integer the analysis did not compute.
+   */
+  private record ShapeElement(
+      Set<Dimension<?>> dimensions, boolean tensorValued, boolean ndarrayValued) {}
+
+  /**
+   * Reads one element of a shape argument off its points-to set.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param pointsToSet The element's points-to set.
+   * @param onWalk The containers whose elements are being read (wala/ML#990).
+   * @param where What the element is, for logging.
+   * @return The element's reading, or {@code null} when its form is not statically resolvable.
+   */
+  private ShapeElement readShapeElement(
+      PropagationCallGraphBuilder builder,
+      Iterable<InstanceKey> pointsToSet,
+      Set<InstanceKey> onWalk,
+      Object where) {
+    Set<Dimension<?>> tensorDimensions = HashSetFactory.make();
+    boolean tensorValued = false;
+    boolean ndarrayValued = false;
+
+    for (InstanceKey instanceFieldIK : pointsToSet) {
+      if (instanceFieldIK instanceof ConstantKey) {
+        // We have a constant key.
+        ConstantKey<?> instanceFieldConstant = (ConstantKey<?>) instanceFieldIK;
+        Object instanceFieldValue = instanceFieldConstant.getValue();
+
+        // A non-numeric constant (e.g., a boolean flag reaching a shape slot through a
+        // materialized default, wala/ML#762) is not a dimension; skip it rather than abort
+        // the walk.
+        if (instanceFieldValue != null && !(instanceFieldValue instanceof Number)) {
+          LOGGER.fine(() -> "Skipping non-numeric shape constant: " + instanceFieldValue + ".");
+          continue;
+        }
+
+        // We have a shape value.
+        Number shapeValue = (Number) instanceFieldValue;
+        LOGGER.fine(
+            "Found shape value: "
+                + shapeValue
+                + " for "
+                + (this.getSource() != null ? this.getSource().getPointerKey() : "null")
+                + ".");
+
+        // `None` in a shape arg (e.g., `shape=[None, 4]`) is the dynamic-dim marker.
+        // https://github.com/wala/ML/issues/545: emit `DynamicDim.INSTANCE` instead of raw
+        // `null`.
+        Dimension<?> dimension =
+            (shapeValue != null) ? new NumericDim(shapeValue.intValue()) : DynamicDim.INSTANCE;
+
+        LOGGER.fine("Adding dimension: " + dimension + ".");
+        tensorDimensions.add(dimension);
+      } else if (instanceFieldIK instanceof AllocationSiteInNode) {
+        AllocationSiteInNode innerAsin = (AllocationSiteInNode) instanceFieldIK;
+        TypeReference innerReference = innerAsin.concreteType().getReference();
+
+        if (innerReference.equals(tuple)
+            || innerReference.equals(list)
+            || innerReference.equals(TensorFlowTypes.TENSOR_SPEC)
+            || innerReference.equals(TensorFlowTypes.RAGGED_TENSOR_SPEC)
+            || innerReference.equals(TensorFlowTypes.TENSOR_SHAPE)) {
+          // Nested tuple/list or Spec. Recurse on the same walk, which reads an element
+          // already being read as unresolvable (wala/ML#990).
+          Set<List<Dimension<?>>> nestedShapes =
+              this.readNestedShapeArgument(builder, Collections.singleton(instanceFieldIK), onWalk);
+
+          if (nestedShapes == null) return null;
+          for (List<Dimension<?>> nestedShape : nestedShapes)
+            tensorDimensions.add(new CompoundDim(nestedShape));
+        } else if (innerReference.equals(TensorFlowTypes.TENSOR_TYPE)) {
+          // A tensor element is one dimension, not a nested shape: the list's length still
+          // fixes the rank. Its value is resolved below, with the position's other members.
+          LOGGER.fine(
+              () ->
+                  "Tensor-valued shape element at position "
+                      + where
+                      + ": "
+                      + describe(instanceFieldIK)
+                      + ".");
+          tensorValued = true;
+        } else if (innerReference.equals(NumpyTypes.NDARRAY_TYPE)) {
+          // An element of an ndarray, such as `sizes[0]`, is one dimension too
+          // (wala/ML#1158). A shape position accepts only an integer, so at run time the
+          // element is a scalar of a fixed size the analysis did not compute; a non-scalar
+          // raises. The list's length still fixes the rank, and the position reads as
+          // unresolved (wala/ML#721), as an unfoldable integer does.
+          LOGGER.fine(
+              () ->
+                  "Ndarray-valued shape element at position "
+                      + where
+                      + ": "
+                      + describe(instanceFieldIK)
+                      + ".");
+          ndarrayValued = true;
+        } else if (PythonSSAPropagationCallGraphBuilder.isUnknownValue(innerAsin)) {
+          // A value the analysis does not see, read from a configuration beside its
+          // default (wala/ML#1339). A shape position accepts only an integer or `None`, so
+          // it is one dimension of a size the analysis did not compute: the list's length
+          // still fixes the rank, and the position reads as unresolved (wala/ML#721).
+          tensorDimensions.add(UnresolvedDim.INSTANCE);
+        } else {
+          // Nested element of an unrecognized form; the shape's structure isn't statically
+          // resolvable, so return ⊤ rather than aborting (wala/ML#471).
+          LOGGER.fine(
+              "Unrecognized nested shape element for instance field: "
+                  + where
+                  + ", got: "
+                  + describe(instanceFieldIK)
+                  + "; treating the shape as unknown (⊤).");
+          return null;
+        }
+      } else {
+        LOGGER.fine(
+            "Unrecognized shape element for instance field: "
+                + where
+                + ", got: "
+                + describe(instanceFieldIK)
+                + "; treating the shape as unknown (⊤).");
+        return null;
+      }
+    }
+    return new ShapeElement(tensorDimensions, tensorValued, ndarrayValued);
+  }
+
+  /**
    * Reads a part of a shape argument the reader reaches inside it: a nested element, a dictionary
    * value, a constant's value or a spec's shape. A part with no literal shape evidence of its own,
    * such as a list the concatenation or repetition model synthesized or a starred literal, is a
@@ -1301,114 +1436,16 @@ public abstract class TensorGenerator implements Cloneable {
             LOGGER.fine(
                 "Points-to set for instance field: " + describe(instanceFieldPointsToSet) + ".");
 
-            // If the instance field points to a constant, we can use it as the shape.
-            // TODO: Is it possible to also do it for (simple) expressions?
-            Set<Dimension<?>> tensorDimensions = HashSetFactory.make();
-
-            for (InstanceKey instanceFieldIK : instanceFieldPointsToSet) {
-              if (instanceFieldIK instanceof ConstantKey) {
-                // We have a constant key.
-                ConstantKey<?> instanceFieldConstant = (ConstantKey<?>) instanceFieldIK;
-                Object instanceFieldValue = instanceFieldConstant.getValue();
-
-                // A non-numeric constant (e.g., a boolean flag reaching a shape slot through a
-                // materialized default, wala/ML#762) is not a dimension; skip it rather than abort
-                // the walk.
-                if (instanceFieldValue != null && !(instanceFieldValue instanceof Number)) {
-                  LOGGER.fine(
-                      () -> "Skipping non-numeric shape constant: " + instanceFieldValue + ".");
-                  continue;
-                }
-
-                // We have a shape value.
-                Number shapeValue = (Number) instanceFieldValue;
-                LOGGER.fine(
-                    "Found shape value: "
-                        + shapeValue
-                        + " for "
-                        + (this.getSource() != null ? this.getSource().getPointerKey() : "null")
-                        + ".");
-
-                // `None` in a shape arg (e.g., `shape=[None, 4]`) is the dynamic-dim marker.
-                // https://github.com/wala/ML/issues/545: emit `DynamicDim.INSTANCE` instead of raw
-                // `null`.
-                Dimension<?> dimension =
-                    (shapeValue != null)
-                        ? new NumericDim(shapeValue.intValue())
-                        : DynamicDim.INSTANCE;
-
-                LOGGER.fine("Adding dimension: " + dimension + ".");
-                tensorDimensions.add(dimension);
-              } else if (instanceFieldIK instanceof AllocationSiteInNode) {
-                AllocationSiteInNode innerAsin = (AllocationSiteInNode) instanceFieldIK;
-                TypeReference innerReference = innerAsin.concreteType().getReference();
-
-                if (innerReference.equals(tuple)
-                    || innerReference.equals(list)
-                    || innerReference.equals(TensorFlowTypes.TENSOR_SPEC)
-                    || innerReference.equals(TensorFlowTypes.RAGGED_TENSOR_SPEC)
-                    || innerReference.equals(TensorFlowTypes.TENSOR_SHAPE)) {
-                  // Nested tuple/list or Spec. Recurse on the same walk, which reads an element
-                  // already being read as unresolvable (wala/ML#990).
-                  Set<List<Dimension<?>>> nestedShapes =
-                      this.readNestedShapeArgument(
-                          builder, Collections.singleton(instanceFieldIK), onWalk);
-
-                  if (nestedShapes == null) return null;
-                  for (List<Dimension<?>> nestedShape : nestedShapes)
-                    tensorDimensions.add(new CompoundDim(nestedShape));
-                } else if (innerReference.equals(TensorFlowTypes.TENSOR_TYPE)) {
-                  // A tensor element is one dimension, not a nested shape: the list's length still
-                  // fixes the rank. Its value is resolved below, with the position's other members.
-                  LOGGER.fine(
-                      () ->
-                          "Tensor-valued shape element at position "
-                              + fieldIndex
-                              + ": "
-                              + describe(instanceFieldIK)
-                              + ".");
-                  tensorValued[fieldIndex] = true;
-                } else if (innerReference.equals(NumpyTypes.NDARRAY_TYPE)) {
-                  // An element of an ndarray, such as `sizes[0]`, is one dimension too
-                  // (wala/ML#1158). A shape position accepts only an integer, so at run time the
-                  // element is a scalar of a fixed size the analysis did not compute; a non-scalar
-                  // raises. The list's length still fixes the rank, and the position reads as
-                  // unresolved (wala/ML#721), as an unfoldable integer does.
-                  LOGGER.fine(
-                      () ->
-                          "Ndarray-valued shape element at position "
-                              + fieldIndex
-                              + ": "
-                              + describe(instanceFieldIK)
-                              + ".");
-                  ndarrayValued[fieldIndex] = true;
-                } else if (PythonSSAPropagationCallGraphBuilder.isUnknownValue(innerAsin)) {
-                  // A value the analysis does not see, read from a configuration beside its
-                  // default (wala/ML#1339). A shape position accepts only an integer or `None`, so
-                  // it is one dimension of a size the analysis did not compute: the list's length
-                  // still fixes the rank, and the position reads as unresolved (wala/ML#721).
-                  tensorDimensions.add(UnresolvedDim.INSTANCE);
-                } else {
-                  // Nested element of an unrecognized form; the shape's structure isn't statically
-                  // resolvable, so return ⊤ rather than aborting (wala/ML#471).
-                  LOGGER.fine(
-                      "Unrecognized nested shape element for instance field: "
-                          + describe(pointerKeyForInstanceField)
-                          + ", got: "
-                          + describe(instanceFieldIK)
-                          + "; treating the shape as unknown (⊤).");
-                  return null;
-                }
-              } else {
-                LOGGER.fine(
-                    "Unrecognized shape element for instance field: "
-                        + describe(pointerKeyForInstanceField)
-                        + ", got: "
-                        + describe(instanceFieldIK)
-                        + "; treating the shape as unknown (⊤).");
-                return null;
-              }
-            }
+            ShapeElement element =
+                this.readShapeElement(
+                    builder,
+                    instanceFieldPointsToSet,
+                    onWalk,
+                    describe(pointerKeyForInstanceField));
+            if (element == null) return null;
+            Set<Dimension<?>> tensorDimensions = element.dimensions();
+            tensorValued[fieldIndex] |= element.tensorValued();
+            ndarrayValued[fieldIndex] |= element.ndarrayValued();
 
             // A multi-constant element is commonly a dead library default unioned with the live
             // caller override (wala/ML#769); the same-body store's flow-refined value is the one
