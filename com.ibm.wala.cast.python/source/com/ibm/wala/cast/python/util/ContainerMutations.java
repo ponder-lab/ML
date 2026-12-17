@@ -460,13 +460,16 @@ public record ContainerMutations(
    * not: a call of {@code append} on it appends a value whose points-to set is empty ({@link
    * #hasUnrepresentedAppend}), or the program may add one by a means the analysis does not record,
    * such as {@code extend}, {@code insert} or an unresolved call it is passed to ({@link #open}).
-   * Either way, what is read off its elements is a subset of what it holds (wala/ML#1323).
+   * Either way, what is read off its elements is a subset of what it holds (wala/ML#1323). A
+   * container the program cannot add an element to, such as a tuple, holds no such element, even
+   * where the program may add one to any list, dict or set ({@link #allOpen}) (wala/ML#1510).
    *
    * @param builder The builder whose pointer analysis maps the list to its index.
-   * @param list A list's instance key.
-   * @return {@code true} iff the list may hold such an element.
+   * @param list A container's instance key.
+   * @return {@code true} iff the container may hold such an element.
    */
   public boolean mayHoldUnrecordedElement(PropagationCallGraphBuilder builder, InstanceKey list) {
+    if (!isMutable(list.concreteType().getReference())) return false;
     int index = builder.getPointerAnalysis().getInstanceKeyMapping().getMappedIndex(list);
     return allOpen || open.contains(index) || unrepresentedAppended.contains(index);
   }
