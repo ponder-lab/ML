@@ -31,6 +31,7 @@ import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_6_INT32;
 import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.TENSOR_UNKNOWN_SHAPE_FLOAT32;
 import static java.util.Arrays.asList;
+import static java.util.stream.Collectors.toSet;
 
 import com.ibm.wala.cast.python.ml.client.PythonTensorAnalysisEngine;
 import com.ibm.wala.cast.python.ml.client.SliceBuiltinOperation;
@@ -46,6 +47,8 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.junit.Test;
 
 /**
@@ -3450,6 +3453,32 @@ public class TestShapeOps extends AbstractTensorTest {
                 TensorType.of(INT_64, 3),
                 new TensorType(INT_32, asList(UnresolvedDim.INSTANCE)),
                 new TensorType(UNKNOWN, asList(UnresolvedDim.INSTANCE)))));
+  }
+
+  /**
+   * {@code np.concatenate} over tuple literals in a loop, in a program that may add an element the
+   * analysis does not record to any list, keeps its operands' {@code float64}: a tuple cannot gain
+   * an element (wala/ML#1510).
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1507; once a loop-carried operand with one shape per
+   * round stops being enumerated, the leading extents {@code 2} through {@code 34} go, leaving
+   * {@code (?, 3)}.
+   */
+  @Test
+  public void testNpConcatenateTupleOpen()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_concatenate_tuple_open.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Stream.concat(
+                    IntStream.rangeClosed(1, 17).mapToObj(n -> TensorType.of(FLOAT_64, 2 * n, 3)),
+                    Stream.of(
+                        new TensorType(FLOAT_64, asList(DynamicDim.INSTANCE, new NumericDim(3)))))
+                .collect(toSet())));
   }
 
   /**
