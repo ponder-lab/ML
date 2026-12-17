@@ -6051,6 +6051,9 @@ public abstract class TensorGenerator implements Cloneable {
     String field = constantMemberName(node.getIR().getSymbolTable(), key);
     if (field != null && !Collections.disjoint(objects, unseenWriteTargets(builder, field)))
       return true;
+    // A key that is not a constant may name any entry, so any catalogued field a write stores an
+    // unseen value in may be the read's (wala/ML#1517).
+    if (field == null && holdsUnseenCataloguedField(builder, objects)) return true;
     for (PropertyWriteSite write : propertyWriteIndex(builder).nonConstantMember())
       if (write.member() > 0)
         for (InstanceKey object : pointsToSet(pa, write.node(), write.object()))
@@ -6058,6 +6061,27 @@ public abstract class TensorGenerator implements Cloneable {
             if (mayTakeUnseenValue(builder, write.node(), write.member(), visited)) return true;
             break;
           }
+    return false;
+  }
+
+  /**
+   * Decides whether a field one of the given objects catalogues, under a constant name, has a write
+   * that stores a value no points-to set holds ({@link #hasUnseenWrite}), so that a read whose key
+   * may name any field may take such a value (wala/ML#1517).
+   *
+   * @param builder The builder.
+   * @param objects The objects.
+   * @return Whether such a field exists.
+   */
+  private static boolean holdsUnseenCataloguedField(
+      PropagationCallGraphBuilder builder, Set<InstanceKey> objects) {
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    AstPointerKeyFactory keys = (AstPointerKeyFactory) builder.getPointerKeyFactory();
+    for (InstanceKey object : objects)
+      for (InstanceKey name : pa.getPointsToSet(keys.getPointerKeyForObjectCatalog(object)))
+        if (name instanceof ConstantKey<?> constant
+            && (constant.getValue() instanceof String || constant.getValue() instanceof Number)
+            && hasUnseenWrite(builder, object, String.valueOf(constant.getValue()))) return true;
     return false;
   }
 

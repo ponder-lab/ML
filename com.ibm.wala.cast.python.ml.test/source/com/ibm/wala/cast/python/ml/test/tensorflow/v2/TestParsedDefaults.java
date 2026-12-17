@@ -66,4 +66,24 @@ public class TestParsedDefaults extends AbstractTensorTest {
   public void testGetNamed() throws ClassHierarchyException, CancelException, IOException {
     assertEquals(Set.of("3", "4096"), sinkPointees("dict_get_named_default.py"));
   }
+
+  /**
+   * A {@code get} with a default whose key is not a constant, on a dictionary one of whose entries
+   * is a value an unmodeled call returns (wala/ML#1517): the key may name that entry, so the read
+   * takes an unseen value beside the seen entry and the default.
+   */
+  @Test
+  public void testGetComputedUnseen() throws ClassHierarchyException, CancelException, IOException {
+    assertEquals(
+        Set.of("7", "4096", "Lunknown_value"), sinkPointees("dict_get_computed_unseen_default.py"));
+  }
+
+  /**
+   * A {@code get} with a default whose key is not a constant, on a dictionary whose entries are all
+   * seen (wala/ML#1517): the read takes every entry and the default alone.
+   */
+  @Test
+  public void testGetComputedNamed() throws ClassHierarchyException, CancelException, IOException {
+    assertEquals(Set.of("3", "7", "4096"), sinkPointees("dict_get_computed_named_default.py"));
+  }
 }
