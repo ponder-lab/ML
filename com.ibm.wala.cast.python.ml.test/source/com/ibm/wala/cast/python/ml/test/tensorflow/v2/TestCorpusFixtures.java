@@ -552,6 +552,11 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    * from is degraded on that pipeline, a residual this pin keeps visible. The signature is
    * unchanged: Dynamic and Unresolved both read as {@code None} per axis.
    *
+   * <p>The {@code (8, 100, 4096)} and {@code (8, 10, 4096)} members pair the entry contracts with
+   * ALBERT's {@code hidden_size} default. They arrived when {@code SegPosEmbedding.call}'s {@code
+   * position_broadcast_shape}, built from {@code []} by {@code append} in a loop over a range and
+   * an {@code extend}, got a length (wala/ML#1245), so the embedded output has a rank again.
+   *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
    * @throws CancelException On analysis cancellation.
@@ -591,7 +596,10 @@ public class TestCorpusFixtures extends AbstractTensorTest {
                     asList(UnresolvedDim.INSTANCE, UnresolvedDim.INSTANCE, new NumericDim(4096))),
                 new TensorType(
                     FLOAT_32,
-                    asList(DynamicDim.INSTANCE, UnresolvedDim.INSTANCE, new NumericDim(4096))))));
+                    asList(DynamicDim.INSTANCE, UnresolvedDim.INSTANCE, new NumericDim(4096))),
+                // The same default with the entry contracts (wala/ML#1245).
+                TensorType.of(FLOAT_32, 8, 100, 4096),
+                TensorType.of(FLOAT_32, 8, 10, 4096))));
   }
 
   /**
