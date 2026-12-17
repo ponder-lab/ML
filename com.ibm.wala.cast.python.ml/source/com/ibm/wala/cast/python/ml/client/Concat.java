@@ -604,7 +604,15 @@ public class Concat extends TensorGenerator {
       // worklist resolver iterates the cycle; on the null-engine path (wala/ML#753) a recursion
       // guard answers it once and the mark is lost, so there an element with several shapes stays
       // unknown.
-      if (elemResult.members().size() > 1
+      // An element that may hold this concatenation's own result is one a loop carries back to it:
+      // its shapes are those of the rounds the analysis has joined so far, never every round the
+      // loop runs, so enumerating their axis extents adds one more round's sizes each time and
+      // asserts the rest absent (wala/ML#1507). Every round shares its operands' rank and non-axis
+      // extents, though, so its shapes still fix those, and only its axis extent is unknown.
+      if (elemResult.members().size() > 1 && this.mayHoldOwnResult(builder, elemPts)) {
+        anyUnknown = true;
+        candidates.add(this.withDynamicAxis(this.promoteElementShapes(elemResult.members()), axis));
+      } else if (elemResult.members().size() > 1
           && (WorklistTypeResolver.active(builder) == null
               || this.getShapeResultOfValue(builder, elemPts, true).hasUnknown()))
         anyUnknown = true;
@@ -665,6 +673,62 @@ public class Concat extends TensorGenerator {
       if (outShape != null) outShapes.add(outShape);
     }
     return outShapes;
+  }
+
+  /**
+   * Returns whether a value may hold this concatenation's own result, as an operand a loop carries
+   * back to the concatenation that builds it does (wala/ML#1507). The points-to analysis is final
+   * before any generator runs, so the answer is the same in every round of the resolution, for a
+   * source anchor and a manual one, and on the null-engine path.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose pointer analysis is read.
+   * @param valuePts The value's points-to set.
+   * @return {@code true} iff {@code valuePts} shares an allocation with this concatenation's
+   *     result: the source variable's points-to set for a source anchor, the return value's of the
+   *     anchored node for a manual one.
+   */
+  private boolean mayHoldOwnResult(
+      PropagationCallGraphBuilder builder, OrdinalSet<InstanceKey> valuePts) {
+    PointerKey resultKey =
+        this.getSource() != null
+            ? this.getSource().getPointerKey()
+            : builder
+                .getPointerAnalysis()
+                .getHeapModel()
+                .getPointerKeyForReturnValue(this.getNode());
+    OrdinalSet<InstanceKey> resultPts = builder.getPointerAnalysis().getPointsToSet(resultKey);
+    if (resultPts == null) return false;
+    for (InstanceKey ik : valuePts) if (resultPts.contains(ik)) return true;
+    return false;
+  }
+
+  /**
+   * Gives each of an element's shapes a {@link DynamicDim} on the axis it is joined along, so
+   * shapes that differ only there become one. Used for an element that may hold this
+   * concatenation's own result, whose axis extent the result reads as dynamic anyway: its shapes
+   * still fix the rank and the non-axis extents, and merging them keeps the rounds a loop joined
+   * from filling the combination cap, past which the element would fix neither (wala/ML#1507).
+   *
+   * @param shapes The element's shapes, after {@link #promoteElementShapes}.
+   * @param axis The resolved axis, possibly negative.
+   * @return The shapes with a dynamic axis extent; a shape whose rank the axis is out of range for
+   *     is kept as it is, for {@link #concatenate} to reject.
+   */
+  private Set<List<Dimension<?>>> withDynamicAxis(Set<List<Dimension<?>>> shapes, int axis) {
+    Set<List<Dimension<?>>> merged = HashSetFactory.make();
+    for (List<Dimension<?>> shape : shapes) {
+      int rank = shape.size();
+      int joinAxis = this.concatenationAxis(axis, rank);
+      int normalized = joinAxis < 0 ? joinAxis + rank : joinAxis;
+      if (normalized < 0 || normalized >= rank) {
+        merged.add(shape);
+        continue;
+      }
+      List<Dimension<?>> dynamic = new ArrayList<>(shape);
+      dynamic.set(normalized, DynamicDim.INSTANCE);
+      merged.add(dynamic);
+    }
+    return merged;
   }
 
   /**

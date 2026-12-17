@@ -263,6 +263,11 @@
                 <excludes>
                   <exclude>**/target/</exclude>
                 </excludes>
+                <!-- A fenced code block keeps its own indentation, which the tab rule below would rewrite: a
+                  two-space indent is flattened, and YAML forbids tabs. -->
+                <toggleOffOn>
+                  <regex><![CDATA[(?ms)^```[^\n]*\n(.*?)^```$]]></regex>
+                </toggleOffOn>
                 <trimTrailingWhitespace />
                 <endWithNewline />
                 <indent>

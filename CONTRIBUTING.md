@@ -79,6 +79,8 @@ pip install pre-commit && pre-commit install
 
 After install, every `git commit` triggers `mvn spotless:apply` (which formats the whole repo) and `black --fast` (which formats touched Python files), so CI's `spotless:check` and `black --check` stay green. To run all hooks ad-hoc against the whole tree: `pre-commit run --all-files`.
 
+In Markdown files, Spotless indents with tabs, except inside a fenced code block that starts at the beginning of a line: there, an example keeps the indentation it is written with, as a YAML or two-space JSON example needs. Close each such block with a bare ```` ``` ```` line, since fences pair in order and any other closing line shifts every later pair in the file.
+
 If you prefer to run the formatters manually instead, the equivalent commands from the project root are:
 
 ```bash
@@ -115,21 +117,21 @@ When writing a new `TensorGenerator` subclass in `com.ibm.wala.cast.python.ml.cl
 
 ### Shapes—`getDefaultShapes`
 
-| Return value | Meaning |
-|---|---|
-| `null` | ⊤—the generator produces a tensor, but its shape cannot be determined. |
-| empty set (`Collections.emptySet()`) | ⊥—the variable is provably not a tensor. |
-| non-empty set | The set of concrete shapes the tensor may take. |
+Return value | Meaning
+--|--
+`null` | ⊤—the generator produces a tensor, but its shape cannot be determined.
+empty set (`Collections.emptySet()`) | ⊥—the variable is provably not a tensor.
+non-empty set | The set of concrete shapes the tensor may take.
 
 Within a single shape, a known-rank-but-unknown-size dimension is one of two sentinels, chosen by TensorFlow's own static shape ([wala/ML#721](https://github.com/wala/ML/issues/721)): `DynamicDim.INSTANCE` iff the runtime `TensorShape` would report `None` there (a feed-dependent batch axis, an explicit `None` declaration), and `UnresolvedDim.INSTANCE` for a fixed runtime integer the analysis could not compute (a config-file value, unfoldable arithmetic, a non-literal Python scalar). Dimension arithmetic taints toward `Dynamic`: a fold over any `Dynamic` factor stays `Dynamic`; it degrades to `Unresolved` only when no factor carries `None`-evidence. (`new SymbolicDim("?")` is the reshape family's inferred-`-1` placeholder and carries no runtime-`None` guarantee either way.) A `null` shape *list* means even the rank is unknown.
 
 ### Dtypes—`getDefaultDTypes`
 
-| Return value | Meaning |
-|---|---|
-| `EnumSet.of(DType.UNKNOWN)` | ⊤—the generator produces a tensor, but its dtype cannot be determined. |
-| empty set | ⊥—the variable is provably not a tensor. |
-| non-empty set of concrete `DType`s | The set of possible dtypes. |
+Return value | Meaning
+--|--
+`EnumSet.of(DType.UNKNOWN)` | ⊤—the generator produces a tensor, but its dtype cannot be determined.
+empty set | ⊥—the variable is provably not a tensor.
+non-empty set of concrete `DType`s | The set of possible dtypes.
 
 Never return a bare empty set to mean "unknown dtype"—that collides with the "not a tensor" signal.
 
@@ -139,11 +141,11 @@ Shapes and dtypes are orthogonal. When the shape is unknown but the dtype is kno
 
 The per-variable result aggregated from the per-axis lattice tables above follows its own lattice on the returned `Set<TensorType>`:
 
-| Return value | Meaning |
-|---|---|
-| `null` | Defensive fallback for contract violation (dtype set is `null`/empty rather than `EnumSet.of(DType.UNKNOWN)`, and shape is also `null`). Under contract-compliant generators this case shouldn't occur. |
-| empty set | ⊥—the variable is provably not a tensor. |
-| non-empty set | The variable has at least one possible `TensorType`. ⊤ at the variable level (known to be a tensor, shape and dtype unknown) is encoded here too, as a non-empty Set containing `TensorType(UNKNOWN, null)`. Individual elements may still carry `getDims() == null` (shape-⊤) or `getDType() == DType.UNKNOWN` (dtype-⊤). |
+Return value | Meaning
+--|--
+`null` | Defensive fallback for contract violation (dtype set is `null`/empty rather than `EnumSet.of(DType.UNKNOWN)`, and shape is also `null`). Under contract-compliant generators this case shouldn't occur.
+empty set | ⊥—the variable is provably not a tensor.
+non-empty set | The variable has at least one possible `TensorType`. ⊤ at the variable level (known to be a tensor, shape and dtype unknown) is encoded here too, as a non-empty Set containing `TensorType(UNKNOWN, null)`. Individual elements may still carry `getDims() == null` (shape-⊤) or `getDType() == DType.UNKNOWN` (dtype-⊤).
 
 Downstream consumers iterating aggregated state (e.g., `TensorTypeAnalysis.iterator()`) filter to `state != null && !state.isEmpty()`. Under contract-compliant generators this filters out ⊥ (empty Set); ⊤ at the variable level remains visible to the iterator as a non-empty Set with `TensorType(UNKNOWN, null)` inside. A non-empty entry may carry shape-⊤ or dtype-⊤ on individual `TensorType` instances, which consumers must handle.
 

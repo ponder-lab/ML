@@ -3800,6 +3800,207 @@ public class TestShapeOps extends AbstractTensorTest {
   }
 
   /**
+   * {@code np.vstack} folded over a tuple's elements in a loop reads the loop-carried operand,
+   * which may hold the call's own result, as unknown rather than enumerating its shapes so far, so
+   * the result's leading axis is {@code Dynamic} beside the first element's {@code (50, 1)}, with
+   * no sum of the rounds the resolver joined (wala/ML#1507).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpVstackLoop()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_vstack_loop.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(INT_32, 50, 1),
+                new TensorType(INT_32, asList(DynamicDim.INSTANCE, new NumericDim(1))))));
+  }
+
+  /**
+   * {@code np.vstack} folded over the {@code groups} fields of a tuple of objects in a class
+   * method, with tuples of two and three objects: each object's own {@code groups} and a {@code
+   * Dynamic} leading axis for the stacked ones, with no sum of the rounds the resolver joined
+   * (wala/ML#1507).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpVstackLoopFields()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_vstack_loop_fields.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(INT_32, 50, 1),
+                TensorType.of(INT_32, 5, 1),
+                new TensorType(INT_32, asList(DynamicDim.INSTANCE, new NumericDim(1))))));
+  }
+
+  /**
+   * {@code np.vstack} folded over the {@code groups} of a tuple of observations in a class method
+   * that builds a new observation from the result. Enumerating the loop-carried operand added one
+   * round's size per evaluation, {@code 100} through {@code 450} and {@code 10} through {@code 45},
+   * until the union passed the member-set cap and read unknown rank. Read as unknown, it gives the
+   * runtime's {@code (50, 1)}, {@code (100, 1)} and {@code (5, 1)}, a {@code Dynamic} leading axis
+   * that covers {@code (15, 1)}, and {@code (10, 1)}, the result of one round: the operand's first
+   * read had a single shape, which is enumerated, since only an operand with several shapes is read
+   * as unknown when it may hold the call's own result (wala/ML#1507). The {@code (0, 1)} comes from
+   * the initializer's {@code groups is None} arm, which the analysis does not prune for the call
+   * that passes {@code groups}.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpVstackLoopStack()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_vstack_loop_stack.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(INT_32, 50, 1),
+                TensorType.of(INT_32, 100, 1),
+                TensorType.of(INT_32, 10, 1),
+                TensorType.of(INT_32, 5, 1),
+                TensorType.of(INT_32, 0, 1),
+                new TensorType(INT_32, asList(DynamicDim.INSTANCE, new NumericDim(1))))));
+  }
+
+  /**
+   * {@code np.vstack} in a helper called twice, the outer call stacking the inner one's result:
+   * each call has its own allocation, so the outer operand's two shapes, {@code (5, 1)} and {@code
+   * (9, 1)}, are enumerated rather than read as the call's own result, giving {@code (9, 1)} and
+   * {@code (13, 1)} (wala/ML#1507).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpVstackNestedCalls()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_vstack_nested_calls.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 9, 1), TensorType.of(FLOAT_64, 13, 1))));
+  }
+
+  /**
+   * {@code np.hstack} extending a buffer with each chunk read from bytes, then trimming it: the
+   * buffer operand may hold the call's own result, and the chunk's shape is unknown, so the stacked
+   * extent is unknown, but every round shares the buffer's rank, so the result is a vector with a
+   * {@code Dynamic} length rather than a tensor of unknown rank (wala/ML#1507). The trim reads the
+   * initial buffer's {@code (2400)} and, for the stacked buffer, {@code (Unresolved)}.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpHstackBuffer()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_hstack_buffer.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_64, asList(DynamicDim.INSTANCE)),
+                new TensorType(FLOAT_64, asList(UnresolvedDim.INSTANCE)),
+                TensorType.of(FLOAT_64, 2400))));
+  }
+
+  /**
+   * {@code np.hstack} extending buffers of nine initial sizes with each chunk read from bytes: the
+   * buffer operand may hold the call's own result and has more shapes than the combinations the
+   * analysis enumerates, but they differ only on the joined axis, so they still fix the result's
+   * rank and it is a vector with a {@code Dynamic} length (wala/ML#1507). The consumer reads the
+   * {@code data} field, which also holds the initial buffers, so their nine lengths are read too.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpHstackBufferSizes()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_hstack_buffer_sizes.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_64, asList(DynamicDim.INSTANCE)),
+                TensorType.of(FLOAT_64, 10),
+                TensorType.of(FLOAT_64, 20),
+                TensorType.of(FLOAT_64, 30),
+                TensorType.of(FLOAT_64, 40),
+                TensorType.of(FLOAT_64, 50),
+                TensorType.of(FLOAT_64, 60),
+                TensorType.of(FLOAT_64, 70),
+                TensorType.of(FLOAT_64, 80),
+                TensorType.of(FLOAT_64, 90))));
+  }
+
+  /**
+   * {@code tf.concat} in a decoding loop that appends each step's token, of a shape the analysis
+   * does not know, to the tokens so far: the tokens operand may hold the call's own result, so the
+   * stacked extent is unknown, but every round shares the operand's rank and first axis, so the
+   * result is {@code (1, Dynamic)} rather than a tensor of unknown rank (wala/ML#1507). The {@code
+   * (1, 3)} is the initial tokens, for a loop that runs no rounds.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testConcatDecodeLoop()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_concat_decode_loop.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(INT_32, 1, 3),
+                new TensorType(INT_32, asList(new NumericDim(1), DynamicDim.INSTANCE)))));
+  }
+
+  /**
    * {@code np.vstack} over two 1-D arrays raises each to a row first: {@code (2, 3)} of {@code
    * float64}, not the {@code (6,)} a concatenation gives (wala/ML#1159).
    *
