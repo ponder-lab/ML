@@ -31,6 +31,21 @@ public class TestDictComputedKeyRead extends AbstractTensorTest {
         Map.of(3, Set.of(TensorType.of(FLOAT_32, 2, 3))));
   }
 
+  /**
+   * As {@link #testGetComputedKeyDispatch}, with the dictionary the loop iterates read by {@code
+   * pop} from one {@code json.loads} parses, so neither its keys nor its values are seen.
+   */
+  @Test
+  public void testGetComputedKeyLoadedConfigDispatch()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_dict_loaded_config_dispatch.py",
+        "Mask.augment",
+        1,
+        1,
+        Map.of(3, Set.of(TensorType.of(FLOAT_32, 2, 3))));
+  }
+
   /** As {@link #testGetComputedKeyDispatch}, with {@code pop} in place of {@code get}. */
   @Test
   public void testPopComputedKeyDispatch()
