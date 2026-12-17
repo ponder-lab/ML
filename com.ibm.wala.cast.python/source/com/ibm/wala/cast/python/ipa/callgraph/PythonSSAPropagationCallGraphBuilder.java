@@ -3267,16 +3267,17 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
      * The dictionary methods a configuration round trip goes through, read and written as the
      * fields a dictionary's constant keys name (<a
      * href="https://github.com/wala/ML/issues/997">wala/ML#997</a>): {@code d.pop(key, default)}
-     * and {@code d.get(key, default)} yield the field a constant {@code key} names, and the default
-     * when one is given; {@code d.items()} yields a list of one {@code (key, value)} tuple whose
-     * fields are the dictionary's catalogued keys and their fields' values, so {@code for k, v in
-     * d.items()} binds {@code v} to the values; and {@code d.update(other)} writes each of {@code
-     * other}'s catalogued fields to the field of the same name of {@code d}, and {@code other}'s
-     * keys into {@code d}'s catalog, so a later {@code **d} or {@code d.items()} sees them; and
-     * {@code d.copy()} yields a new dictionary holding {@code d}'s fields (wala/ML#1082). The
-     * receiver is checked when its points-to set arrives, so a method of the same name on an object
-     * that is not a dictionary is untouched, and a receiver that is implicitly represented (a
-     * literal) is read directly, since a side effect must not materialize its key (wala/ML#668).
+     * and {@code d.get(key, default)} yield the field a constant {@code key} names, or every field
+     * when {@code key} is not a constant string, since it may name any (wala/ML#1517), and the
+     * default when one is given; {@code d.items()} yields a list of one {@code (key, value)} tuple
+     * whose fields are the dictionary's catalogued keys and their fields' values, so {@code for k,
+     * v in d.items()} binds {@code v} to the values; and {@code d.update(other)} writes each of
+     * {@code other}'s catalogued fields to the field of the same name of {@code d}, and {@code
+     * other}'s keys into {@code d}'s catalog, so a later {@code **d} or {@code d.items()} sees
+     * them; and {@code d.copy()} yields a new dictionary holding {@code d}'s fields (wala/ML#1082).
+     * The receiver is checked when its points-to set arrives, so a method of the same name on an
+     * object that is not a dictionary is untouched, and a receiver that is implicitly represented
+     * (a literal) is read directly, since a side effect must not materialize its key (wala/ML#668).
      *
      * <p>Without this, a model's {@code from_config} that deep-copies its configuration, pops the
      * layer configurations off it, rebuilds each layer in a loop over their items and binds the
@@ -3297,10 +3298,12 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       int argument = -1;
       if (("pop".equals(member) || "get".equals(member)) && positional >= 2 && positional <= 3) {
         int keyVn = inst.getUse(1);
-        if (!symtab.isConstant(keyVn) || !(symtab.getConstantValue(keyVn) instanceof String name))
-          return;
-        key = name;
-        kind = DictMethodOperator.Kind.FIELD;
+        if (symtab.isConstant(keyVn) && symtab.getConstantValue(keyVn) instanceof String name) {
+          key = name;
+          kind = DictMethodOperator.Kind.FIELD;
+        }
+        // A key that is not a constant string may name any entry (wala/ML#1517).
+        else kind = DictMethodOperator.Kind.ANY_FIELD;
         if (positional == 3) argument = inst.getUse(2);
       } else if ("items".equals(member) && positional == 1) kind = DictMethodOperator.Kind.ITEMS;
       else if ("copy".equals(member) && positional == 1) kind = DictMethodOperator.Kind.COPY;
@@ -3327,7 +3330,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       int receiverVn = read.getObjectRef();
       // Whether the dictionary is one the analysis doesn't allocate is known only once the analysis
       // is solved, so the read is revised then (wala/ML#1339).
-      if (kind == DictMethodOperator.Kind.FIELD && argument >= 0)
+      if ((kind == DictMethodOperator.Kind.FIELD || kind == DictMethodOperator.Kind.ANY_FIELD)
+          && argument >= 0)
         getBuilder()
             .unseenDefaultReads
             .add(
@@ -9236,6 +9240,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   public final class DictMethodOperator extends UnaryOperator<PointsToSetVariable> {
     public enum Kind {
       FIELD,
+      ANY_FIELD,
       ITEMS,
       VALUES,
       UPDATE,
@@ -9294,6 +9299,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         logger.fine(() -> "dict " + kind + " at " + pc + " in " + node + " on " + receiver);
         switch (kind) {
           case FIELD -> readField(receiver);
+          case ANY_FIELD -> readAnyField(receiver);
           case ITEMS -> items(receiver);
           case UPDATE -> update(receiver);
           case COPY -> copy(receiver);
@@ -9313,6 +9319,30 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       getSystem()
           .newConstraint(
               resultKey, assignOperator, factory.getPointerKeyForInstanceField(receiver, field));
+      readUnreadAndDefault(receiver);
+    }
+
+    /**
+     * {@code d.pop(key, default)} and {@code d.get(key, default)} whose {@code key} is not a
+     * constant string, so it may name any entry (wala/ML#1517): every field the dictionary's
+     * catalogued keys name, as {@code d.values()} reads them, the values stored under a key the
+     * analysis cannot read, and the default.
+     */
+    private void readAnyField(InstanceKey receiver) {
+      AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
+      getSystem()
+          .newSideEffect(
+              new DictValueCopyOperator(receiver, resultKey),
+              factory.getPointerKeyForObjectCatalog(receiver));
+      readUnreadAndDefault(receiver);
+    }
+
+    /**
+     * The part of a read of {@code d.pop(key, default)} or {@code d.get(key, default)} that does
+     * not depend on its key: the values stored under a key the analysis cannot read (wala/ML#1397),
+     * and the default, once.
+     */
+    private void readUnreadAndDefault(InstanceKey receiver) {
       PointerKey unread = getUnreadKeyStoresKey(receiver);
       if (unread != null) getSystem().newConstraint(resultKey, assignOperator, unread);
       if (!argumentFlowed) {
