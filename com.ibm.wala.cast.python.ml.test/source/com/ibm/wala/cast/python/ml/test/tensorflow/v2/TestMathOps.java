@@ -1853,8 +1853,11 @@ public class TestMathOps extends AbstractTensorTest {
 
   /**
    * A concatenation of a list appended to with a tensor whose non-axis extent a loop doubles,
-   * {@code (6, 8192)} at run time, is unknown: a bounded read of the loop gives only the first
-   * extents, so grouping the appended shapes by them would leave the true one out (wala/ML#1478).
+   * {@code (6, 8192)} at run time. The loop's concatenation feeds its own result back, so the
+   * doubled extent is {@code Dynamic} beside the initial {@code 2} and the one-round {@code 4}
+   * (wala/ML#1507), and grouping the appended shapes by it keeps the true extent covered rather
+   * than leaving it out (wala/ML#1478). The leading extent is {@code Unresolved} because the number
+   * of appended parts is.
    */
   @Test
   public void testConcatAppendedLoopGrownExtent()
@@ -1864,7 +1867,12 @@ public class TestMathOps extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(2))),
+                new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(4))),
+                new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, DynamicDim.INSTANCE)))));
   }
 
   /**
