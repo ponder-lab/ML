@@ -4213,4 +4213,266 @@ public class TestShapeOps extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TensorType.of(INT_32, 3, 3, 2))));
   }
+
+  /**
+   * A position embedding reshaped to a broadcast shape built from {@code []} by {@code append} in a
+   * loop over {@code range(num_dims - 2)} and an {@code extend} keeps the rank of the sum it is
+   * added to, so a later reshape infers its {@code -1} (wala/ML#1245).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testPositionBroadcastShape()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_position_broadcast_shape.py",
+        "consume_tags",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 8, 10, 46))));
+  }
+
+  /**
+   * A shape built from {@code []} by {@code append} in a loop over a range and an {@code extend}
+   * with a display reads its elements in order (wala/ML#1245).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testLoopBuiltShape()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_loop_built_shape.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 1, 1, 3, 4))));
+  }
+
+  /**
+   * A loop over a range whose bound folds negative appends nothing (wala/ML#1245).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testLoopBuiltShapeEmptyRange()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_loop_built_shape_empty_range.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_3_4_FLOAT32)));
+  }
+
+  /**
+   * A shape read inside the loop that appends to it has no one length, so its read declines
+   * (wala/ML#1245).
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1515; the scalar member is the literal shape pin's
+   * reading of the {@code []} display, which ignores the appended elements.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testLoopBuiltShapeReadInLoop()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_loop_built_shape_read_in_loop.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32))));
+  }
+
+  /**
+   * A loop that may {@code break} may append fewer times than its range, so its read declines
+   * (wala/ML#1245).
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1515; the scalar member is the literal shape pin's
+   * reading of the {@code []} display, which ignores the appended elements.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testLoopBuiltShapeBreak()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_loop_built_shape_break.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32, TensorType.of(FLOAT_32))));
+  }
+
+  /**
+   * A loop that may {@code continue} past its {@code append} may append fewer times than its range,
+   * so its read declines (wala/ML#1245).
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1515; the scalar member is the literal shape pin's
+   * reading of the {@code []} display, which ignores the appended elements.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testLoopBuiltShapeContinue()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_loop_built_shape_continue.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32, TensorType.of(FLOAT_32))));
+  }
+
+  /**
+   * A loop whose body may {@code return} is left other than through its header, so its read
+   * declines (wala/ML#1245). The decline is conservative: a return leaves the function, so the
+   * reshape after the loop runs only when the loop has finished, but the check takes every exit but
+   * the header's as one that may reach a read.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1515; the scalar member is the literal shape pin's
+   * reading of the {@code []} display, which ignores the appended elements.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testLoopBuiltShapeReturn()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_loop_built_shape_return.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32, TensorType.of(FLOAT_32))));
+  }
+
+  /**
+   * A list allocated in the loop that appends to it is a new list each iteration, so its read
+   * declines (wala/ML#1245).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testLoopBuiltShapeAllocatedInLoop()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_loop_built_shape_allocated_in_loop.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * An {@code extend} in a loop may run more than once, so its read declines (wala/ML#1245).
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1515; the scalar member is the literal shape pin's
+   * reading of the {@code []} display, which ignores the appended elements.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testLoopBuiltShapeExtendedInLoop()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_loop_built_shape_extended_in_loop.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32, TensorType.of(FLOAT_32))));
+  }
+
+  /**
+   * A shape list an object stores may be appended to by the object's methods, so its read declines
+   * (wala/ML#1245).
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1515; the scalar member is the literal shape pin's
+   * reading of the {@code []} display, which ignores the appended elements.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testLoopBuiltShapeEscapes()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_loop_built_shape_escapes.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32, TensorType.of(FLOAT_32))));
+  }
+
+  /**
+   * A loop over a range with a start is not counted by one argument, so its read declines
+   * (wala/ML#1245).
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1515; the scalar member is the literal shape pin's
+   * reading of the {@code []} display, which ignores the appended elements.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testLoopBuiltShapeRangeStart()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_loop_built_shape_range_start.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32, TensorType.of(FLOAT_32))));
+  }
+
+  /**
+   * A stack of tensors appended in a loop over a range reads as it did before shape lists built
+   * that way had a length: only a shape argument's read counts the loop (wala/ML#1245).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testLoopBuiltTensorStack()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_loop_built_tensor_stack.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
 }
