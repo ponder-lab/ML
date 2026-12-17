@@ -2004,7 +2004,8 @@ public class TestMisc extends AbstractTensorTest {
    *
    * <p>The entry fills {@code make}'s {@code x}. The caller's {@code out} holds the same array, but
    * it is seeded on its own from the {@code np.zeros} that created it, so before this the caller
-   * read the unfilled type beside the filled one.
+   * read the unfilled type beside the filled one. The leading axis is each label array's length, 3
+   * or 2 (<a href="https://github.com/wala/ML/issues/1254">wala/ML#1254</a>).
    *
    * @throws Exception On analysis error.
    */
@@ -2013,9 +2014,7 @@ public class TestMisc extends AbstractTensorTest {
     sidecarWarnings(
         "driver_returned_binding.py",
         "consume",
-        Map.of(
-            2,
-            Set.of(new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(4))))));
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3, 4), TensorType.of(FLOAT_32, 2, 4))));
   }
 
   /**

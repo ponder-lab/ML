@@ -1891,12 +1891,202 @@ public abstract class TensorGenerator implements Cloneable {
     if (folded != null) return Collections.singleton(folded);
     Set<Dimension<?>> elements = this.resolveShapeVectorElementDims(builder, node, st, vn);
     if (elements != null) return elements;
+    Set<Dimension<?>> lengths = this.resolveLenOfTensorDims(builder, node, vn);
+    if (lengths != null) return lengths;
     folded = this.resolveArithmeticOverSubscriptDim(builder, node, st, vn);
     if (folded != null) return Collections.singleton(folded);
     Set<Dimension<?>> arithmetic = this.resolveArithmeticOverSubscriptDims(builder, node, st, vn);
     if (arithmetic != null) return arithmetic;
     folded = this.resolveStoredAttributeDim(builder, node, vn);
     return folded == null ? null : Collections.singleton(folded);
+  }
+
+  /**
+   * Resolves {@code len(x)} of a tensor or an ndarray to the size of {@code x}'s leading axis
+   * (wala/ML#1254). Python's {@code len} of either is that size, which the value's static shape
+   * often knows, while the call's points-to set holds only an unknown {@code int}, so without this
+   * arm the size reads as unresolved.
+   *
+   * <p>The argument must be a tensor or an ndarray in every allocation it may be: {@code len} of a
+   * list or a tuple is the points-to analysis's, which gives a literal its length until it may grow
+   * (wala/ML#1246), and reading a list's shape here would bypass that growth check. Each member of
+   * the argument's shapes contributes its leading size as one option, as a subscript of a
+   * multi-member shape vector does (wala/ML#748). The arm declines, leaving the size unresolved,
+   * when a member's leading axis is not a number (a {@code None} batch axis or a size the analysis
+   * could not compute), when a member is a scalar, which {@code len} rejects, or when some member's
+   * shape does not resolve.
+   *
+   * <p>A parameter resolves through its callers, as in {@code make(len(labels))}, where the length
+   * is computed in the caller and reaches the shape through {@code make}'s parameter. Every
+   * caller's argument must be an integer literal or a {@code len} result this arm resolves, and a
+   * {@code len} result must reach the shape somewhere on the walk; otherwise the arm declines, and
+   * a parameter only literals reach keeps the points-to analysis's reading. The {@code len} need
+   * not be at the same level as the literals: in {@code def wrap(m): make(m)} called as {@code
+   * wrap(10)} and {@code wrap(len(a))}, one {@code make} node is reached from two {@code wrap}
+   * nodes, one of which only a literal reaches.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param node The {@link CGNode} whose IR defines {@code vn}.
+   * @param vn The value number of the candidate {@code len} result.
+   * @return The leading sizes, or {@code null} when {@code vn} is not {@code len} of a tensor or an
+   *     ndarray whose every shape has a numeric leading size.
+   */
+  private Set<Dimension<?>> resolveLenOfTensorDims(
+      PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    boolean[] sawLen = {false};
+    Set<Dimension<?>> sizes =
+        this.resolveLenOfTensorDims(builder, node, vn, HashSetFactory.make(), sawLen);
+    return sawLen[0] ? sizes : null;
+  }
+
+  /**
+   * {@link #resolveLenOfTensorDims(PropagationCallGraphBuilder, CGNode, int)}, on a walk through
+   * callers.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param node The {@link CGNode} whose IR defines {@code vn}.
+   * @param vn The value number of the candidate {@code len} result.
+   * @param visited The {@code (node, vn)} pairs already on this walk, breaking cycles.
+   * @param sawLen Set when the walk resolves a {@code len} result.
+   * @return The sizes, or {@code null} when the arm declines.
+   */
+  private Set<Dimension<?>> resolveLenOfTensorDims(
+      PropagationCallGraphBuilder builder,
+      CGNode node,
+      int vn,
+      Set<Pair<CGNode, Integer>> visited,
+      boolean[] sawLen) {
+    if (vn <= 0 || node.getIR() == null || node.getDU() == null) return null;
+    // The pair is on the walk only while its own resolution runs, so it breaks a cycle without
+    // declining a second, acyclic route to the same value, such as a diamond of callers.
+    Pair<CGNode, Integer> frame = Pair.make(node, vn);
+    if (!visited.add(frame)) return null;
+    try {
+      return this.resolveLenOfTensorDimsOnWalk(builder, node, vn, visited, sawLen);
+    } finally {
+      visited.remove(frame);
+    }
+  }
+
+  /**
+   * The body of {@link #resolveLenOfTensorDims(PropagationCallGraphBuilder, CGNode, int, Set,
+   * boolean[])}, with {@code (node, vn)} on the walk.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param node The {@link CGNode} whose IR defines {@code vn}.
+   * @param vn The value number of the candidate {@code len} result.
+   * @param visited The {@code (node, vn)} pairs on this walk.
+   * @param sawLen Set when the walk resolves a {@code len} result.
+   * @return The sizes, or {@code null} when the arm declines.
+   */
+  private Set<Dimension<?>> resolveLenOfTensorDimsOnWalk(
+      PropagationCallGraphBuilder builder,
+      CGNode node,
+      int vn,
+      Set<Pair<CGNode, Integer>> visited,
+      boolean[] sawLen) {
+    SSAInstruction def = node.getDU().getDef(vn);
+    if (def == null && !node.getIR().getSymbolTable().isConstant(vn))
+      return this.resolveLenOfTensorDimsViaCallers(builder, node, vn, visited, sawLen);
+    if (!(def instanceof PythonInvokeInstruction invoke)) return null;
+    // Exactly `len(x)`: the callable plus one positional argument.
+    if (invoke.getNumberOfUses() != 2 || !callsOnlyLen(builder, node, invoke)) return null;
+    int argVn = invoke.getUse(1);
+    if (argVn <= 0) return null;
+    OrdinalSet<InstanceKey> argument =
+        excludeClientOnlyKeys(
+            builder
+                .getPointerAnalysis()
+                .getPointsToSet(builder.getPointerKeyForLocal(node, argVn)));
+    if (argument == null || argument.isEmpty()) return null;
+    for (InstanceKey value : argument) {
+      TypeReference type = value.concreteType().getReference();
+      if (!LEN_IS_LEADING_SIZE_TYPES.contains(type)) {
+        LOGGER.fine(
+            () -> "The len fold of vn " + argVn + " in " + describe(node) + " meets " + type + ".");
+        return null;
+      }
+    }
+    ShapeResult shapes;
+    try {
+      shapes = this.getShapeResult(builder, node, argVn, true);
+    } catch (IllegalArgumentException e) {
+      LOGGER.log(Level.FINE, "The len fold could not read vn " + argVn + " in " + node + ".", e);
+      return null;
+    }
+    if (shapes == null || shapes.hasUnknown() || shapes.members().isEmpty()) return null;
+    Set<Dimension<?>> leading = HashSetFactory.make();
+    for (List<Dimension<?>> member : shapes.members()) {
+      if (member == null || member.isEmpty() || !(member.get(0) instanceof NumericDim)) {
+        LOGGER.fine(
+            () ->
+                "The len fold of vn "
+                    + argVn
+                    + " in "
+                    + describe(node)
+                    + " declines on "
+                    + shapes
+                    + ".");
+        return null;
+      }
+      leading.add(member.get(0));
+    }
+    LOGGER.fine(
+        () ->
+            "Folded len of vn "
+                + argVn
+                + " in "
+                + describe(node)
+                + " to "
+                + leading
+                + " (wala/ML#1254).");
+    sawLen[0] = true;
+    return leading;
+  }
+
+  /**
+   * The parameter arm of {@link #resolveLenOfTensorDims(PropagationCallGraphBuilder, CGNode, int,
+   * Set, boolean[])}: the union of what every caller passes, each an integer literal or a value the
+   * arm resolves.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param node The {@link CGNode} whose parameter {@code vn} is.
+   * @param vn The parameter's value number.
+   * @param visited The {@code (node, vn)} pairs already on this walk, breaking cycles.
+   * @param sawLen Set when the walk resolves a {@code len} result.
+   * @return The sizes the callers pass, or {@code null} when some caller's argument declines or the
+   *     parameter has no caller.
+   */
+  private Set<Dimension<?>> resolveLenOfTensorDimsViaCallers(
+      PropagationCallGraphBuilder builder,
+      CGNode node,
+      int vn,
+      Set<Pair<CGNode, Integer>> visited,
+      boolean[] sawLen) {
+    int paramPos = parameterPosition(node, vn);
+    if (paramPos < 0) return null;
+    Set<Dimension<?>> sizes = HashSetFactory.make();
+    boolean anyCaller = false;
+    for (Pair<CGNode, SSAAbstractInvokeInstruction> callerInvoke :
+        getCallerInvokes(builder, node)) {
+      CGNode caller = callerInvoke.fst;
+      anyCaller = true;
+      // A defaulted, keyword-passed or starred-over argument is not mapped (wala/ML#751): decline.
+      int argVn = callerArgumentValueNumber(callerInvoke.snd, paramPos);
+      if (argVn <= 0 || caller.getIR() == null) return null;
+      SymbolTable st = caller.getIR().getSymbolTable();
+      if (st.isNumberConstant(argVn)) {
+        Number literal = (Number) st.getConstantValue(argVn);
+        if (literal.doubleValue() != literal.intValue()) return null;
+        sizes.add(new NumericDim(literal.intValue()));
+        continue;
+      }
+      Set<Dimension<?>> passed =
+          this.resolveLenOfTensorDims(builder, caller, argVn, visited, sawLen);
+      if (passed == null) return null;
+      sizes.addAll(passed);
+    }
+    return anyCaller ? sizes : null;
   }
 
   /**
@@ -6623,8 +6813,44 @@ public abstract class TensorGenerator implements Cloneable {
     return constant;
   }
 
+  /**
+   * The allocation types whose {@code len} is the size of their leading axis and whose shape the
+   * engine reads as the value's own (wala/ML#1254): a tensor, a variable and an ndarray. A dataset
+   * is excluded, since its {@code len} is its cardinality while the engine types it by its element,
+   * and so is any other object whose {@code len} means something else.
+   */
+  private static final Set<TypeReference> LEN_IS_LEADING_SIZE_TYPES =
+      Set.of(
+          TensorFlowTypes.TENSOR_TYPE, TensorFlowTypes.VARIABLES_VARIABLE, NumpyTypes.NDARRAY_TYPE);
+
   /** The type the {@code len} builtin's summary is declared on. */
   private static final String LEN_BUILTIN_TYPE_NAME = "Lwala/builtin/len";
+
+  /**
+   * Whether a call has a target and every target is the {@code len} builtin's summary, so a user
+   * function named {@code len} is not mistaken for it.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose call graph resolves the targets.
+   * @param node The {@link CGNode} whose IR contains the call.
+   * @param invoke The call.
+   * @return Whether the call is a call of the {@code len} builtin.
+   */
+  private static boolean callsOnlyLen(
+      PropagationCallGraphBuilder builder, CGNode node, SSAAbstractInvokeInstruction invoke) {
+    Set<CGNode> targets = builder.getCallGraph().getPossibleTargets(node, invoke.getCallSite());
+    if (targets == null || targets.isEmpty()) {
+      LOGGER.fine(() -> "The len call in " + describe(node) + " has no target.");
+      return false;
+    }
+    for (CGNode target : targets)
+      if (!LEN_BUILTIN_TYPE_NAME.equals(
+          target.getMethod().getDeclaringClass().getReference().getName().toString())) {
+        LOGGER.fine(
+            () -> "The len call in " + describe(node) + " targets " + describe(target) + ".");
+        return false;
+      }
+    return true;
+  }
 
   /**
    * How many guard folds on this thread have declined because the value they compare read as the
@@ -6792,18 +7018,7 @@ public abstract class TensorGenerator implements Cloneable {
       LOGGER.fine(() -> "The len fold in " + describe(node) + " has no engine.");
       return null;
     }
-    Set<CGNode> targets = builder.getCallGraph().getPossibleTargets(node, invoke.getCallSite());
-    if (targets == null || targets.isEmpty()) {
-      LOGGER.fine(() -> "The len fold in " + describe(node) + " has no target.");
-      return null;
-    }
-    for (CGNode target : targets)
-      if (!LEN_BUILTIN_TYPE_NAME.equals(
-          target.getMethod().getDeclaringClass().getReference().getName().toString())) {
-        LOGGER.fine(
-            () -> "The len fold in " + describe(node) + " targets " + describe(target) + ".");
-        return null;
-      }
+    if (!callsOnlyLen(builder, node, invoke)) return null;
     int argVn = invoke.getUse(1);
     if (argVn <= 0) return null;
     // The operand must be a shape vector by construction: a tensor's `shape`, `tf.shape(x)`, an
