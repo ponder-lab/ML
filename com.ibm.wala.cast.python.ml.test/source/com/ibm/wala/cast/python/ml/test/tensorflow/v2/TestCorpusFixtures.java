@@ -552,6 +552,11 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    * from is degraded on that pipeline, a residual this pin keeps visible. The signature is
    * unchanged: Dynamic and Unresolved both read as {@code None} per axis.
    *
+   * <p>The {@code (8, 100, 4096)} and {@code (8, 10, 4096)} members pair the entry contracts with
+   * ALBERT's {@code hidden_size} default. They arrived when {@code SegPosEmbedding.call}'s {@code
+   * position_broadcast_shape}, built from {@code []} by {@code append} in a loop over a range and
+   * an {@code extend}, got a length (wala/ML#1245), so the embedded output has a rank again.
+   *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
    * @throws CancelException On analysis cancellation.
@@ -591,7 +596,10 @@ public class TestCorpusFixtures extends AbstractTensorTest {
                     asList(UnresolvedDim.INSTANCE, UnresolvedDim.INSTANCE, new NumericDim(4096))),
                 new TensorType(
                     FLOAT_32,
-                    asList(DynamicDim.INSTANCE, UnresolvedDim.INSTANCE, new NumericDim(4096))))));
+                    asList(DynamicDim.INSTANCE, UnresolvedDim.INSTANCE, new NumericDim(4096))),
+                // The same default with the entry contracts (wala/ML#1245).
+                TensorType.of(FLOAT_32, 8, 100, 4096),
+                TensorType.of(FLOAT_32, 8, 10, 4096))));
   }
 
   /**
@@ -614,16 +622,12 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    * gone. The tag indices (value number 4) and sequence lengths (value number 5) are the loader's
    * {@code int64} labels per pipeline, unchanged.
    *
-   * <p>A {@code (batch, seq, ?)} member per pipeline is back, for another reason: {@code
-   * SegPosEmbedding.call} reshapes its position embeddings by {@code position_broadcast_shape}, a
-   * list it builds from {@code []} by {@code append} in a loop and an {@code extend}. The list's
-   * length, the reshape's rank, is not known (wala/ML#1404), so the embedded output that reaches
-   * here has an unknown rank where the list formerly read as a rank-0 shape, which broadcast
-   * without changing it. The reshape cannot infer its {@code -1} for the members that reach it from
-   * that output.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1245; once a list built by {@code append} in a loop
-   * over a range, and extended, has a length, the {@code (batch, seq, ?)} members go again.
+   * <p>A {@code (batch, seq, ?)} member per pipeline came back, for another reason, while the
+   * length of {@code SegPosEmbedding.call}'s {@code position_broadcast_shape} was not known
+   * (wala/ML#1404): the reshape of its position embeddings by that list had an unknown rank, and so
+   * did the embedded output, so the reshape here could not infer its {@code -1}. The list is built
+   * from {@code []} by {@code append} in a loop over a range and an {@code extend}, so the analysis
+   * counts its length (wala/ML#1245), and those members are gone.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -642,14 +646,7 @@ public class TestCorpusFixtures extends AbstractTensorTest {
         11,
         Map.of(
             3,
-            Set.of(
-                TensorType.of(FLOAT_32, 8, 10, 46),
-                TensorType.of(FLOAT_32, 16, 100, 46),
-                new TensorType(
-                    FLOAT_32, asList(new NumericDim(8), new NumericDim(10), new SymbolicDim("?"))),
-                new TensorType(
-                    FLOAT_32,
-                    asList(new NumericDim(16), new NumericDim(100), new SymbolicDim("?")))),
+            Set.of(TensorType.of(FLOAT_32, 8, 10, 46), TensorType.of(FLOAT_32, 16, 100, 46)),
             4,
             Set.of(TensorType.of(INT_64, 8, 10), TensorType.of(INT_64, 16, 100)),
             5,
@@ -810,17 +807,21 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    * {@code 1} and {@code 8}, would raise at run time.
    *
    * <p>The members with an unresolved second extent arrive with the loaders' typed loop components
-   * (wala/ML#1010), joined with the contract members in the contexts the entry scripts share. The
-   * members with a sequence length of {@code 10} or {@code 100} are gone: {@code
-   * SegPosEmbedding.call} reshapes its position embeddings by {@code position_broadcast_shape}, a
-   * list it builds from {@code []} by {@code append} in a loop and an {@code extend}. The list's
-   * length, the reshape's rank, is not known (wala/ML#1404), so the embedded output that reaches
-   * here has an unknown rank where the list formerly read as a rank-0 shape, which broadcast
-   * without changing it.
+   * (wala/ML#1010), joined with the contract members in the contexts the entry scripts share.
    *
-   * <p>TODO: https://github.com/wala/ML/issues/1245; once a list built by {@code append} in a loop
-   * over a range, and extended, has a length, this union again holds {@code (B, 10, U, U)} and
-   * {@code (B, 100, U, U)}, with {@code B} dynamic or unresolved.
+   * <p>No member has a sequence length of {@code 10} or {@code 100}, or the {@code 64} heads the
+   * ALBERT model's defaults give. Those come from the query, key and value projections, {@code
+   * einsum("BFH,HND->BFND", input_tensor, w)} in {@code DenseLayer3d.call}. Their input has six or
+   * seven members, among them the sequence lengths {@code SegPosEmbedding.call}'s output carries
+   * now that its {@code position_broadcast_shape}, built by {@code append} in a loop over a range,
+   * has a length (wala/ML#1245). The weight has two members, one with {@code 64} heads. That is
+   * more combinations than the einsum composes, so it coarsens both operands, widening the sequence
+   * lengths and the head count, although coarsening the input alone would suffice. While the list's
+   * length was not known (wala/ML#1404), the input had at most four members and the head count
+   * survived.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1516; once the einsum coarsens only the operands it
+   * must, the {@code (B, U, 64, U)} members, with {@code B} dynamic or unresolved, are back.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -855,22 +856,6 @@ public class TestCorpusFixtures extends AbstractTensorTest {
                         DynamicDim.INSTANCE,
                         UnresolvedDim.INSTANCE,
                         UnresolvedDim.INSTANCE,
-                        UnresolvedDim.INSTANCE)),
-                // The per-head width the defaults give beside the configuration's unseen value
-                // (wala/ML#1339).
-                new TensorType(
-                    FLOAT_32,
-                    Arrays.<Dimension<?>>asList(
-                        UnresolvedDim.INSTANCE,
-                        UnresolvedDim.INSTANCE,
-                        new NumericDim(64),
-                        UnresolvedDim.INSTANCE)),
-                new TensorType(
-                    FLOAT_32,
-                    Arrays.<Dimension<?>>asList(
-                        DynamicDim.INSTANCE,
-                        UnresolvedDim.INSTANCE,
-                        new NumericDim(64),
                         UnresolvedDim.INSTANCE)))));
   }
 

@@ -3332,7 +3332,7 @@ public class TensorGeneratorFactory {
    * @param builder The propagation call graph builder.
    * @return {@code true} iff the call has targets and all are the builtin's.
    */
-  private static boolean callsBuiltin(
+  static boolean callsBuiltin(
       CGNode node,
       SSAAbstractInvokeInstruction call,
       String name,
