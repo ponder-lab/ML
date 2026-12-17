@@ -70,16 +70,11 @@ public class TestNlpgnnTransformer extends AbstractTensorTest {
    * attention mask's {@code (batch, seq, seq)} broadcast per the same six entry pipelines.
    *
    * <p>A {@code (batch, U, U)} member per entry pipeline, a {@code (U, U, U)} one, a {@code (U, U)}
-   * one and the unknown-rank one are back, for none of those reasons. {@code SegPosEmbedding.call}
-   * reshapes its position embeddings by {@code position_broadcast_shape}, a list it builds from
-   * {@code []} by {@code append} in a loop and an {@code extend}. The list's length, the reshape's
-   * rank, is not known (wala/ML#1404), so the embedded output that reaches here has an unknown rank
-   * where the list formerly read as a rank-0 shape, which broadcast without changing it. The new
-   * members widen the union: the unknown-rank one covers every other.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1245; once a list built by {@code append} in a loop
-   * over a range, and extended, has a length, the four kinds of member go again, leaving the six
-   * above.
+   * one and an unknown-rank one came back, for none of those reasons, while the length of {@code
+   * SegPosEmbedding.call}'s {@code position_broadcast_shape} was not known (wala/ML#1404). That
+   * list is built from {@code []} by {@code append} in a loop over a range and an {@code extend},
+   * so the analysis counts its length (wala/ML#1245). The embedded output that reaches here has a
+   * rank again, and those members are gone.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -107,24 +102,8 @@ public class TestNlpgnnTransformer extends AbstractTensorTest {
             new TensorType(
                 FLOAT_32, asList(new NumericDim(8), new NumericDim(100), UnresolvedDim.INSTANCE)),
             new TensorType(
-                FLOAT_32, asList(new NumericDim(16), new NumericDim(100), UnresolvedDim.INSTANCE)),
-            new TensorType(
                 FLOAT_32,
-                asList(new NumericDim(2), UnresolvedDim.INSTANCE, UnresolvedDim.INSTANCE)),
-            new TensorType(
-                FLOAT_32,
-                asList(new NumericDim(6), UnresolvedDim.INSTANCE, UnresolvedDim.INSTANCE)),
-            new TensorType(
-                FLOAT_32,
-                asList(new NumericDim(8), UnresolvedDim.INSTANCE, UnresolvedDim.INSTANCE)),
-            new TensorType(
-                FLOAT_32,
-                asList(new NumericDim(16), UnresolvedDim.INSTANCE, UnresolvedDim.INSTANCE)),
-            new TensorType(
-                FLOAT_32,
-                asList(UnresolvedDim.INSTANCE, UnresolvedDim.INSTANCE, UnresolvedDim.INSTANCE)),
-            new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, UnresolvedDim.INSTANCE)),
-            new TensorType(FLOAT_32, null)));
+                asList(new NumericDim(16), new NumericDim(100), UnresolvedDim.INSTANCE))));
 
     expected.put(
         4,

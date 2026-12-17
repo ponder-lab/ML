@@ -668,6 +668,7 @@ public abstract class TensorGenerator implements Cloneable {
     UNSEEN_GLOBAL_WRITES.remove(builder);
     DictComprehensionComponent.clearComprehensions(builder);
     ModuleBindings.clearCache(builder);
+    LoopBuiltLists.clearCache(builder);
     ElementWiseOperation.clearPythonNumbers(builder);
     FIELD_PUT_INDEX.remove(builder);
     ATTRIBUTE_WRITERS_CACHE.remove(builder);
@@ -1268,6 +1269,174 @@ public abstract class TensorGenerator implements Cloneable {
   }
 
   /**
+   * Reads a loop-built list as a shape ({@link LoopBuiltLists}, wala/ML#1245): its segments'
+   * elements in order, each appended run as many times as its loop's trip count, which must fold to
+   * one value, and each extending display as the shape it denotes.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param list The list.
+   * @param onWalk The containers whose elements are being read (wala/ML#990).
+   * @return The shapes, or {@code null} when the list is not loop-built or a segment does not
+   *     resolve.
+   */
+  private Set<List<Dimension<?>>> readLoopBuiltShapes(
+      PropagationCallGraphBuilder builder, InstanceKey list, Set<InstanceKey> onWalk) {
+    LoopBuiltLists.LoopBuiltList loopBuilt = LoopBuiltLists.get(builder, list);
+
+    if (loopBuilt == null) return null;
+    CGNode node = loopBuilt.node();
+    Set<List<Dimension<?>>> shapes = Set.of(List.of());
+    int length = 0;
+    for (LoopBuiltLists.Segment segment : loopBuilt.segments()) {
+      Set<List<Dimension<?>>> part = HashSetFactory.make();
+
+      if (segment instanceof LoopBuiltLists.Appended appended) {
+        Integer bound =
+            foldTripCount(builder, node, appended.bound(), FLOW_SENSITIVE_CONSTANT_DEPTH_CAP);
+
+        if (bound == null) {
+          LOGGER.fine(() -> "The trip count of loop-built list " + list + " does not fold.");
+          return null;
+        }
+        // `range(n)` of a negative `n` is empty.
+        int count = Math.max(0, bound);
+
+        if (count > LoopBuiltLists.MAX_LENGTH) return null;
+
+        if (count == 0) part.add(List.of());
+        else {
+          Set<Dimension<?>> options =
+              this.readAppendedDimensions(builder, node, appended.value(), onWalk);
+
+          // Each iteration may append any option, so several options over several iterations are
+          // a product this does not enumerate.
+          if (options == null || (options.size() > 1 && count > 1)) return null;
+          for (Dimension<?> option : options) part.add(Collections.nCopies(count, option));
+        }
+        length += count;
+      } else if (segment instanceof LoopBuiltLists.Extended extended) {
+        Set<List<Dimension<?>>> display =
+            this.readNestedShapeArgument(
+                builder, Collections.singleton(extended.display()), onWalk);
+
+        if (display == null || display.isEmpty()) return null;
+        part.addAll(display);
+        length += display.iterator().next().size();
+      }
+
+      if (length > LoopBuiltLists.MAX_LENGTH) return null;
+      Set<List<Dimension<?>>> next = HashSetFactory.make();
+      for (List<Dimension<?>> prefix : shapes)
+        for (List<Dimension<?>> run : part) {
+          List<Dimension<?>> joined = new ArrayList<>(prefix);
+          joined.addAll(run);
+          next.add(joined);
+        }
+      shapes = next;
+    }
+    final Set<List<Dimension<?>>> read = shapes;
+    LOGGER.fine(() -> "Loop-built list " + list + " reads as " + read + ".");
+    return read;
+  }
+
+  /**
+   * The dimensions a value appended to a shape list may denote, read as a literal element is: a
+   * constant, {@code None}, a scalar tensor or a fold of the value, or an unresolved dimension when
+   * nothing shows it.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param node The node of the call of {@code append}.
+   * @param value The appended value's value number in that node.
+   * @param onWalk The containers whose elements are being read (wala/ML#990).
+   * @return The dimensions, or {@code null} when the value's form is not statically resolvable.
+   */
+  private Set<Dimension<?>> readAppendedDimensions(
+      PropagationCallGraphBuilder builder, CGNode node, int value, Set<InstanceKey> onWalk) {
+    SymbolTable symbolTable = node.getIR().getSymbolTable();
+
+    if (symbolTable.isConstant(value)) {
+      Object constant = symbolTable.getConstantValue(value);
+
+      if (constant == null) return Set.of(DynamicDim.INSTANCE);
+      return constant instanceof Number number ? Set.of(new NumericDim(number.intValue())) : null;
+    }
+    PointerKey key = builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, value);
+    ShapeElement element =
+        this.readShapeElement(
+            builder,
+            excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(key)),
+            onWalk,
+            describe(key));
+
+    if (element == null) return null;
+    Set<Dimension<?>> dimensions = HashSetFactory.make();
+    dimensions.addAll(element.dimensions());
+
+    if (!element.tensorValued() && !element.ndarrayValued() && dimensions.size() != 1) {
+      // As a literal element's ambiguous or empty position is, refined by the value's fold.
+      Integer folded =
+          resolveIntFlowSensitively(
+              builder, node, value, HashSetFactory.make(), FLOW_SENSITIVE_CONSTANT_DEPTH_CAP);
+
+      if (folded != null) return Set.of(new NumericDim(folded));
+    }
+
+    if (element.tensorValued() && !dimensions.isEmpty()) dimensions.add(DynamicDim.INSTANCE);
+
+    if (element.ndarrayValued() && !dimensions.isEmpty()) dimensions.add(UnresolvedDim.INSTANCE);
+
+    if (dimensions.isEmpty())
+      dimensions.add(element.tensorValued() ? DynamicDim.INSTANCE : UnresolvedDim.INSTANCE);
+    return dimensions;
+  }
+
+  /**
+   * Folds the bound of a counting loop, {@code range(n)}'s {@code n}, to one integer: a constant,
+   * the rank {@code len} of a shape vector gives ({@link #resolveLenOfShapeVector}), a sum,
+   * difference or product of such, or what {@link #resolveIntFlowSensitively} resolves.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
+   * @param node The {@link CGNode} whose IR defines {@code vn}.
+   * @param vn The bound.
+   * @param depth The remaining recursion budget.
+   * @return The bound, or {@code null} when it does not fold to one integer.
+   */
+  private static Integer foldTripCount(
+      PropagationCallGraphBuilder builder, CGNode node, int vn, int depth) {
+    if (depth <= 0) return null;
+    SymbolTable symbolTable = node.getIR().getSymbolTable();
+
+    if (symbolTable.isConstant(vn))
+      return symbolTable.getConstantValue(vn) instanceof Number number
+          ? intProjectionOrNull(number)
+          : null;
+    SSAInstruction def = node.getDU().getDef(vn);
+
+    if (def instanceof SSABinaryOpInstruction binaryOp) {
+      Integer left = foldTripCount(builder, node, binaryOp.getUse(0), depth - 1);
+      Integer right = foldTripCount(builder, node, binaryOp.getUse(1), depth - 1);
+
+      if (left == null || right == null) return null;
+      long result;
+
+      if (binaryOp.getOperator() == IBinaryOpInstruction.Operator.ADD) result = (long) left + right;
+      else if (binaryOp.getOperator() == IBinaryOpInstruction.Operator.SUB)
+        result = (long) left - right;
+      else if (binaryOp.getOperator() == IBinaryOpInstruction.Operator.MUL)
+        result = (long) left * right;
+      else return null;
+      return result == (int) result ? (int) result : null;
+    }
+
+    if (def instanceof PythonInvokeInstruction invoke) {
+      Integer rank = resolveLenOfShapeVector(builder, node, invoke);
+
+      if (rank != null) return rank;
+    }
+    return resolveIntFlowSensitively(builder, node, vn, HashSetFactory.make(), depth);
+  }
+
+  /**
    * Reads a part of a shape argument the reader reaches inside it: a nested element, a dictionary
    * value, a constant's value or a spec's shape. A part with no literal shape evidence of its own,
    * such as a list the concatenation or repetition model synthesized or a starred literal, is a
@@ -1394,7 +1563,13 @@ public abstract class TensorGenerator implements Cloneable {
           // correspondences to the set of possible dimensions for that index. A list whose length
           // is not known has a rank that is not known (wala/ML#1404).
           OptionalInt length = getSequenceLength(builder, asin);
-          if (length.isEmpty()) return null;
+          if (length.isEmpty()) {
+            // Unless it is appended a number of times the analysis counts (wala/ML#1245).
+            Set<List<Dimension<?>>> loopBuilt = this.readLoopBuiltShapes(builder, asin, onWalk);
+            if (loopBuilt == null) return null;
+            ret.addAll(loopBuilt);
+            continue;
+          }
           int elementCount = length.getAsInt();
           if (elementCount == 0) {
             ret.add(Collections.emptyList());
