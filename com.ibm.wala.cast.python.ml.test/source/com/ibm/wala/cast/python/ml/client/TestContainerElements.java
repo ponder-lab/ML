@@ -133,6 +133,27 @@ public class TestContainerElements extends TestPythonMLCallGraphShape {
   private static final String UNREACHED_GROUPED_SHADOWED_DEFAULTDICT =
       "tf2_test_container_elements_unreached_grouped_shadowed_defaultdict.py";
 
+  private static final String UNREACHED_GROUPED_LIST_COPY =
+      "tf2_test_container_elements_unreached_grouped_list_copy.py";
+
+  private static final String UNREACHED_GROUPED_DICT_COPY =
+      "tf2_test_container_elements_unreached_grouped_dict_copy.py";
+
+  private static final String UNREACHED_GROUPED_CONCATENATED =
+      "tf2_test_container_elements_unreached_grouped_concatenated.py";
+
+  private static final String UNREACHED_GROUPED_SLICED =
+      "tf2_test_container_elements_unreached_grouped_sliced.py";
+
+  private static final String UNREACHED_GROUPED_NESTED =
+      "tf2_test_container_elements_unreached_grouped_nested.py";
+
+  private static final String UNREACHED_GROUPED_NESTED_APPENDED =
+      "tf2_test_container_elements_unreached_grouped_nested_appended.py";
+
+  private static final String UNREACHED_GROUPED_CLOSURE =
+      "tf2_test_container_elements_unreached_grouped_closure.py";
+
   private static final String UNREACHED_FIELD = "tf2_test_container_elements_unreached_field.py";
 
   private static final String UNREACHED_UNRELATED_FIELD =
@@ -1084,6 +1105,76 @@ public class TestContainerElements extends TestPythonMLCallGraphShape {
   @Test
   public void testUnreachedGroupedShadowedDefaultdict() {
     assertArity(UNREACHED_GROUPED_SHADOWED_DEFAULTDICT, "sink_list", OptionalInt.empty());
+  }
+
+  /**
+   * In a function the call graph does not reach: A copy of its parameter, {@code list(pairs)},
+   * holds the parameter's elements, which may be any list, so resizing an element marks every list
+   * (wala/ML#1523).
+   */
+  @Test
+  public void testUnreachedGroupedListCopy() {
+    assertArity(UNREACHED_GROUPED_LIST_COPY, "sink_list", OptionalInt.empty());
+  }
+
+  /**
+   * In a function the call graph does not reach: A copy of its parameter, {@code dict(pairs)},
+   * holds the parameter's values, which may be any list, so resizing an element marks every list
+   * (wala/ML#1523).
+   */
+  @Test
+  public void testUnreachedGroupedDictCopy() {
+    assertArity(UNREACHED_GROUPED_DICT_COPY, "sink_list", OptionalInt.empty());
+  }
+
+  /**
+   * In a function the call graph does not reach: A sum with its parameter, {@code [] + pairs},
+   * holds the parameter's elements, which may be any list, so resizing an element marks every list
+   * (wala/ML#1523).
+   */
+  @Test
+  public void testUnreachedGroupedConcatenated() {
+    assertArity(UNREACHED_GROUPED_CONCATENATED, "sink_list", OptionalInt.empty());
+  }
+
+  /**
+   * In a function the call graph does not reach: A slice of its parameter, {@code pairs[:]}, holds
+   * the parameter's elements, which may be any list, so resizing an element marks every list
+   * (wala/ML#1523).
+   */
+  @Test
+  public void testUnreachedGroupedSliced() {
+    assertArity(UNREACHED_GROUPED_SLICED, "sink_list", OptionalInt.empty());
+  }
+
+  /**
+   * In a function the call graph does not reach: An element of an element of a display holding its
+   * parameter, {@code lists[0][0]} after {@code lists = [[a]]}, is the parameter, so resizing it
+   * marks every list (wala/ML#1523).
+   */
+  @Test
+  public void testUnreachedGroupedNested() {
+    assertArity(UNREACHED_GROUPED_NESTED, "sink_list", OptionalInt.empty());
+  }
+
+  /**
+   * In a function the call graph does not reach: An element of a list the body appends its
+   * parameter to, {@code lists[0][0]} after {@code lists[0].append(a)}, is the parameter, so
+   * resizing it marks every list (wala/ML#1523).
+   */
+  @Test
+  public void testUnreachedGroupedNestedAppended() {
+    assertArity(UNREACHED_GROUPED_NESTED_APPENDED, "sink_list", OptionalInt.empty());
+  }
+
+  /**
+   * In a function the call graph does not reach: A {@code defaultdict(list)} a nested function
+   * stores its parameter in may hold any list, so resizing an element marks every list
+   * (wala/ML#1523).
+   */
+  @Test
+  public void testUnreachedGroupedClosure() {
+    assertArity(UNREACHED_GROUPED_CLOSURE, "sink_list", OptionalInt.empty());
   }
 
   /**

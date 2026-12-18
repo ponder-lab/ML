@@ -1271,9 +1271,9 @@ public record ContainerMutations(
    * defines {@code __getitem__}, which may return any, and then only when {@code a} is built there.
    *
    * <p>So is a {@code collections.defaultdict} whose factory is one of those builtins, and an
-   * element read off a container the body builds and fills only with containers it builds ({@link
-   * #holdsOnlyBuiltHere}), as {@code lists[k]} is after {@code lists = {k: [] for k in keys}} or
-   * {@code lists = defaultdict(list)} (wala/ML#1523).
+   * element read off a container the body builds empty ({@link #startsEmpty}) and fills only with
+   * containers it builds ({@link #holdsOnlyBuiltHere}), as {@code lists[k]} is after {@code lists =
+   * {k: [] for k in keys}} or {@code lists = defaultdict(list)} (wala/ML#1523).
    *
    * @param program What the scan reads about the program.
    * @param symtab The body's symbol table.
@@ -1314,11 +1314,11 @@ public record ContainerMutations(
           && (!program.defines(reflected)
               || isBuiltHere(program, symtab, du, du.getDef(binary.getUse(1)), seen));
     }
-    // An element of a container the body builds and fills only with containers it builds, as
-    // `lists[k]` is after `lists = {k: [] for k in keys}`, is one of those (wala/ML#1523).
+    // An element of a container the body builds empty and fills only with containers it builds,
+    // as `lists[k]` is after `lists = {k: [] for k in keys}`, is one of those (wala/ML#1523).
     if (receiver instanceof AstPropertyRead element)
       return seen.add(element)
-          && isBuiltHere(program, symtab, du, du.getDef(element.getObjectRef()), seen)
+          && startsEmpty(program, du, du.getDef(element.getObjectRef()))
           && holdsOnlyBuiltHere(program, symtab, du, element.getObjectRef(), seen);
     if (!(receiver instanceof SSAAbstractInvokeInstruction call) || call.getNumberOfUses() == 0)
       return false;
@@ -1326,13 +1326,45 @@ public record ContainerMutations(
     if (isSliceRead(call) && readsName(callee, SLICE_NAME))
       return !program.defines("__getitem__")
           || isBuiltHere(program, symtab, du, du.getDef(call.getUse(1)), seen);
-    String name = getBuiltinName(program, callee);
-    if (isContainerBuiltin(name)) return true;
-    // `defaultdict(list)` builds a dict, and a container for each key it is asked for that it does
-    // not hold (wala/ML#1523).
-    return DEFAULT_DICT_NAME.equals(name)
-        && call.getNumberOfUses() == 2
+    return isContainerBuiltin(getBuiltinName(program, callee)) || isDefaultDict(program, du, call);
+  }
+
+  /**
+   * Whether a call is {@code defaultdict(f)} with {@code f} one of the {@link #CONTAINER_BUILTINS},
+   * which builds an empty dict and a container for each key it is asked for that it does not hold
+   * (wala/ML#1523).
+   *
+   * @param program What the scan reads about the program.
+   * @param du The body's def-use.
+   * @param call The call.
+   * @return {@code true} iff the call is such a {@code defaultdict}.
+   */
+  private static boolean isDefaultDict(
+      Program program, DefUse du, SSAAbstractInvokeInstruction call) {
+    return call.getNumberOfUses() == 2
+        && DEFAULT_DICT_NAME.equals(getBuiltinName(program, du.getDef(call.getUse(0))))
         && isContainerBuiltin(getBuiltinName(program, du.getDef(call.getUse(1))));
+  }
+
+  /**
+   * Whether a container a body builds starts empty, so that every element it holds arrives through
+   * a use of the value that defines it, as {@link #holdsOnlyBuiltHere} reads them (wala/ML#1523): a
+   * display or comprehension, whose elements are stores the body makes; a call of the {@code list},
+   * {@code dict} or {@code set} builtin with no argument; or a {@code defaultdict} whose factory is
+   * one of those builtins. A copy, {@code list(p)}, a sum, a repetition, a slice and an element
+   * read start with elements that arrive through other values.
+   *
+   * @param program What the scan reads about the program.
+   * @param du The body's def-use.
+   * @param definition The instruction defining the container, or {@code null}.
+   * @return {@code true} iff the container starts empty.
+   */
+  private static boolean startsEmpty(Program program, DefUse du, SSAInstruction definition) {
+    if (definition instanceof SSANewInstruction) return true;
+    if (!(definition instanceof SSAAbstractInvokeInstruction call)) return false;
+    return (call.getNumberOfUses() == 1
+            && isContainerBuiltin(getBuiltinName(program, du.getDef(call.getUse(0)))))
+        || isDefaultDict(program, du, call);
   }
 
   /**
