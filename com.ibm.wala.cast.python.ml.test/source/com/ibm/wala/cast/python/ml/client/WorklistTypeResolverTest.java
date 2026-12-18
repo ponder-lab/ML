@@ -23,6 +23,7 @@ import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -110,8 +111,9 @@ public class WorklistTypeResolverTest {
 
   /**
    * Two shapes join axis by axis: an axis they agree on stands, and two differing sizes join to the
-   * more unknown of them, ragged before unknown at run time before unresolved, with a symbolic size
-   * joining to the placeholder (wala/ML#1522).
+   * more unknown of them, ragged before unknown at run time before unresolved. A symbolic size
+   * joins as an unresolved one, and so does a product with no ragged or dynamic factor
+   * (wala/ML#1522).
    */
   @Test
   public void testJoinAxes() {
@@ -119,6 +121,7 @@ public class WorklistTypeResolverTest {
     Dimension<?> four = new NumericDim(4);
     Dimension<?> placeholder = new SymbolicDim("?");
     Dimension<?> dynamicProduct = new CompoundDim(List.of(DynamicDim.INSTANCE, three));
+    Dimension<?> fixedProduct = new CompoundDim(List.of(three, four));
 
     assertEquals(
         List.of(three, UnresolvedDim.INSTANCE, DynamicDim.INSTANCE, RaggedDim.INSTANCE),
@@ -126,10 +129,36 @@ public class WorklistTypeResolverTest {
             List.of(three, three, DynamicDim.INSTANCE, RaggedDim.INSTANCE),
             List.of(three, four, four, DynamicDim.INSTANCE)));
     assertEquals(
-        List.of(placeholder, UnresolvedDim.INSTANCE, DynamicDim.INSTANCE, placeholder),
+        List.of(
+            placeholder,
+            UnresolvedDim.INSTANCE,
+            DynamicDim.INSTANCE,
+            UnresolvedDim.INSTANCE,
+            UnresolvedDim.INSTANCE),
         WorklistTypeResolver.joinAxes(
-            List.of(placeholder, placeholder, dynamicProduct, new SymbolicDim("batch")),
-            List.of(four, UnresolvedDim.INSTANCE, four, four)));
+            List.of(
+                placeholder, placeholder, dynamicProduct, new SymbolicDim("batch"), fixedProduct),
+            List.of(placeholder, four, four, four, four)));
+  }
+
+  /**
+   * A value's members of one rank widen to the same shape in whichever order the fold meets them
+   * (wala/ML#1522): the sizes 5 and 7 and the placeholder join to one unresolved size either way.
+   */
+  @Test
+  public void testKeepRanksIsOrderInvariant() {
+    List<Dimension<?>> five = List.of(new NumericDim(5));
+    List<Dimension<?>> seven = List.of(new NumericDim(7));
+    List<Dimension<?>> placeholder = List.of(new SymbolicDim("?"));
+    Set<List<Dimension<?>>> placeholderSecond =
+        new LinkedHashSet<>(List.of(five, placeholder, seven));
+    Set<List<Dimension<?>>> placeholderLast =
+        new LinkedHashSet<>(List.of(five, seven, placeholder));
+
+    ShapeResult widened = WorklistTypeResolver.keepRanks(ShapeResult.of(placeholderSecond));
+
+    assertEquals(widened, WorklistTypeResolver.keepRanks(ShapeResult.of(placeholderLast)));
+    assertEquals(ShapeResult.of(Set.of(List.of(UnresolvedDim.INSTANCE))), widened);
   }
 
   /**

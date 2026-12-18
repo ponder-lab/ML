@@ -7,7 +7,6 @@ import com.ibm.wala.cast.python.ml.types.TensorType.CompoundDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
 import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.RaggedDim;
-import com.ibm.wala.cast.python.ml.types.TensorType.SymbolicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import com.ibm.wala.cast.tree.CAstSourcePositionMap.Position;
 import com.ibm.wala.classLoader.IMethod;
@@ -3074,10 +3073,11 @@ final class WorklistTypeResolver {
   /**
    * Joins two shapes of one rank axis by axis. An axis on which they agree keeps its dimension.
    * Otherwise the joined axis is ragged if either side may be, else unknown at run time if either
-   * side may be ({@link DynamicDim}), following the dominance order of wala/ML#721. Otherwise it is
-   * an unresolved size if either side is one; the placeholder size {@code ?} if either side is
-   * symbolic, as {@code TensorShapeUtil} broadcasts a placeholder against a size; and an unresolved
-   * size for two sizes that differ, as both are fixed at run time.
+   * side may be ({@link DynamicDim}), and else an unresolved size, following the evidence-based
+   * dominance order of wala/ML#721: neither an unresolved nor a symbolic size carries evidence that
+   * the axis is unknown at run time. Each axis thus joins to the greater of the two sides' kinds in
+   * that order, or to the side both share, so the join is associative and commutative, and a
+   * value's members join to the same shape in any order.
    *
    * @param a One shape.
    * @param b Another shape of the same rank.
@@ -3094,10 +3094,6 @@ final class WorklistTypeResolver {
         joined.add(RaggedDim.INSTANCE);
       else if (carries(x, DynamicDim.class) || carries(y, DynamicDim.class))
         joined.add(DynamicDim.INSTANCE);
-      else if (x instanceof UnresolvedDim || y instanceof UnresolvedDim)
-        joined.add(UnresolvedDim.INSTANCE);
-      else if (x instanceof SymbolicDim || y instanceof SymbolicDim)
-        joined.add(new SymbolicDim("?"));
       else joined.add(UnresolvedDim.INSTANCE);
     }
     return joined;
