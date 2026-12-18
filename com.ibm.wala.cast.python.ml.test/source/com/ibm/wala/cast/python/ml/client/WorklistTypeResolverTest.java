@@ -13,10 +13,17 @@ import static org.junit.Assume.assumeFalse;
 import com.ibm.wala.cast.python.ml.client.WorklistTypeResolver.RecomputationCause;
 import com.ibm.wala.cast.python.ml.client.WorklistTypeResolver.RecomputationOutcome;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
+import com.ibm.wala.cast.python.ml.types.TensorType.CompoundDim;
+import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
+import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
+import com.ibm.wala.cast.python.ml.types.TensorType.RaggedDim;
+import com.ibm.wala.cast.python.ml.types.TensorType.SymbolicDim;
+import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -53,6 +60,105 @@ public class WorklistTypeResolverTest {
     Object result = engine.demand("A", () -> engine.read("B", () -> scalar, true), true);
 
     assertEquals(scalar, result);
+  }
+
+  /**
+   * A value past the member cap keeps its ranks: its vectors widen to one vector of an unresolved
+   * size, and its one matrix stands (wala/ML#1522).
+   */
+  @Test
+  public void testMemberCapKeepsRanks() {
+    WorklistTypeResolver engine = WorklistTypeResolver.install(null);
+
+    Set<List<Dimension<?>>> members = new HashSet<>();
+    for (int size = 1; size <= 20; size++) members.add(List.of(new NumericDim(size)));
+    members.add(List.of(new NumericDim(2), new NumericDim(2)));
+    Object result = engine.demand("WIDE", () -> ShapeResult.of(members), true);
+
+    assertEquals(
+        ShapeResult.of(
+            Set.of(List.of(UnresolvedDim.INSTANCE), List.of(new NumericDim(2), new NumericDim(2)))),
+        result);
+  }
+
+  /**
+   * A cycle whose one query adds a vector of a new size at each evaluation stops at the widened
+   * vector once it passes the member cap: no later value of the cycle holds the widened vector
+   * beside another, as it would climbing back toward the cap (wala/ML#1522).
+   */
+  @Test
+  public void testWidenedQueryStaysWidened() {
+    WorklistTypeResolver engine = WorklistTypeResolver.install(null);
+
+    boolean[] climbedBack = {false};
+    List<Supplier<Object>> transfers = new ArrayList<>();
+    // GROW_A passes GROW_B through, and GROW_B adds to GROW_A a vector one longer than its count.
+    transfers.add(() -> engine.read("GROW_B", transfers.get(1), true));
+    transfers.add(
+        () -> {
+          ShapeResult a = (ShapeResult) engine.read("GROW_A", transfers.get(0), true);
+
+          if (a.members().size() > 1 && a.members().contains(List.of(UnresolvedDim.INSTANCE)))
+            climbedBack[0] = true;
+          int size = a.members().size() + 1;
+          return a.union(ShapeResult.of(Set.of(List.of(new NumericDim(size)))));
+        });
+    Object result = engine.demand("GROW_A", transfers.get(0), true);
+
+    assertEquals(ShapeResult.of(Set.of(List.of(UnresolvedDim.INSTANCE))), result);
+    assertFalse(climbedBack[0]);
+  }
+
+  /**
+   * Two shapes join axis by axis: an axis they agree on stands, and two differing sizes join to the
+   * more unknown of them, ragged before unknown at run time before unresolved. A symbolic size
+   * joins as an unresolved one, and so does a product with no ragged or dynamic factor
+   * (wala/ML#1522).
+   */
+  @Test
+  public void testJoinAxes() {
+    Dimension<?> three = new NumericDim(3);
+    Dimension<?> four = new NumericDim(4);
+    Dimension<?> placeholder = new SymbolicDim("?");
+    Dimension<?> dynamicProduct = new CompoundDim(List.of(DynamicDim.INSTANCE, three));
+    Dimension<?> fixedProduct = new CompoundDim(List.of(three, four));
+
+    assertEquals(
+        List.of(three, UnresolvedDim.INSTANCE, DynamicDim.INSTANCE, RaggedDim.INSTANCE),
+        WorklistTypeResolver.joinAxes(
+            List.of(three, three, DynamicDim.INSTANCE, RaggedDim.INSTANCE),
+            List.of(three, four, four, DynamicDim.INSTANCE)));
+    assertEquals(
+        List.of(
+            placeholder,
+            UnresolvedDim.INSTANCE,
+            DynamicDim.INSTANCE,
+            UnresolvedDim.INSTANCE,
+            UnresolvedDim.INSTANCE),
+        WorklistTypeResolver.joinAxes(
+            List.of(
+                placeholder, placeholder, dynamicProduct, new SymbolicDim("batch"), fixedProduct),
+            List.of(placeholder, four, four, four, four)));
+  }
+
+  /**
+   * A value's members of one rank widen to the same shape in whichever order the fold meets them
+   * (wala/ML#1522): the sizes 5 and 7 and the placeholder join to one unresolved size either way.
+   */
+  @Test
+  public void testKeepRanksIsOrderInvariant() {
+    List<Dimension<?>> five = List.of(new NumericDim(5));
+    List<Dimension<?>> seven = List.of(new NumericDim(7));
+    List<Dimension<?>> placeholder = List.of(new SymbolicDim("?"));
+    Set<List<Dimension<?>>> placeholderSecond =
+        new LinkedHashSet<>(List.of(five, placeholder, seven));
+    Set<List<Dimension<?>>> placeholderLast =
+        new LinkedHashSet<>(List.of(five, seven, placeholder));
+
+    ShapeResult widened = WorklistTypeResolver.keepRanks(ShapeResult.of(placeholderSecond));
+
+    assertEquals(widened, WorklistTypeResolver.keepRanks(ShapeResult.of(placeholderLast)));
+    assertEquals(ShapeResult.of(Set.of(List.of(UnresolvedDim.INSTANCE))), widened);
   }
 
   /**
