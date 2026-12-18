@@ -112,6 +112,27 @@ public class TestContainerElements extends TestPythonMLCallGraphShape {
 
   private static final String UNREACHED_COPY = "tf2_test_container_elements_unreached_copy.py";
 
+  private static final String UNREACHED_GROUPED_COMPREHENSION =
+      "tf2_test_container_elements_unreached_grouped_comprehension.py";
+
+  private static final String UNREACHED_GROUPED_DEFAULTDICT =
+      "tf2_test_container_elements_unreached_grouped_defaultdict.py";
+
+  private static final String UNREACHED_GROUPED_PARAMETER_VALUE =
+      "tf2_test_container_elements_unreached_grouped_parameter_value.py";
+
+  private static final String UNREACHED_GROUPED_PASSED =
+      "tf2_test_container_elements_unreached_grouped_passed.py";
+
+  private static final String UNREACHED_GROUPED_UPDATED =
+      "tf2_test_container_elements_unreached_grouped_updated.py";
+
+  private static final String UNREACHED_GROUPED_PROGRAM_FACTORY =
+      "tf2_test_container_elements_unreached_grouped_program_factory.py";
+
+  private static final String UNREACHED_GROUPED_SHADOWED_DEFAULTDICT =
+      "tf2_test_container_elements_unreached_grouped_shadowed_defaultdict.py";
+
   private static final String UNREACHED_FIELD = "tf2_test_container_elements_unreached_field.py";
 
   private static final String UNREACHED_UNRELATED_FIELD =
@@ -993,6 +1014,76 @@ public class TestContainerElements extends TestPythonMLCallGraphShape {
   @Test
   public void testUnreachedCopy() {
     assertArity(UNREACHED_COPY, "sink_list", OptionalInt.of(2));
+  }
+
+  /**
+   * In a function the call graph does not reach: A dict of lists the body builds by a
+   * comprehension, {@code lists = {k: [] for k, _ in pairs}}, holds only lists the body builds, so
+   * resizing an element, {@code lists[k].append(v)}, leaves a list its length (wala/ML#1523).
+   */
+  @Test
+  public void testUnreachedGroupedComprehension() {
+    assertArity(UNREACHED_GROUPED_COMPREHENSION, "sink_list", OptionalInt.of(2));
+  }
+
+  /**
+   * In a function the call graph does not reach: A {@code defaultdict(list)} holds only lists the
+   * body builds, so resizing an element, {@code lists[k].append(v)}, leaves a list its length
+   * (wala/ML#1523).
+   */
+  @Test
+  public void testUnreachedGroupedDefaultdict() {
+    assertArity(UNREACHED_GROUPED_DEFAULTDICT, "sink_list", OptionalInt.of(2));
+  }
+
+  /**
+   * In a function the call graph does not reach: A dict the body builds holding its parameter,
+   * {@code {k: a for k, _ in pairs}}, may hold any list, so resizing an element marks every list
+   * (wala/ML#1523).
+   */
+  @Test
+  public void testUnreachedGroupedParameterValue() {
+    assertArity(UNREACHED_GROUPED_PARAMETER_VALUE, "sink_list", OptionalInt.empty());
+  }
+
+  /**
+   * In a function the call graph does not reach: A dict of lists the body builds and passes to
+   * another function, which may store any list in it, may hold any list, so resizing an element
+   * marks every list (wala/ML#1523).
+   */
+  @Test
+  public void testUnreachedGroupedPassed() {
+    assertArity(UNREACHED_GROUPED_PASSED, "sink_list", OptionalInt.empty());
+  }
+
+  /**
+   * In a function the call graph does not reach: A dict of lists the body builds and updates from
+   * its parameter, {@code lists.update(other)}, may hold any list, so resizing an element marks
+   * every list (wala/ML#1523).
+   */
+  @Test
+  public void testUnreachedGroupedUpdated() {
+    assertArity(UNREACHED_GROUPED_UPDATED, "sink_list", OptionalInt.empty());
+  }
+
+  /**
+   * In a function the call graph does not reach: A {@code defaultdict} whose factory is a function
+   * of the program, which may return any list, may hold any list, so resizing an element marks
+   * every list (wala/ML#1523).
+   */
+  @Test
+  public void testUnreachedGroupedProgramFactory() {
+    assertArity(UNREACHED_GROUPED_PROGRAM_FACTORY, "sink_list", OptionalInt.empty());
+  }
+
+  /**
+   * In a function the call graph does not reach: A dict made by a function of the program named
+   * {@code defaultdict}, which may return a dict of any lists, may hold any list, so resizing an
+   * element marks every list (wala/ML#1523).
+   */
+  @Test
+  public void testUnreachedGroupedShadowedDefaultdict() {
+    assertArity(UNREACHED_GROUPED_SHADOWED_DEFAULTDICT, "sink_list", OptionalInt.empty());
   }
 
   /**
