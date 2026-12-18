@@ -1972,16 +1972,6 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
             getPointerKeyForLocal(loopVariables));
         return;
       }
-      if (isExtremeAllocation(instruction)) {
-        getBuilder()
-            .addExtremeConstraints(
-                getPointerKeyForLocal(instruction.getDef()),
-                getPointerKeyForLocal(BuiltinFunctions.MIN_MAX_ELEMENT),
-                getPointerKeyForLocal(COUNTED_ARGUMENT),
-                isBuiltin(MAX_BUILTIN),
-                node);
-        return;
-      }
       if (isCountAllocation(instruction)) {
         getBuilder()
             .addCountConstraints(
@@ -2021,9 +2011,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     @Override
     protected boolean contentsAreInvariant(SymbolTable symbolTable, DefUse du, int valueNumber) {
       if (du.getDef(valueNumber) instanceof SSANewInstruction allocation
-          && (conditionalAllocation(allocation) != null
-              || isCountAllocation(allocation)
-              || isExtremeAllocation(allocation))) return false;
+          && (conditionalAllocation(allocation) != null || isCountAllocation(allocation)))
+        return false;
       return super.contentsAreInvariant(symbolTable, du, valueNumber);
     }
 
@@ -2041,18 +2030,34 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     }
 
     /**
-     * Whether an allocation is the result of the summary of a {@code min} or {@code max} call with
-     * one positional argument, whose values the builder supplies instead (wala/ML#1521); see {@link
-     * #addExtremeConstraints}.
+     * Supplies the values of the element the summary of a {@code min} or {@code max} call with one
+     * positional argument reads and returns (wala/ML#1521), in place of the ordinary read of the
+     * elements the summary copied; see {@link #addExtremeConstraints}. The read stays the summary's
+     * result, so the result is still derived from the argument.
      *
-     * @param instruction The allocation.
-     * @return {@code true} iff it is such an allocation.
+     * @param instruction A property read.
+     * @return {@code true} iff the read is that element read, whose values are now supplied.
      */
-    private boolean isExtremeAllocation(SSANewInstruction instruction) {
-      return instruction.getDef() == BuiltinFunctions.MIN_MAX_RESULT
-          && instruction.getNewSite().getDeclaredType().equals(PythonTypes.object)
-          && (isBuiltin(MIN_BUILTIN) || isBuiltin(MAX_BUILTIN))
-          && node.getMethod().getSelector().equals(AstMethodReference.fnSelector);
+    private boolean processExtremeRead(AstPropertyRead instruction) {
+      if (instruction.getDef() != BuiltinFunctions.ELEMENTS_RESULT
+          || !(isBuiltin(MIN_BUILTIN) || isBuiltin(MAX_BUILTIN))
+          || !node.getMethod().getSelector().equals(AstMethodReference.fnSelector)
+          || !(du.getDef(instruction.getObjectRef()) instanceof SSANewInstruction elements))
+        return false;
+      InstanceKey container = getInstanceKeyForAllocation(elements.getNewSite());
+      IField contents =
+          resolveRootField(getBuilder().getClassHierarchy(), LIST_APPEND_CONTENTS_FIELD);
+      if (container == null || contents == null) return false;
+      getBuilder()
+          .addExtremeConstraints(
+              getPointerKeyForLocal(instruction.getDef()),
+              getBuilder()
+                  .getPointerKeyFactory()
+                  .getPointerKeyForInstanceField(container, contents),
+              getPointerKeyForLocal(COUNTED_ARGUMENT),
+              isBuiltin(MAX_BUILTIN),
+              node);
+      return true;
     }
 
     /**
@@ -4065,6 +4070,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
 
     @Override
     public void visitPropertyRead(AstPropertyRead instruction) {
+      if (processExtremeRead(instruction)) return;
       // An element read over an object whose class declares the iteration protocol reads nothing:
       // such an object's elements come from `__next__`, and its properties are its attributes,
       // not its elements (wala/ML#1010). Its list contents are no elements either: `tfds.load`'s
@@ -13379,12 +13385,11 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   private final Map<InstanceKey, List<ExtremeReadOperator>> extremeLiterals = HashMapFactory.make();
 
   /**
-   * Supplies the result of a {@code min} or {@code max} call with one positional argument, which
-   * the builtin's summary allocates as an {@code object} (wala/ML#1521); see {@link
-   * ExtremeReadOperator}.
+   * Supplies the result of a {@code min} or {@code max} call with one positional argument, the
+   * element its summary reads (wala/ML#1521); see {@link ExtremeReadOperator}.
    *
    * @param result The result.
-   * @param element Any element of the argument, as the summary reads it.
+   * @param element The field holding every element of the argument, as the summary copies them.
    * @param argument The argument.
    * @param max Whether the call is to {@code max} rather than {@code min}.
    * @param node The summary's node.
