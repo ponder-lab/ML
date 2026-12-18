@@ -3301,7 +3301,8 @@ public class TestModelCall extends AbstractTensorTest {
    * points to every layer at once, so the carried value takes each call's result and passes it to
    * the next iteration's call, which may dispatch to the same layer. At run time {@code Pad.call}
    * receives only the activation's {@code (2, 5, 4) float32}; the analysis adds the pad's own
-   * {@code (2, 7, 4)}.
+   * output, whose middle size grows by two with each pass the feedback allows, so past the member
+   * cap it keeps its rank with an unresolved middle size (wala/ML#1522).
    *
    * <p>TODO: https://github.com/wala/ML/issues/1073; expect {@code (2, 5, 4) float32} alone once it
    * is fixed.
@@ -3314,7 +3315,13 @@ public class TestModelCall extends AbstractTensorTest {
         "Pad.call",
         1,
         2,
-        Map.of(3, Set.of(TensorType.of(FLOAT_32, 2, 5, 4), TensorType.of(FLOAT_32, 2, 7, 4))));
+        Map.of(
+            3,
+            Set.of(
+                TensorType.of(FLOAT_32, 2, 5, 4),
+                new TensorType(
+                    FLOAT_32,
+                    asList(new NumericDim(2), UnresolvedDim.INSTANCE, new NumericDim(4))))));
   }
 
   /**

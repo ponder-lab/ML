@@ -3,6 +3,11 @@ package com.ibm.wala.cast.python.ml.client;
 import com.ibm.wala.cast.loader.AstMethod;
 import com.ibm.wala.cast.python.ipa.callgraph.TrampolineReceiverContextSelector.AnchoredCallerSiteContext;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
+import com.ibm.wala.cast.python.ml.types.TensorType.CompoundDim;
+import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
+import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
+import com.ibm.wala.cast.python.ml.types.TensorType.RaggedDim;
+import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import com.ibm.wala.cast.tree.CAstSourcePositionMap.Position;
 import com.ibm.wala.classLoader.IMethod;
 import com.ibm.wala.ipa.callgraph.CGNode;
@@ -286,6 +291,13 @@ final class WorklistTypeResolver {
 
   /** The queries whose memberless unknown result the fixpoint withheld; cleared by settlement. */
   private final Set<Object> withheld = HashSetFactory.make();
+
+  /**
+   * The shape queries the member cap has widened. Each later value of one widens too, so a value
+   * that grows past the cap again cannot climb back through the members the widening joined
+   * (wala/ML#1522).
+   */
+  private final Set<Object> rankWidened = HashSetFactory.make();
 
   /** How many results {@link #withholdInterimUnknown} withheld. */
   private long withheldResults;
@@ -3013,14 +3025,94 @@ final class WorklistTypeResolver {
     return next;
   }
 
+  /**
+   * Bounds a shape value. A member past the rank cap widens the value to the unknown element. A
+   * value past the member cap keeps its ranks: its members of each rank widen to the one member
+   * that joins them axis by axis (see {@link #joinAxes}), so a value of many sizes is still a value
+   * of its ranks rather than a value of any rank (wala/ML#1522). The ranks are at most {@link
+   * #RANK_WIDENING_CAP} + 1 in number, so the widened value is within the member cap, and a query
+   * once widened widens every later value, so its values ascend through the finitely many joins of
+   * each axis and stop.
+   *
+   * @param key The query.
+   * @param value Its value.
+   * @return The bounded value.
+   */
   private Object widen(Object key, Object value) {
     if (!(value instanceof ShapeResult)) return value;
     ShapeResult shapes = (ShapeResult) value;
-    boolean oversize = shapes.members().size() > MEMBER_WIDENING_CAP;
     boolean overRank = shapes.members().stream().anyMatch(m -> m.size() > RANK_WIDENING_CAP);
-    if (!oversize && !overRank) return value;
-    LOGGER.fine(() -> "Widening " + key + ": " + shapes.members().size() + " members.");
-    return ShapeResult.unknown();
+
+    if (overRank) {
+      LOGGER.fine(() -> "Widening " + key + " past the rank cap.");
+      return ShapeResult.unknown();
+    }
+
+    boolean oversize = shapes.members().size() > MEMBER_WIDENING_CAP;
+
+    if (!oversize && !this.rankWidened.contains(key)) return value;
+
+    if (this.rankWidened.add(key))
+      LOGGER.fine(() -> "Widening " + key + ": " + shapes.members().size() + " members.");
+    return keepRanks(shapes);
+  }
+
+  /**
+   * Widens a value's members of each rank to the one member that joins them axis by axis.
+   *
+   * @param shapes The value.
+   * @return The widened value, with the same unknown remainder.
+   */
+  static ShapeResult keepRanks(ShapeResult shapes) {
+    Map<Integer, List<Dimension<?>>> byRank = HashMapFactory.make();
+    for (List<Dimension<?>> member : shapes.members())
+      byRank.merge(member.size(), member, WorklistTypeResolver::joinAxes);
+    return new ShapeResult(HashSetFactory.make(byRank.values()), shapes.hasUnknown());
+  }
+
+  /**
+   * Joins two shapes of one rank axis by axis. An axis on which they agree keeps its dimension.
+   * Otherwise the joined axis is ragged if either side may be, else unknown at run time if either
+   * side may be ({@link DynamicDim}), and else an unresolved size, following the evidence-based
+   * dominance order of wala/ML#721: neither an unresolved nor a symbolic size carries evidence that
+   * the axis is unknown at run time. Each axis thus joins to the greater of the two sides' kinds in
+   * that order, or to the side both share, so the join is associative and commutative, and a
+   * value's members join to the same shape in any order.
+   *
+   * @param a One shape.
+   * @param b Another shape of the same rank.
+   * @return The joined shape.
+   */
+  static List<Dimension<?>> joinAxes(List<Dimension<?>> a, List<Dimension<?>> b) {
+    List<Dimension<?>> joined = new ArrayList<>(a.size());
+    for (int i = 0; i < a.size(); i++) {
+      Dimension<?> x = a.get(i);
+      Dimension<?> y = b.get(i);
+
+      if (Objects.equals(x, y)) joined.add(x);
+      else if (carries(x, RaggedDim.class) || carries(y, RaggedDim.class))
+        joined.add(RaggedDim.INSTANCE);
+      else if (carries(x, DynamicDim.class) || carries(y, DynamicDim.class))
+        joined.add(DynamicDim.INSTANCE);
+      else joined.add(UnresolvedDim.INSTANCE);
+    }
+    return joined;
+  }
+
+  /**
+   * Decides whether a dimension is, or is a product with a factor that is, of a kind.
+   *
+   * @param dimension The dimension.
+   * @param kind The kind.
+   * @return Whether it is or has a factor of the kind.
+   */
+  private static boolean carries(Dimension<?> dimension, Class<? extends Dimension<?>> kind) {
+    if (kind.isInstance(dimension)) return true;
+
+    if (dimension instanceof CompoundDim)
+      for (Dimension<?> factor : ((CompoundDim) dimension).value())
+        if (carries(factor, kind)) return true;
+    return false;
   }
 
   /**
