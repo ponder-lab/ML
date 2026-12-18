@@ -455,6 +455,10 @@ public class BuiltinFunctions {
    * arguments takes {@link #minMaxArgumentsSummary} instead; see {@link
    * #builtinMethodTargetSelector}.
    *
+   * <p>The builder supplies the values of the element read ({@link #ELEMENTS_RESULT},
+   * wala/ML#1521): the extreme element of a list or tuple display of numeric constants that nothing
+   * may change, and any element otherwise.
+   *
    * <p>TODO: https://github.com/wala/ML/issues/1129; a tensor argument gives no element, since
    * {@link #copyElements} reads none off a tensor, so {@code max(t)} over a tensor {@code t} still
    * returns nothing rather than a row of {@code t}. The {@code default} keyword argument is not
@@ -474,6 +478,13 @@ public class BuiltinFunctions {
           x.addStatement(factory.ReturnInstruction(idx + 1, result, false));
         });
   }
+
+  /**
+   * The free value number {@link #elementsSummary} gives its tail for a result. In the summary of a
+   * {@code min} or {@code max} call with one positional argument ({@link #elementSummary}), it is
+   * the element read and returned, whose values the builder supplies (wala/ML#1521).
+   */
+  public static final int ELEMENTS_RESULT = 13;
 
   /**
    * The first value number {@link #elementsSummary} leaves free for its tail, after the twenty-five
@@ -524,7 +535,7 @@ public class BuiltinFunctions {
     AstInstructionFactory factory = PythonLanguage.Python.instructionFactory();
     int elements = 11;
     int contentsKey = 12;
-    int result = 13;
+    int result = ELEMENTS_RESULT;
     int idx = 0;
 
     x.addStatement(

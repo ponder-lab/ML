@@ -199,10 +199,11 @@ public class TestPrimitives extends TestJythonCallGraphShape {
     expected.put("max_parameters", Set.of("4", "7"));
     // The loop's initial `0` and each list's length.
     expected.put("max_accumulated", Set.of("0", "1", "2"));
-    // TODO: https://github.com/wala/ML/issues/1129; a call with one positional argument returns one
-    // of the argument's elements, but not the `default`.
-    expected.put("max_list", Set.of("1", "6"));
-    expected.put("min_tuple", Set.of("10", "12"));
+    // A display of numeric constants gives its extreme element (wala/ML#1521).
+    expected.put("max_list", Set.of("6"));
+    expected.put("min_tuple", Set.of("10"));
+    // TODO: https://github.com/wala/ML/issues/1129; a call with one positional argument does not
+    // return the `default`.
     expected.put("max_default", Set.of());
     expected.put("max_key", Set.of("-11", "1"));
     // TODO: https://github.com/wala/ML/issues/1129; a call with a starred argument still returns

@@ -130,6 +130,8 @@ import com.ibm.wala.util.intset.IntSet;
 import com.ibm.wala.util.intset.IntSetUtil;
 import com.ibm.wala.util.intset.MutableIntSet;
 import com.ibm.wala.util.intset.OrdinalSet;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -148,6 +150,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import java.util.logging.Logger;
 
 public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallGraphBuilder {
@@ -2024,6 +2027,37 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     private boolean isCountAllocation(SSANewInstruction instruction) {
       return instruction.getNewSite().getDeclaredType().equals(PythonTypes.PYTHON_INT)
           && (isBuiltin(ENUMERATE_BUILTIN) || isBuiltin(LEN_BUILTIN));
+    }
+
+    /**
+     * Supplies the values of the element the summary of a {@code min} or {@code max} call with one
+     * positional argument reads and returns (wala/ML#1521), in place of the ordinary read of the
+     * elements the summary copied; see {@link #addExtremeConstraints}. The read stays the summary's
+     * result, so the result is still derived from the argument.
+     *
+     * @param instruction A property read.
+     * @return {@code true} iff the read is that element read, whose values are now supplied.
+     */
+    private boolean processExtremeRead(AstPropertyRead instruction) {
+      if (instruction.getDef() != BuiltinFunctions.ELEMENTS_RESULT
+          || !(isBuiltin(MIN_BUILTIN) || isBuiltin(MAX_BUILTIN))
+          || !node.getMethod().getSelector().equals(AstMethodReference.fnSelector)
+          || !(du.getDef(instruction.getObjectRef()) instanceof SSANewInstruction elements))
+        return false;
+      InstanceKey container = getInstanceKeyForAllocation(elements.getNewSite());
+      IField contents =
+          resolveRootField(getBuilder().getClassHierarchy(), LIST_APPEND_CONTENTS_FIELD);
+      if (container == null || contents == null) return false;
+      getBuilder()
+          .addExtremeConstraints(
+              getPointerKeyForLocal(instruction.getDef()),
+              getBuilder()
+                  .getPointerKeyFactory()
+                  .getPointerKeyForInstanceField(container, contents),
+              getPointerKeyForLocal(COUNTED_ARGUMENT),
+              isBuiltin(MAX_BUILTIN),
+              node);
+      return true;
     }
 
     /**
@@ -4036,6 +4070,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
 
     @Override
     public void visitPropertyRead(AstPropertyRead instruction) {
+      if (processExtremeRead(instruction)) return;
       // An element read over an object whose class declares the iteration protocol reads nothing:
       // such an object's elements come from `__next__`, and its properties are its attributes,
       // not its elements (wala/ML#1010). Its list contents are no elements either: `tfds.load`'s
@@ -5460,6 +5495,16 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * count, the first after the function itself.
    */
   private static final int COUNTED_ARGUMENT = 2;
+
+  /** The {@code min} builtin. */
+  private static final TypeReference MIN_BUILTIN =
+      TypeReference.findOrCreate(
+          PythonTypes.pythonLoader, TypeName.findOrCreate("Lwala/builtin/min"));
+
+  /** The {@code max} builtin. */
+  private static final TypeReference MAX_BUILTIN =
+      TypeReference.findOrCreate(
+          PythonTypes.pythonLoader, TypeName.findOrCreate("Lwala/builtin/max"));
 
   /** The {@code round} builtin. */
   private static final TypeReference ROUND_BUILTIN =
@@ -10237,6 +10282,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     List<ConstantIndexContentsReadOperator> skipped = skippedContentsReads.remove(key);
     if (skipped != null)
       for (ConstantIndexContentsReadOperator read : skipped) read.readContents(key);
+    List<ExtremeReadOperator> extremes = extremeLiterals.remove(key);
+    if (extremes != null) for (ExtremeReadOperator extreme : extremes) extreme.open();
     return true;
   }
 
@@ -12956,6 +13003,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         getSystem().newConstraint(started.result, started.unknown);
         revised = true;
       }
+    // An extreme is any element once its call may pass a `key` or a `default`, or once a position
+    // of a literal it read holds no constant after the solve (wala/ML#1521).
+    for (ExtremeReadOperator extreme : extremeReads)
+      if (!extreme.opened && (!extreme.pending.isEmpty() || mayPassKeyword(extreme.node))) {
+        extreme.open();
+        revised = true;
+      }
     for (UncountedArgument uncounted : uncountedArguments) {
       if (uncounted.opened) continue;
       IntSet argument = getSystem().findOrCreatePointsToSet(uncounted.argument).getValue();
@@ -13017,6 +13071,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
   private List<InstanceKey> positionedLists() {
     Set<InstanceKey> keys = HashSetFactory.make(positionalReads.keySet());
     keys.addAll(skippedContentsReads.keySet());
+    keys.addAll(extremeLiterals.keySet());
     List<InstanceKey> ret = new ArrayList<>();
     for (InstanceKey key : keys)
       if (!demotedPositions.contains(key)
@@ -13091,6 +13146,26 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    * @return {@code true} iff a call of the node may pass a {@code start}.
    */
   private boolean mayPassStart(CGNode node) {
+    return someCallMay(
+        node,
+        // The function, the iterable and a `start` are the positional arguments.
+        invoke ->
+            invoke.getNumberOfPositionalParameters() > 2
+                || invoke.getKeywords().contains("start")
+                // A `**` argument is the keyword the front end names "null".
+                || invoke.getKeywords().contains("null")
+                || invoke.getStarredPositions().length > 0);
+  }
+
+  /**
+   * Whether a call of a node may do what a test tells: one the test holds of, or one this cannot
+   * read, such as one a summary makes.
+   *
+   * @param node A summary's node.
+   * @param test The test of a call.
+   * @return {@code true} iff a call of the node may do it.
+   */
+  private boolean someCallMay(CGNode node, Predicate<PythonInvokeInstruction> test) {
     CallGraph cg = getCallGraph();
     for (Iterator<CGNode> callers = cg.getPredNodes(node); callers.hasNext(); ) {
       CGNode caller = callers.next();
@@ -13100,13 +13175,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         CallSiteReference site = sites.next();
         if (ir == null) return true;
         for (SSAAbstractInvokeInstruction call : ir.getCalls(site))
-          // The function, the iterable and a `start` are the positional arguments.
-          if (!(call instanceof PythonInvokeInstruction invoke)
-              || invoke.getNumberOfPositionalParameters() > 2
-              || invoke.getKeywords().contains("start")
-              // A `**` argument is the keyword the front end names "null".
-              || invoke.getKeywords().contains("null")
-              || invoke.getStarredPositions().length > 0) return true;
+          if (!(call instanceof PythonInvokeInstruction invoke) || test.test(invoke)) return true;
       }
     }
     return false;
@@ -13304,6 +13373,231 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     if (!isList && !(tuple != null && cha.isSubclassOf(type, tuple))) return -1;
     if (isList && asin.getNode().getMethod().isWalaSynthetic()) return -1;
     return knownTupleLength(asin);
+  }
+
+  /** The extremes of {@code min} and {@code max} calls with one positional argument. */
+  private final List<ExtremeReadOperator> extremeReads = new ArrayList<>();
+
+  /**
+   * The extremes that read a literal's positions, by literal, each opened once the literal is
+   * demoted ({@link #demotePositions}).
+   */
+  private final Map<InstanceKey, List<ExtremeReadOperator>> extremeLiterals = HashMapFactory.make();
+
+  /**
+   * Supplies the result of a {@code min} or {@code max} call with one positional argument, the
+   * element its summary reads (wala/ML#1521); see {@link ExtremeReadOperator}.
+   *
+   * @param result The result.
+   * @param element The field holding every element of the argument, as the summary copies them.
+   * @param argument The argument.
+   * @param max Whether the call is to {@code max} rather than {@code min}.
+   * @param node The summary's node.
+   */
+  void addExtremeConstraints(
+      PointerKey result, PointerKey element, PointerKey argument, boolean max, CGNode node) {
+    ExtremeReadOperator extreme = new ExtremeReadOperator(result, element, max, node);
+    extremeReads.add(extreme);
+    getSystem().newSideEffect(extreme, argument);
+  }
+
+  /**
+   * Whether a call of a node may pass a keyword argument, such as the {@code key} or {@code
+   * default} of {@code min} and {@code max}: by keyword, through a starred or a double-starred
+   * argument, or by a call this cannot read, such as one a summary makes.
+   *
+   * @param node The summary's node.
+   * @return {@code true} iff a call of the node may pass a keyword argument.
+   */
+  private boolean mayPassKeyword(CGNode node) {
+    return someCallMay(
+        node, invoke -> !invoke.getKeywords().isEmpty() || invoke.getStarredPositions().length > 0);
+  }
+
+  /**
+   * The value a numeric constant compares by, exactly.
+   *
+   * @param key An instance key.
+   * @return The value, or {@code null} when the key is no finite numeric constant. A Boolean is no
+   *     numeric constant here.
+   */
+  private static BigDecimal numericValue(InstanceKey key) {
+    if (!(key instanceof ConstantKey<?> constant)) return null;
+    Object value = constant.getValue();
+    if (value instanceof Double || value instanceof Float) {
+      double d = ((Number) value).doubleValue();
+      return Double.isFinite(d) ? new BigDecimal(d) : null;
+    }
+    if (value instanceof Integer || value instanceof Long || value instanceof BigInteger)
+      return new BigDecimal(value.toString());
+    return null;
+  }
+
+  /**
+   * The result of a {@code min} or {@code max} call with one positional argument, by the containers
+   * the argument may be (wala/ML#1521). A list or tuple display whose positions each hold one
+   * numeric constant gives its extreme element alone: the first largest for {@code max}, the first
+   * smallest for {@code min}, as the builtins return. The result is opened to any element of the
+   * argument, as the summary reads it, once the argument may be any other container, once a
+   * position holds anything else, once the literal is demoted because the program may change it
+   * ({@link #demotePositions}), or, as the analysis is solved ({@link #reviseForChangedLists}),
+   * once a position holds nothing or a call of the node may pass a {@code key} or a {@code
+   * default}, either of which may return another value.
+   */
+  private final class ExtremeReadOperator extends UnaryOperator<PointsToSetVariable> {
+    private final PointerKey result;
+    private final PointerKey element;
+    private final boolean max;
+    private final CGNode node;
+    private final Set<InstanceKey> read = HashSetFactory.make();
+
+    /** The literals read whose positions do not each hold one numeric constant yet. */
+    private final Set<InstanceKey> pending = HashSetFactory.make();
+
+    /** Whether the result may be any element. */
+    private boolean opened;
+
+    private ExtremeReadOperator(PointerKey result, PointerKey element, boolean max, CGNode node) {
+      this.result = result;
+      this.element = element;
+      this.max = max;
+      this.node = node;
+    }
+
+    @Override
+    public byte evaluate(PointsToSetVariable lhs, PointsToSetVariable rhs) {
+      if (rhs.getValue() != null) rhs.getValue().foreach(i -> read(getSystem().getInstanceKey(i)));
+      return NOT_CHANGED;
+    }
+
+    /**
+     * Reads a container the argument may be.
+     *
+     * @param container The container.
+     */
+    private void read(InstanceKey container) {
+      if (opened || !read.add(container)) return;
+      int length = holdsPositions(container) ? literalLength(container) : -1;
+      if (length < 1) {
+        open();
+        return;
+      }
+      List<PointerKey> positions = positions(container, length);
+      if (positions == null) {
+        open();
+        return;
+      }
+      pending.add(container);
+      extremeLiterals.computeIfAbsent(container, k -> new ArrayList<>()).add(this);
+      ExtremeReadOperator extreme = this;
+      for (PointerKey position : positions)
+        getSystem()
+            .newSideEffect(
+                new UnaryOperator<PointsToSetVariable>() {
+                  @Override
+                  public byte evaluate(PointsToSetVariable l, PointsToSetVariable r) {
+                    fold(container, positions);
+                    return NOT_CHANGED;
+                  }
+
+                  @Override
+                  public int hashCode() {
+                    return extreme.hashCode() * 31 + container.hashCode();
+                  }
+
+                  @Override
+                  public boolean equals(Object o) {
+                    return this == o;
+                  }
+
+                  @Override
+                  public String toString() {
+                    return "position of " + container + " folding into " + result;
+                  }
+                },
+                position);
+      fold(container, positions);
+    }
+
+    /**
+     * The numbered fields of a literal.
+     *
+     * @param container The literal.
+     * @param length Its length.
+     * @return The fields' pointer keys, or {@code null} when a field does not resolve.
+     */
+    private List<PointerKey> positions(InstanceKey container, int length) {
+      AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
+      IClassHierarchy cha = getClassHierarchy();
+      List<PointerKey> ret = new ArrayList<>();
+      for (int i = 0; i < length; i++) {
+        IField field = resolveRootField(cha, Integer.toString(i));
+        if (field == null) return null;
+        ret.add(factory.getPointerKeyForInstanceField(container, field));
+      }
+      return ret;
+    }
+
+    /**
+     * Adds a literal's extreme element to the result once each position holds one numeric constant,
+     * and opens the result once one holds anything else.
+     *
+     * @param container The literal.
+     * @param positions Its numbered fields.
+     */
+    private void fold(InstanceKey container, List<PointerKey> positions) {
+      if (opened) return;
+      InstanceKey best = null;
+      BigDecimal bestValue = null;
+      for (PointerKey position : positions) {
+        IntSet values = getSystem().findOrCreatePointsToSet(position).getValue();
+        if (values == null || values.isEmpty()) return;
+        if (values.size() > 1) {
+          open();
+          return;
+        }
+        InstanceKey value = getSystem().getInstanceKey(values.intIterator().next());
+        BigDecimal number = numericValue(value);
+        if (number == null) {
+          open();
+          return;
+        }
+        if (bestValue == null
+            || (max ? number.compareTo(bestValue) > 0 : number.compareTo(bestValue) < 0)) {
+          best = value;
+          bestValue = number;
+        }
+      }
+      pending.remove(container);
+      InstanceKey extreme = best;
+      logger.fine(() -> "extreme " + extreme + " of " + container + " into " + result);
+      getSystem().newConstraint(result, best);
+    }
+
+    /** Adds every element of the argument to the result. */
+    private void open() {
+      if (opened) return;
+      opened = true;
+      logger.fine(() -> "opening the extreme in " + result);
+      getSystem().newConstraint(result, assignOperator, element);
+    }
+
+    @Override
+    public int hashCode() {
+      return result.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof ExtremeReadOperator other
+          && result.equals(other.result)
+          && max == other.max;
+    }
+
+    @Override
+    public String toString() {
+      return (max ? "max" : "min") + " of the argument into " + result;
+    }
   }
 
   /**
