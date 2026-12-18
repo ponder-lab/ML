@@ -455,6 +455,9 @@ public class BuiltinFunctions {
    * arguments takes {@link #minMaxArgumentsSummary} instead; see {@link
    * #builtinMethodTargetSelector}.
    *
+   * <p>The builder supplies the result (wala/ML#1521): the extreme element of a list or tuple
+   * display of numeric constants that nothing may change, and any element otherwise.
+   *
    * <p>TODO: https://github.com/wala/ML/issues/1129; a tensor argument gives no element, since
    * {@link #copyElements} reads none off a tensor, so {@code max(t)} over a tensor {@code t} still
    * returns nothing rather than a row of {@code t}. The {@code default} keyword argument is not
@@ -471,9 +474,27 @@ public class BuiltinFunctions {
         PythonTypes.list,
         (x, factory, idx, elements, contentsKey, result) -> {
           x.addStatement(factory.PropertyRead(idx, result, elements, contentsKey));
-          x.addStatement(factory.ReturnInstruction(idx + 1, result, false));
+          x.addStatement(
+              factory.NewInstruction(
+                  idx + 1, MIN_MAX_RESULT, NewSiteReference.make(idx + 1, PythonTypes.object)));
+          x.addStatement(factory.ReturnInstruction(idx + 2, MIN_MAX_RESULT, false));
         });
   }
+
+  /**
+   * The value number of any element of the argument in the summary of a {@code min} or {@code max}
+   * call with one positional argument ({@link #elementSummary}): the element {@link
+   * #elementsSummary}'s tail reads.
+   */
+  public static final int MIN_MAX_ELEMENT = 13;
+
+  /**
+   * The value number of the result of the summary of a {@code min} or {@code max} call with one
+   * positional argument ({@link #elementSummary}): an allocation of an {@code object} whose values
+   * the builder supplies instead (wala/ML#1521), the argument's extreme element where it can tell
+   * which, and {@link #MIN_MAX_ELEMENT}'s otherwise.
+   */
+  public static final int MIN_MAX_RESULT = BuiltinFunctions.ELEMENTS_FREE_VALUE;
 
   /**
    * The first value number {@link #elementsSummary} leaves free for its tail, after the twenty-five
