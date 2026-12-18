@@ -154,6 +154,15 @@ public class TestContainerElements extends TestPythonMLCallGraphShape {
   private static final String UNREACHED_GROUPED_CLOSURE =
       "tf2_test_container_elements_unreached_grouped_closure.py";
 
+  private static final String UNREACHED_GROUPED_MEASURED =
+      "tf2_test_container_elements_unreached_grouped_measured.py";
+
+  private static final String UNREACHED_GROUPED_DICT_CALL =
+      "tf2_test_container_elements_unreached_grouped_dict_call.py";
+
+  private static final String UNREACHED_GROUPED_SHADOWED_LEN =
+      "tf2_test_container_elements_unreached_grouped_shadowed_len.py";
+
   private static final String UNREACHED_FIELD = "tf2_test_container_elements_unreached_field.py";
 
   private static final String UNREACHED_UNRELATED_FIELD =
@@ -1175,6 +1184,37 @@ public class TestContainerElements extends TestPythonMLCallGraphShape {
   @Test
   public void testUnreachedGroupedClosure() {
     assertArity(UNREACHED_GROUPED_CLOSURE, "sink_list", OptionalInt.empty());
+  }
+
+  /**
+   * In a function the call graph does not reach: A dict of lists the body builds by a
+   * comprehension, which the body also measures, {@code len(lists)}, holds only lists the body
+   * builds, since {@code len} stores nothing in it, so resizing an element, {@code
+   * lists[k].append(v)}, leaves a list its length (wala/ML#1523).
+   */
+  @Test
+  public void testUnreachedGroupedMeasured() {
+    assertArity(UNREACHED_GROUPED_MEASURED, "sink_list", OptionalInt.of(2));
+  }
+
+  /**
+   * In a function the call graph does not reach: A dict the body builds by {@code dict()} and fills
+   * with lists it builds, {@code lists[k] = []}, holds only lists the body builds, so resizing an
+   * element, {@code lists[k].append(v)}, leaves a list its length (wala/ML#1523).
+   */
+  @Test
+  public void testUnreachedGroupedDictCall() {
+    assertArity(UNREACHED_GROUPED_DICT_CALL, "sink_list", OptionalInt.of(2));
+  }
+
+  /**
+   * In a function the call graph does not reach: A dict of lists the body builds, passed to a
+   * function of the program named {@code len} that stores another list in it, may hold any list, so
+   * resizing an element marks every list (wala/ML#1523).
+   */
+  @Test
+  public void testUnreachedGroupedShadowedLen() {
+    assertArity(UNREACHED_GROUPED_SHADOWED_LEN, "sink_list", OptionalInt.empty());
   }
 
   /**
