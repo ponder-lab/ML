@@ -136,17 +136,23 @@ public class MatMulOperator extends MatMul {
     if (this.getBinaryOpInstruction() == null) return super.getDefaultDTypes(builder);
     Set<DType> a = this.dtypesOfArg(builder, 0, null);
     Set<DType> b = this.dtypesOfArg(builder, 1, null);
+
     if (!isResolvedDTypes(a) || !isResolvedDTypes(b)) return super.getDefaultDTypes(builder);
     Kind aKind = this.kindOf(builder, this.getOperand(0));
     Kind bKind = this.kindOf(builder, this.getOperand(1));
+
     if (aKind == Kind.TENSOR && bKind == Kind.TENSOR) return super.getDefaultDTypes(builder);
+
     if (aKind == Kind.TENSOR) return a;
+
     if (bKind == Kind.TENSOR) return b;
     Set<DType> ret = EnumSet.noneOf(DType.class);
-    if (aKind != Kind.ARRAY || bKind != Kind.ARRAY) {
-      ret.addAll(a);
-      ret.addAll(b);
-    }
+
+    // An operand that may be a tensor gives the product its own dtype; an array gives it only
+    // through promotion.
+    if (aKind != Kind.ARRAY) ret.addAll(a);
+
+    if (bKind != Kind.ARRAY) ret.addAll(b);
     for (DType x : a) for (DType y : b) ret.add(NpConcatenate.promote(x, y));
     return ret;
   }
@@ -178,6 +184,7 @@ public class MatMulOperator extends MatMul {
     OrdinalSet<InstanceKey> pts =
         excludeClientOnlyKeys(
             pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(this.getNode(), vn)));
+
     if (pts == null || pts.isEmpty()) return Kind.OTHER;
     Kind ret = null;
     for (InstanceKey key : pts) {

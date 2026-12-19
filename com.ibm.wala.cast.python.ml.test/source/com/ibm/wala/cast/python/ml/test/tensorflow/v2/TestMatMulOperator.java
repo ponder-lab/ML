@@ -96,4 +96,19 @@ public class TestMatMulOperator extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_2_4_FLOAT64)));
   }
+
+  /**
+   * An array the program's arithmetic makes, beside an array NumPy makes, promotes with it, and the
+   * second array's own dtype is no dtype of the product.
+   */
+  @Test
+  public void testPromotedComputedProduct()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_matmul_operator_promoted_computed.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_4_FLOAT64)));
+  }
 }
