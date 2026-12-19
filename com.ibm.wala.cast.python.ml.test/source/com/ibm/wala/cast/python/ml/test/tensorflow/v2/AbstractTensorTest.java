@@ -20,6 +20,7 @@ import static org.junit.Assert.assertTrue;
 import com.ibm.wala.cast.ipa.callgraph.CAstCallGraphUtil;
 import com.ibm.wala.cast.lsp.AnalysisError;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
+import com.ibm.wala.cast.python.loader.IPythonClass;
 import com.ibm.wala.cast.python.ml.analysis.TensorTypeAnalysis;
 import com.ibm.wala.cast.python.ml.analysis.TensorVariable;
 import com.ibm.wala.cast.python.ml.client.PythonTensorAnalysisEngine;
@@ -31,6 +32,8 @@ import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.RaggedDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
+import com.ibm.wala.cast.python.types.PythonTypes;
+import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.classLoader.IField;
 import com.ibm.wala.classLoader.IMethod;
 import com.ibm.wala.core.util.io.FileProvider;
@@ -47,6 +50,9 @@ import com.ibm.wala.ipa.callgraph.propagation.PointerAnalysis;
 import com.ibm.wala.ipa.callgraph.propagation.PointerKey;
 import com.ibm.wala.ipa.callgraph.propagation.SSAPropagationCallGraphBuilder;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
+import com.ibm.wala.ipa.cha.IClassHierarchy;
+import com.ibm.wala.types.TypeName;
+import com.ibm.wala.types.TypeReference;
 import com.ibm.wala.util.CancelException;
 import com.ibm.wala.util.intset.OrdinalSet;
 import java.io.File;
@@ -55,10 +61,13 @@ import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1439,5 +1448,68 @@ public abstract class AbstractTensorTest extends TestPythonMLCallGraphShape {
               }
             })
         .collect(toList());
+  }
+
+  /**
+   * The class hierarchy the analysis of a fixture builds.
+   *
+   * @param file The fixture.
+   * @return The class hierarchy.
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the fixture cannot be read.
+   */
+  protected IClassHierarchy classHierarchy(String file)
+      throws ClassHierarchyException, CancelException, IOException {
+    PythonTensorAnalysisEngine engine =
+        makeEngine(PythonTensorAnalysisEngine.DEFAULT_TARGETED_CFA_DEPTH, emptyList(), file);
+    return engine.defaultCallGraphBuilder().getClassHierarchy();
+  }
+
+  /**
+   * A program class of a fixture.
+   *
+   * @param cha The class hierarchy.
+   * @param file The fixture.
+   * @param name The class's name in the fixture.
+   * @return The class.
+   */
+  protected static IPythonClass programClass(IClassHierarchy cha, String file, String name) {
+    IClass ret =
+        cha.lookupClass(
+            TypeReference.findOrCreate(
+                PythonTypes.pythonLoader,
+                TypeName.string2TypeName("Lscript " + file + "/" + name)));
+    assertNotNull("The program class exists: " + name, ret);
+    return (IPythonClass) ret;
+  }
+
+  /**
+   * The names of the declared bases of a program class of a fixture, and of their declared bases in
+   * turn, each looked up in the class hierarchy: the walk a client makes over {@link
+   * IPythonClass#getBaseTypeNames()} to recognize a library base. A class that records no bases
+   * answers with its superclass.
+   *
+   * @param cha The class hierarchy.
+   * @param file The fixture.
+   * @param name The program class's name in the fixture.
+   * @return The base names reached.
+   */
+  protected static Set<String> declaredBaseClosure(IClassHierarchy cha, String file, String name) {
+    Set<String> ret = new LinkedHashSet<>();
+    Deque<IClass> work = new ArrayDeque<>(List.of(programClass(cha, file, name)));
+    while (!work.isEmpty()) {
+      IClass c = work.pop();
+      List<TypeName> bases =
+          c instanceof IPythonClass python
+              ? python.getBaseTypeNames()
+              : c.getSuperclass() == null ? List.of() : List.of(c.getSuperclass().getName());
+      for (TypeName base : bases)
+        if (ret.add(base.toString())) {
+          IClass next = cha.lookupClass(TypeReference.findOrCreate(PythonTypes.pythonLoader, base));
+          if (next != null) work.push(next);
+        }
+    }
+    return ret;
   }
 }

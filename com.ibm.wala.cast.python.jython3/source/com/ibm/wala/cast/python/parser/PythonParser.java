@@ -26,6 +26,7 @@ import com.ibm.wala.cast.ir.translator.TranslatorToCAst;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.ir.PythonCAstToIRTranslator;
 import com.ibm.wala.cast.python.loader.DynamicAnnotatableEntity;
+import com.ibm.wala.cast.python.loader.PythonLoader;
 import com.ibm.wala.cast.python.loader.StarFormalDeclaration;
 import com.ibm.wala.cast.python.types.PythonTypes;
 import com.ibm.wala.cast.python.util.Util;
@@ -987,7 +988,8 @@ public abstract class PythonParser<T> extends AbstractParser implements Translat
             new AbstractFieldEntity(
                 target.getText(),
                 PythonCAstToIRTranslator.Any,
-                Collections.emptySet(),
+                // So the loader can tell an annotated field from an assigned one (wala/ML#1524).
+                Collections.singleton(PythonLoader.ANNOTATED),
                 false,
                 context.entity(),
                 makePosition(target),

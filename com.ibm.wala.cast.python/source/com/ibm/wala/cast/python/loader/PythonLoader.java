@@ -19,6 +19,7 @@ import com.ibm.wala.cast.python.types.PythonTypes;
 import com.ibm.wala.cast.tree.CAst;
 import com.ibm.wala.cast.tree.CAstEntity;
 import com.ibm.wala.cast.tree.CAstNode;
+import com.ibm.wala.cast.tree.CAstQualifier;
 import com.ibm.wala.cast.tree.CAstSourcePositionMap;
 import com.ibm.wala.cast.tree.CAstSourcePositionMap.Position;
 import com.ibm.wala.cast.tree.CAstType;
@@ -59,6 +60,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -471,6 +473,20 @@ public abstract class PythonLoader extends CAstAbstractModuleLoader {
      * expression naming a value is, so any such expression counts.
      */
     private final Set<Atom> boundOnRead = HashSetFactory.make();
+
+    /** The names of the fields the class body declares with an annotation, in declaration order. */
+    private final Set<Atom> annotatedFieldNames = new LinkedHashSet<>();
+
+    /**
+     * The names of the fields the class body declares with an annotation ({@link
+     * PythonLoader#ANNOTATED}), in declaration order: the names of the class's {@code
+     * __annotations__}.
+     *
+     * @return The names.
+     */
+    public Collection<Atom> getAnnotatedFieldNames() {
+      return Collections.unmodifiableSet(this.annotatedFieldNames);
+    }
 
     /**
      * Whether a class-body attribute's value is transformed when read through an instance, so the
@@ -1142,10 +1158,22 @@ public abstract class PythonLoader extends CAstAbstractModuleLoader {
     }
   }
 
+  /**
+   * The qualifier of a class-body field an annotation declares, as {@code x: int} or {@code x: int
+   * = 0} does (PEP 526): Python records its name in the class's {@code __annotations__}, in
+   * declaration order, whether or not the declaration assigns it a value, and a class's generated
+   * constructor, as a dataclass's is, takes these fields as its parameters (wala/ML#1524).
+   */
+  public static final CAstQualifier ANNOTATED = new CAstQualifier("annotated");
+
   public void defineField(TypeName cls, CAstEntity field) {
     assert types.containsKey(cls);
     if (bindsOnRead(field.getAST()))
       ((PythonClass) types.get(cls)).boundOnRead.add(Atom.findOrCreateUnicodeAtom(field.getName()));
+
+    if (field.getQualifiers().contains(ANNOTATED))
+      ((PythonClass) types.get(cls))
+          .annotatedFieldNames.add(Atom.findOrCreateUnicodeAtom(field.getName()));
     ((PythonClass) types.get(cls))
         .staticFields.add(
             new IField() {

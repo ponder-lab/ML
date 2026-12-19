@@ -51,10 +51,14 @@ import com.ibm.wala.types.TypeReference;
 import com.ibm.wala.types.annotations.Annotation;
 import com.ibm.wala.util.collections.HashMapFactory;
 import com.ibm.wala.util.collections.Pair;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -69,8 +73,76 @@ public class PythonConstructorTargetSelector implements MethodTargetSelector {
 
   private final MethodTargetSelector base;
 
+  /** The classes whose fields a constructor the library generates stores converted. */
+  private final FieldConversion fieldConversion;
+
+  /**
+   * The classes whose constructor a library generates to store each argument under the field its
+   * position or keyword names, converting what each field holds, and the functions whose results
+   * stand for the conversions (wala/ML#1524). A conversion may depend on what the class declares of
+   * a field, such as its type, which the analysis does not read, so a field holds what it was given
+   * as well as what each function returns for it. The engine that models the library supplies them.
+   *
+   * @param bases The names of the bases whose subclasses get such a constructor.
+   * @param functions The classes of the function objects whose calls return, for a value, what a
+   *     field given the value may hold besides the value itself.
+   */
+  public record FieldConversion(Set<TypeName> bases, List<TypeReference> functions) {
+
+    /** No such classes. */
+    public static final FieldConversion NONE = new FieldConversion(Set.of(), List.of());
+
+    /**
+     * Whether a class gets such a constructor: whether its declared bases, walked through their own
+     * declared bases, or through the superclass of a class that declares none, reach one of {@link
+     * #bases()}.
+     *
+     * @param receiver The class.
+     * @return {@code true} iff it does.
+     */
+    boolean appliesTo(IClass receiver) {
+      if (this.bases.isEmpty()) return false;
+      IClassHierarchy cha = receiver.getClassHierarchy();
+      Set<IClass> seen = new HashSet<>();
+      Deque<IClass> work = new ArrayDeque<>(List.of(receiver));
+      while (!work.isEmpty()) {
+        IClass cls = work.pop();
+
+        if (!seen.add(cls)) continue;
+
+        if (cls instanceof IPythonClass python)
+          for (TypeName name : python.getBaseTypeNames()) {
+            if (this.bases.contains(name)) return true;
+            IClass next =
+                cha.lookupClass(
+                    TypeReference.findOrCreate(cls.getClassLoader().getReference(), name));
+
+            if (next != null) work.push(next);
+          }
+        else if (cls.getSuperclass() != null) {
+          if (this.bases.contains(cls.getSuperclass().getName())) return true;
+          work.push(cls.getSuperclass());
+        }
+      }
+      return false;
+    }
+  }
+
   public PythonConstructorTargetSelector(MethodTargetSelector base) {
+    this(base, FieldConversion.NONE);
+  }
+
+  /**
+   * A selector whose constructors also store the fields of the classes a library generates a
+   * constructor for.
+   *
+   * @param base The selector for the calls of anything but a class.
+   * @param fieldConversion The classes whose generated constructor stores its fields converted.
+   */
+  public PythonConstructorTargetSelector(
+      MethodTargetSelector base, FieldConversion fieldConversion) {
     this.base = base;
+    this.fieldConversion = fieldConversion;
   }
 
   @Override
@@ -120,11 +192,25 @@ public class PythonConstructorTargetSelector implements MethodTargetSelector {
            * https://github.com/wala/ML/issues/579: a NamedTuple with no explicit __init__ maps
            * positional constructor arguments to its declared fields in declaration order. Collect
            * those fields so the synthesized constructor can populate them on the new instance below.
+           *
+           * https://github.com/wala/ML/issues/1524: a class whose base gets a constructor the
+           * library generates stores each field converted. With no `__init__`, the fields are the
+           * generated constructor's arguments, by position or by the field's name; with one, they
+           * are what it stores, converted after it runs.
            */
-          List<IField> tupleFields =
-              init == null && isPositionalFieldClass(receiver)
-                  ? new ArrayList<>(receiver.getDeclaredStaticFields())
-                  : Collections.emptyList();
+          boolean convertsFields = this.fieldConversion.appliesTo(receiver);
+          List<Atom> convertedFields =
+              convertsFields ? annotatedFields(receiver) : Collections.emptyList();
+          List<Atom> tupleFields =
+              init != null
+                  ? Collections.emptyList()
+                  : convertsFields
+                      ? convertedFields
+                      : isPositionalFieldClass(receiver)
+                          ? receiver.getDeclaredStaticFields().stream()
+                              .map(IField::getName)
+                              .toList()
+                          : Collections.emptyList();
           int params =
               init != null
                   ? init.getNumberOfParameters()
@@ -189,14 +275,40 @@ public class PythonConstructorTargetSelector implements MethodTargetSelector {
            * positional arguments are value numbers 2, 3, ... So field[i] is populated from argument
            * value number 2 + i.
            */
-          for (int i = 0; i < tupleFields.size(); i++) {
+          List<Integer> converters = new ArrayList<>();
+          for (TypeReference function :
+              convertsFields ? this.fieldConversion.functions() : List.<TypeReference>of()) {
+            int converter = v++;
             ctor.addStatement(
-                insts.PutInstruction(
-                    pc++,
-                    inst,
-                    2 + i,
-                    FieldReference.findOrCreate(
-                        PythonTypes.Root, tupleFields.get(i).getName(), PythonTypes.Root)));
+                insts.NewInstruction(pc, converter, NewSiteReference.make(pc, function)));
+            pc++;
+            converters.add(converter);
+          }
+          // The sites of the conversions, each of which calls a node of its own (see
+          // `PythonConstructorFunction.converts`).
+          Set<Integer> conversionSites = new HashSet<>();
+          Map<Integer, Atom> fieldNames = HashMapFactory.make();
+          for (int i = 0; i < tupleFields.size(); i++) {
+            FieldReference field =
+                FieldReference.findOrCreate(PythonTypes.Root, tupleFields.get(i), PythonTypes.Root);
+            ctor.addStatement(insts.PutInstruction(pc++, inst, 2 + i, field));
+
+            if (convertsFields) {
+              fieldNames.put(2 + i, tupleFields.get(i));
+              for (int converter : converters) {
+                int converted = v++;
+                conversionSites.add(pc);
+                ctor.addStatement(
+                    convert(pc, converted, v++, converter, 2 + i, site.getDeclaredTarget()));
+                pc++;
+                ctor.addStatement(insts.PutInstruction(pc++, inst, converted, field));
+              }
+            }
+          }
+          // A field's name is the keyword the generated constructor takes it by.
+          if (!fieldNames.isEmpty()) {
+            fieldNames.put(1, Atom.findOrCreateUnicodeAtom("self"));
+            ctor.setValueNames(fieldNames);
           }
 
           Collection<TypeReference> innerReferences = Collections.emptyList();
@@ -595,6 +707,22 @@ public class PythonConstructorTargetSelector implements MethodTargetSelector {
                 new PythonInvokeInstruction(2, result, except, cref, cps, keywordParams, starred));
             pc++;
 
+            // What `__init__` stores in a field is converted after it runs.
+            for (Atom name : convertedFields) {
+              FieldReference field =
+                  FieldReference.findOrCreate(PythonTypes.Root, name, PythonTypes.Root);
+              int stored = v++;
+              ctor.addStatement(insts.GetInstruction(pc++, stored, inst, field));
+              for (int converter : converters) {
+                int converted = v++;
+                conversionSites.add(pc);
+                ctor.addStatement(
+                    convert(pc, converted, v++, converter, stored, site.getDeclaredTarget()));
+                pc++;
+                ctor.addStatement(insts.PutInstruction(pc++, inst, converted, field));
+              }
+            }
+
             // Declare `__init__`'s parameter names on the constructor's own formals, so a caller's
             // keyword arguments map onto them (the keyword resolver matches callee local names) and
             // flow through the positional forwarding above. Without this, keyword arguments to any
@@ -645,7 +773,8 @@ public class PythonConstructorTargetSelector implements MethodTargetSelector {
                       : -1,
                   init instanceof StarFormalDeclaration d && d.getKeywordsParameter() >= 0
                       ? d.getKeywordsParameter() - 1
-                      : -1));
+                      : -1,
+                  conversionSites));
         }
 
         return ctors.get(receiver);
@@ -680,6 +809,25 @@ public class PythonConstructorTargetSelector implements MethodTargetSelector {
   private static List<IClass> inheritedBases(IClass receiver) {
     List<IClass> order = linearize(receiver, new java.util.HashMap<>());
     return order.subList(1, order.size());
+  }
+
+  /**
+   * The fields a class and its bases declare with an annotation, in the order {@code
+   * typing.get_type_hints} gives them: along the method resolution order from its far end, each
+   * name where it is first declared. A generated constructor takes its fields in this order, so a
+   * base's fields come before the class's own (wala/ML#1524).
+   *
+   * @param receiver The class.
+   * @return The fields' names.
+   */
+  private static List<Atom> annotatedFields(IClass receiver) {
+    List<IClass> order = new ArrayList<>(linearize(receiver, new HashMap<>()));
+    Collections.reverse(order);
+    Set<Atom> names = new LinkedHashSet<>();
+    for (IClass cls : order)
+      if (cls instanceof PythonLoader.PythonClass python)
+        names.addAll(python.getAnnotatedFieldNames());
+    return new ArrayList<>(names);
   }
 
   private static List<IClass> linearize(IClass cls, Map<IClass, List<IClass>> memo) {
@@ -734,6 +882,30 @@ public class PythonConstructorTargetSelector implements MethodTargetSelector {
       if (base instanceof IPythonClass && !bases.contains(base)) bases.add(base);
     }
     return bases;
+  }
+
+  /**
+   * The call of a function that converts a value.
+   *
+   * @param pc The call's instruction index.
+   * @param result The call's result.
+   * @param exception The call's exception.
+   * @param function The function object.
+   * @param value The value.
+   * @param declaredTarget The target the call declares.
+   * @return The call.
+   */
+  private static SSAInstruction convert(
+      int pc, int result, int exception, int function, int value, MethodReference declaredTarget) {
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    Pair<String, Integer>[] noKeywords = new Pair[0];
+    return new PythonInvokeInstruction(
+        pc,
+        result,
+        exception,
+        new DynamicCallSiteReference(declaredTarget, pc),
+        new int[] {function, value},
+        noKeywords);
   }
 
   /**
