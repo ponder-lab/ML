@@ -3,8 +3,10 @@ package com.ibm.wala.cast.python.ml.client;
 import static com.google.common.collect.Sets.newHashSet;
 import static com.ibm.wala.cast.python.ml.client.Loggables.describe;
 import static com.ibm.wala.cast.python.ml.client.TensorGeneratorFactory.getGenerator;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.CONVERT_TO_TENSOR;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATASET;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DATA_PACKAGE_PREFIX;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.EXTENSION_TYPE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_TENSOR_FUNCTIONS_TYPE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.SPARSE_TENSOR_TYPE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.TENSOR_FUNCTIONS_TYPE;
@@ -7031,6 +7033,21 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
   protected void addBypassLogic(IClassHierarchy cha, AnalysisOptions options) {
     super.addBypassLogic(cha, options);
     for (String summary : SUMMARIES) addSummaryBypassLogic(options, summary);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A subclass of {@code tf.experimental.ExtensionType} gets a constructor its metaclass
+   * generates, which stores each field the subclass declares, converting the field's argument as
+   * the field's declared type decides: a tensor field's by {@code tf.convert_to_tensor}
+   * (wala/ML#1524). That type is not read (wala/ML#205), so a field holds its argument as well as
+   * what {@code tf.convert_to_tensor} makes of it.
+   */
+  @Override
+  protected PythonConstructorTargetSelector.FieldConversion getFieldConversion() {
+    return new PythonConstructorTargetSelector.FieldConversion(
+        Set.of(EXTENSION_TYPE.getName()), List.of(CONVERT_TO_TENSOR.getDeclaringClass()));
   }
 
   @Override

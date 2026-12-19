@@ -374,8 +374,11 @@ public class TrampolineReceiverContextSelector implements ContextSelector {
    */
   private Context select(
       CGNode caller, CallSiteReference site, IMethod callee, InstanceKey[] actualParameters) {
-    // Calls made from a synthesized constructor inherit its context (wala/ML#671).
-    if (caller.getMethod() instanceof PythonConstructorFunction) return caller.getContext();
+    // Calls made from a synthesized constructor inherit its context (wala/ML#671), but the
+    // conversions of the values of two fields it stores call the same function, so each is keyed
+    // on its site as well (wala/ML#1524).
+    if (caller.getMethod() instanceof PythonConstructorFunction constructor)
+      return constructor.converts(site) ? new CallerSiteContext(caller, site) : caller.getContext();
 
     // A trampoline callee is keyed on the dispatched receiver instance (wala/ML#679).
     if (callee.getDeclaringClass() instanceof PythonInstanceMethodTrampoline

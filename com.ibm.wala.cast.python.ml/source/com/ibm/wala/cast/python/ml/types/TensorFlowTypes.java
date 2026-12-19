@@ -232,6 +232,14 @@ public class TensorFlowTypes extends PythonTypes {
   public static final TypeReference NEWAXIS =
       TypeReference.findOrCreate(pythonLoader, TypeName.findOrCreate("Ltensorflow/newaxis"));
 
+  /**
+   * {@code tf.experimental.ExtensionType}, whose metaclass generates a constructor for each
+   * subclass that stores the fields it declares (wala/ML#1524).
+   */
+  public static final TypeReference EXTENSION_TYPE =
+      TypeReference.findOrCreate(
+          pythonLoader, TypeName.findOrCreate("Ltensorflow/experimental/ExtensionType"));
+
   public static final TypeReference DATASET_SHUFFLE_TYPE =
       TypeReference.findOrCreate(pythonLoader, TypeName.findOrCreate("Ltensorflow/data/shuffle"));
 
