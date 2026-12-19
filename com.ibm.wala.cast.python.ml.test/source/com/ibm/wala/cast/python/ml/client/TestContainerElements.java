@@ -163,6 +163,12 @@ public class TestContainerElements extends TestPythonMLCallGraphShape {
   private static final String UNREACHED_GROUPED_SHADOWED_LEN =
       "tf2_test_container_elements_unreached_grouped_shadowed_len.py";
 
+  private static final String UNREACHED_GROUPED_ITERATED =
+      "tf2_test_container_elements_unreached_grouped_iterated.py";
+
+  private static final String UNREACHED_GROUPED_ITERATED_STORED =
+      "tf2_test_container_elements_unreached_grouped_iterated_stored.py";
+
   private static final String UNREACHED_FIELD = "tf2_test_container_elements_unreached_field.py";
 
   private static final String UNREACHED_UNRELATED_FIELD =
@@ -1215,6 +1221,27 @@ public class TestContainerElements extends TestPythonMLCallGraphShape {
   @Test
   public void testUnreachedGroupedShadowedLen() {
     assertArity(UNREACHED_GROUPED_SHADOWED_LEN, "sink_list", OptionalInt.empty());
+  }
+
+  /**
+   * In a function the call graph does not reach: A dict of lists the body builds by a
+   * comprehension, which the body also loops over, {@code for k in lists}, holds only lists the
+   * body builds, since the loop only reads it, so resizing an element, {@code lists[k].append(v)},
+   * leaves a list its length (wala/ML#1525).
+   */
+  @Test
+  public void testUnreachedGroupedIterated() {
+    assertArity(UNREACHED_GROUPED_ITERATED, "sink_list", OptionalInt.of(2));
+  }
+
+  /**
+   * In a function the call graph does not reach: A dict of lists the body builds, which the body
+   * loops over and stores a list it doesn't build in, {@code lists[k] = shared}, may hold that
+   * list, so resizing an element marks every list (wala/ML#1525).
+   */
+  @Test
+  public void testUnreachedGroupedIteratedStored() {
+    assertArity(UNREACHED_GROUPED_ITERATED_STORED, "sink_list", OptionalInt.empty());
   }
 
   /**
