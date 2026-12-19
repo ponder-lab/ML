@@ -57,6 +57,20 @@ public class TestTypeTestChains extends AbstractTensorTest {
         Map.of(2, Set.of(TENSOR_1_FLOAT32, TENSOR_2_FLOAT32)));
   }
 
+  /**
+   * An array plus a number, which the program's arithmetic makes, is no tensor, so with the tensor
+   * test first it takes the array arm alone.
+   */
+  @Test
+  public void testTensorTestFirst() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_type_test_chain_tensor_test_first.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_FLOAT32)));
+  }
+
   /** An array plus a number, which the program's arithmetic makes, is an array. */
   @Test
   public void testArrayPlusNumber() throws ClassHierarchyException, CancelException, IOException {
