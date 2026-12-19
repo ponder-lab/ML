@@ -261,14 +261,39 @@ public class AstypeOperation extends TensorGenerator {
   }
 
   /**
-   * Returns the producing library of the modeled value: an }ndarray.astype(...)` call, so the value
-   * is an ndarray (wala/ML#724).
+   * Returns the producing library of the modeled value, which follows the receiver (wala/ML#724,
+   * wala/ML#983): an ndarray's {@code astype} returns an ndarray, and a {@code tf.Tensor}'s, which
+   * exists only under NumPy behavior, returns a {@code Tensor}. Only the receiver's objects that
+   * may carry the method count. A receiver that does not resolve reads as an ndarray, the method's
+   * owner in every case but that opt-in.
    *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
-   * @return {@link TensorOrigin#NUMPY}, singleton.
+   * @return {@link TensorOrigin#TENSORFLOW} for a tensor among the receiver's objects and {@link
+   *     TensorOrigin#NUMPY} for any other, or {@link TensorOrigin#NUMPY}, singleton, when none
+   *     resolves.
    */
   @Override
   protected Set<TensorOrigin> getOrigins(PropagationCallGraphBuilder builder) {
-    return EnumSet.of(TensorOrigin.NUMPY);
+    // A source anchor holds the call, and with it the receiver, in its own frame; a manual anchor
+    // finds the receiver at the calls dispatching to its body.
+    int receiverVn = this.getInvokeInstruction() != null ? this.getReceiverVn() : -1;
+    OrdinalSet<InstanceKey> receiver =
+        receiverVn > 0
+            ? builder
+                .getPointerAnalysis()
+                .getPointsToSet(builder.getPointerKeyForLocal(this.getNode(), receiverVn))
+            : this.getArgumentPointsToSet(builder, RECEIVER_PARAMETER_POSITION, null);
+    OrdinalSet<InstanceKey> carrying = this.carryingAstype(builder, receiver);
+    if (carrying != null) receiver = carrying;
+
+    Set<TensorOrigin> ret = EnumSet.noneOf(TensorOrigin.class);
+    if (receiver != null)
+      for (InstanceKey object : excludeClientOnlyKeys(receiver))
+        ret.add(
+            object.concreteType().getReference().equals(TensorFlowTypes.TENSOR_TYPE)
+                ? TensorOrigin.TENSORFLOW
+                : TensorOrigin.NUMPY);
+    LOGGER.fine(() -> "AstypeOperation.getOrigins: " + describe(source) + " -> " + ret + ".");
+    return ret.isEmpty() ? EnumSet.of(TensorOrigin.NUMPY) : ret;
   }
 }
