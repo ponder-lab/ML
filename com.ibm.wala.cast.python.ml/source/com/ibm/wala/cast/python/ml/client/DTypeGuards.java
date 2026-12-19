@@ -597,8 +597,9 @@ final class DTypeGuards {
       PropagationCallGraphBuilder builder, InstanceKey object, InstanceKey classObject) {
     if (!IsInstanceOracle.isArrayClass(classObject)
         || !(object instanceof AllocationSiteInNode allocation)
-        || !allocation.concreteType().getReference().equals(NumpyTypes.NDARRAY_TYPE))
-      return Truth.BOTH;
+        || !allocation.concreteType().getReference().equals(NumpyTypes.NDARRAY_TYPE)
+        // What a summary returns as its argument is a tensor too (wala/ML#1526).
+        || ReturnedArguments.of(builder).contains(object)) return Truth.BOTH;
     if (!Boolean.TRUE.equals(isMadeOfArrays(builder, allocation, false, new HashSet<>())))
       return Truth.BOTH;
     TensorGenerator generator = generatorOf(builder, allocation);

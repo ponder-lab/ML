@@ -14130,7 +14130,12 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
    */
   public interface GuardValidator {
 
-    /** Starts a round of checks, after a solve: what earlier rounds read may have grown since. */
+    /**
+     * Starts a round of checks, after a solve: what earlier rounds read may have grown since. An
+     * answer may change from one round to the next, as when it reads what the solve found, so each
+     * guard that keeps an arm closed is read again after this (<a
+     * href="https://github.com/wala/ML/issues/1526">wala/ML#1526</a>).
+     */
     void beginRound();
 
     /**
@@ -14514,12 +14519,22 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     }
 
     /**
-     * Opens each closing branch an operand of which may take an unseen value.
+     * Reads the closing branches again, as the guard validator's answers may have changed since the
+     * last solve (wala/ML#1526), and opens each closing branch an operand of which may take an
+     * unseen value.
      *
      * @return {@code true} iff a branch was opened.
      */
     private boolean validate() {
       boolean opened = false;
+      if (!closing.isEmpty()) {
+        int before = visited.cardinality() + edges.size();
+        refresh(makeVisitor(node));
+        if (visited.cardinality() + edges.size() > before) {
+          opened = true;
+          logger.fine(() -> "Opened an arm in " + node + " on reading its guards again.");
+        }
+      }
       for (Map.Entry<Integer, Set<GuardRead>> guard : new ArrayList<>(closing.entrySet()))
         for (GuardRead operand : guard.getValue())
           if (guardValidator.mayTakeUnseenValue(operand.node(), operand.vn())) {
