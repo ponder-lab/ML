@@ -433,10 +433,9 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
 
   /**
    * The sum of an array and a tensor is a tensor, so the float64 sum passes the helper's array test
-   * unconverted, though the analysis sees no object for the tensor, whose op has no summary, and
-   * allocates an array at the operator for the array alone (wala/ML#1053). The sum's shape reads as
-   * unknown, so its rank alone leaves it undecided; the row, product and slice of it below are of a
-   * known rank.
+   * unconverted, and the conversion never runs (wala/ML#1053). The analysis allocates an array at
+   * the operator for the array operand, which is read as the tensor it is, since the other operand
+   * is a dense tensor.
    */
   @Test
   public void testTensorSum() throws ClassHierarchyException, CancelException, IOException {
@@ -445,13 +444,12 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(2, Set.of(TensorType.of(FLOAT_32, 2), TensorType.of(FLOAT_64, 2))));
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 2))));
   }
 
   /**
    * The product of a row of the sum of an array and a tensor is a tensor, so the float64 product
-   * passes the helper's array test unconverted, though the analysis sees no object for the tensor
-   * and allocates arrays at the sum, the row and the product (wala/ML#1053).
+   * passes the helper's array test unconverted, and the conversion never runs (wala/ML#1053).
    */
   @Test
   public void testTensorSumProduct() throws ClassHierarchyException, CancelException, IOException {
@@ -460,12 +458,12 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(2, Set.of(TensorType.of(FLOAT_32, 2), TensorType.of(FLOAT_64, 2))));
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 2))));
   }
 
   /**
    * A row of the sum of an array and a tensor is a tensor, so the float64 row passes the helper's
-   * array test unconverted, though the analysis sees no object for the tensor (wala/ML#1053).
+   * array test unconverted, and the conversion never runs (wala/ML#1053).
    */
   @Test
   public void testTensorSumRow() throws ClassHierarchyException, CancelException, IOException {
@@ -474,13 +472,12 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(2, Set.of(TensorType.of(FLOAT_32, 2), TensorType.of(FLOAT_64, 2))));
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 2))));
   }
 
   /**
    * A slice of a row of the sum of an array and a tensor is a tensor, so the float64 slice passes
-   * the helper's array test unconverted, though the analysis sees no object for the tensor
-   * (wala/ML#1053).
+   * the helper's array test unconverted, and the conversion never runs (wala/ML#1053).
    */
   @Test
   public void testTensorSumSlice() throws ClassHierarchyException, CancelException, IOException {
@@ -489,7 +486,23 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(2, Set.of(TensorType.of(FLOAT_32, 2), TensorType.of(FLOAT_64, 2))));
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 2))));
+  }
+
+  /**
+   * The sum of an array and a tensor an op without a summary makes may be a tensor the analysis
+   * does not see, since the op's result holds no object, so the helper's array test is not decided
+   * for it and the conversion's float32 stays beside the float64 sum (wala/ML#1053). The op's
+   * result has no shape the analysis knows, so neither has the sum.
+   */
+  @Test
+  public void testUnseenTensorSum() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_unseen_tensor_sum.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32, new TensorType(FLOAT_64, null))));
   }
 
   /**

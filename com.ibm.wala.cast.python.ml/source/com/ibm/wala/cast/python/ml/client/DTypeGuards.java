@@ -593,7 +593,7 @@ final class DTypeGuards {
    * @return {@link Truth#TRUE} for such an array tested against {@code np.ndarray}, {@link
    *     Truth#BOTH} otherwise.
    */
-  private static Truth isArray(
+  static Truth isArray(
       PropagationCallGraphBuilder builder, InstanceKey object, InstanceKey classObject) {
     if (!IsInstanceOracle.isArrayClass(classObject)
         || !(object instanceof AllocationSiteInNode allocation)
@@ -637,7 +637,7 @@ final class DTypeGuards {
    * @return {@code true} or {@code false}, or {@code null} for an array already on the walk, which
    *     adds nothing to what the others say, as a loop's operand made from its own result.
    */
-  private static Boolean isMadeOfArrays(
+  static Boolean isMadeOfArrays(
       PropagationCallGraphBuilder builder,
       InstanceKey object,
       boolean operand,

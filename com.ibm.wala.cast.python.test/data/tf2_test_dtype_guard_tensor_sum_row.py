@@ -1,5 +1,5 @@
 # A row of the sum of an array and a tensor is a tensor, so the float64 row passes a constructor's
-# helper's array test unconverted, though the analysis sees no object for the tensor (wala/ML#1053).
+# helper's array test unconverted (wala/ML#1053).
 import numpy as np
 import tensorflow as tf
 

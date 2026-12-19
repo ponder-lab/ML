@@ -656,6 +656,7 @@ public abstract class TensorGenerator implements Cloneable {
   public static void clearCaches(PropagationCallGraphBuilder builder) {
     // Keyed by the builder's call-graph nodes (wala/ML#1443).
     DTypeGuards.clearCache(builder);
+    TypeTests.clearCache(builder);
     ReturnedArguments.clearCache(builder);
     STORED_ATTRIBUTE_CACHE.remove(builder);
     BUILD_CONTRACT_CACHE.remove(builder);
@@ -6003,10 +6004,11 @@ public abstract class TensorGenerator implements Cloneable {
         && not.getOpcode() == IUnaryOpInstruction.Operator.NEG
         && isEmptyListWhenRead(builder, node, not.getUse(0))) return 1;
 
-    // An `isinstance(x, list)` test folds when the objects `x` may be decide it (wala/ML#1053), so
-    // a conversion guarded by it is dead for an argument of another type.
+    // A type test, `isinstance(x, list)` or `tf.is_tensor(x)`, folds when the objects `x` may be
+    // that reach it decide it (wala/ML#1053), so a conversion guarded by it is dead for an argument
+    // of another type, and so is the fall-through of a chain of tests that catch every object.
     if (def instanceof PythonInvokeInstruction invoke) {
-      Integer instance = resolveIsInstance(builder, node, invoke);
+      Integer instance = TypeTests.resolve(builder, node, invoke);
       if (instance != null) return instance;
     }
 
@@ -6782,98 +6784,8 @@ public abstract class TensorGenerator implements Cloneable {
     return NumpyTypes.SCALAR_TYPE_TO_DTYPE.get(token.concreteType().getReference());
   }
 
-  /** The type the {@code isinstance} builtin's summary is declared on. */
-  private static final String ISINSTANCE_BUILTIN_TYPE_NAME = "Lwala/builtin/isinstance";
-
   /**
-   * The classes an {@code isinstance} test is decided against, by the type of the class object: the
-   * {@code list}, {@code tuple} and {@code dict} builtins and NumPy's {@code ndarray}, each to the
-   * type of its instances.
-   */
-  private static final Map<String, TypeReference> INSTANCE_TYPE_OF_CLASS =
-      Map.of(
-          "Lwala/builtin/list", PythonTypes.list,
-          "Lwala/builtin/tuple", PythonTypes.tuple,
-          "Lwala/builtin/dict", PythonTypes.dict,
-          "Lnumpy/ndarray_constructor", NumpyTypes.NDARRAY_TYPE);
-
-  /**
-   * Resolves an {@code isinstance(x, C)} call to {@code 1} or {@code 0} when the objects {@code x}
-   * may be decide it (wala/ML#1053), so a conversion guarded by {@code if isinstance(x, list):} is
-   * dead for an argument that is an array.
-   *
-   * <p>{@code C} must be one class of {@link #INSTANCE_TYPE_OF_CLASS}, and each object {@code x}
-   * may be must be of a type no program class can extend: a list, tuple, dict, NumPy array,
-   * constant or Python scalar of unknown value. A φ's objects are its feasible arms'. The test
-   * holds when every object is of {@code C}'s instance type, and fails when none is. A value or φ
-   * arm whose points-to set is empty, as the value of a call nothing models, declines, since a
-   * verdict read from the other arms' objects would cut the arm that value takes. An object a
-   * nonempty points-to set does not hold is not seen, so where one may reach {@code x} beside the
-   * objects it holds, the outcome is read from those objects alone.
-   *
-   * @param builder The {@link PropagationCallGraphBuilder} whose call graph resolves the call.
-   * @param node The {@link CGNode} whose IR holds the call.
-   * @param invoke The call.
-   * @return {@code 1} or {@code 0}, or {@code null} when the call is not such a test or the objects
-   *     do not decide it.
-   */
-  private static Integer resolveIsInstance(
-      PropagationCallGraphBuilder builder, CGNode node, PythonInvokeInstruction invoke) {
-    // Exactly `isinstance(x, C)`: the callable plus two positional arguments.
-    if (invoke.getNumberOfUses() != 3) return null;
-    Set<CGNode> targets = builder.getCallGraph().getPossibleTargets(node, invoke.getCallSite());
-    if (targets.isEmpty()) return null;
-    for (CGNode target : targets)
-      if (!ISINSTANCE_BUILTIN_TYPE_NAME.equals(
-          target.getMethod().getDeclaringClass().getReference().getName().toString())) return null;
-    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
-    InstanceKey classObject =
-        onlyKeyWithoutClientOnlyKeys(
-            pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, invoke.getUse(2))));
-    if (classObject == null) return null;
-    TypeReference instanceType =
-        INSTANCE_TYPE_OF_CLASS.get(classObject.concreteType().getReference().getName().toString());
-    if (instanceType == null) return null;
-    Set<InstanceKey> objects = HashSetFactory.make();
-    if (!feasibleObjects(builder, node, invoke.getUse(1), objects) || objects.isEmpty())
-      return null;
-    boolean all = true;
-    boolean none = true;
-    for (InstanceKey object : objects) {
-      // A constant and a scalar's type-level key are of no class an instance of which is tested.
-      TypeReference type =
-          object instanceof ConstantKey || isPythonScalarKey(object)
-              ? null
-              : object.concreteType().getReference();
-      if (type != null && !INSTANCE_TYPE_OF_CLASS.containsValue(type)) return null;
-      // An array of an op that may return a NumPy scalar, which the summaries allocate as an array
-      // too, may be no `ndarray` (wala/ML#1445); a scalar is no list, tuple or dict either.
-      if (instanceType.equals(NumpyTypes.NDARRAY_TYPE)
-          && NumpyTypes.NDARRAY_TYPE.equals(type)
-          && !(object instanceof AllocationSiteInNode site
-              && IsInstanceOracle.isAlwaysArrayOp(
-                  site.getNode().getMethod().getDeclaringClass().getName().toString())))
-        return null;
-      if (instanceType.equals(type)) none = false;
-      else all = false;
-    }
-    Integer outcome = all ? Integer.valueOf(1) : none ? Integer.valueOf(0) : null;
-    LOGGER.fine(
-        () ->
-            "The isinstance fold in "
-                + describe(node)
-                + " reads "
-                + objects.size()
-                + " objects against "
-                + instanceType
-                + ": "
-                + outcome
-                + ".");
-    return outcome;
-  }
-
-  /**
-   * Gathers the objects a value may be, for {@link #resolveIsInstance}: a φ's are its feasible
+   * Gathers the objects a value may be, for {@link TypeTests#resolve}: a φ's are its feasible
    * arms', and any other value's its points-to set's.
    *
    * @param builder The {@link PropagationCallGraphBuilder} whose pointer analysis holds the sets.
@@ -6883,7 +6795,7 @@ public abstract class TensorGenerator implements Cloneable {
    * @return {@code false} when the objects are not known: a φ's arms re-enter the guard being
    *     decided, or a value's points-to set is empty.
    */
-  private static boolean feasibleObjects(
+  static boolean feasibleObjects(
       PropagationCallGraphBuilder builder, CGNode node, int vn, Set<InstanceKey> objects) {
     if (node.getDU().getDef(vn) instanceof SSAPhiInstruction phi) {
       Pair<CGNode, Integer> frame = Pair.make(node, vn);
