@@ -11,6 +11,7 @@ import com.ibm.wala.cast.ir.ssa.AstLexicalRead;
 import com.ibm.wala.cast.ir.ssa.AstLexicalWrite;
 import com.ibm.wala.cast.ir.ssa.AstPropertyRead;
 import com.ibm.wala.cast.ir.ssa.AstPropertyWrite;
+import com.ibm.wala.cast.ir.ssa.EachElementGetInstruction;
 import com.ibm.wala.cast.loader.AstMethod;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.loader.IPythonClass;
@@ -158,7 +159,8 @@ public record ContainerMutations(
 
   /**
    * The builtins a body may pass a container it builds to without the call storing anything in it:
-   * {@code iter}, as a {@code for} loop over it is lowered, and {@code len} (wala/ML#1523).
+   * {@code iter}, as a {@code for} loop over it is lowered, and {@code len} (wala/ML#1523). The
+   * loop's element gets read the container too, which {@link #holdsOnlyBuiltHere} accepts.
    */
   private static final Set<String> NON_STORING_BUILTINS = Set.of("iter", "len");
 
@@ -1413,9 +1415,9 @@ public record ContainerMutations(
    * Whether every element a container a body builds may hold is a container the body builds too
    * (wala/ML#1523). It is when every use of the container is one that stores nothing in it but such
    * a container: a store under a key of a value the body builds, a read that is no method that may
-   * resize it, its return, and a call of a {@link #NON_STORING_BUILTINS} builtin on it. Any other
-   * use, such as passing it to another function, which may store any value in it, or storing it in
-   * another object, is not.
+   * resize it, its return, a {@code for} loop over it, and a call of a {@link
+   * #NON_STORING_BUILTINS} builtin on it. Any other use, such as passing it to another function,
+   * which may store any value in it, or storing it in another object, is not.
    *
    * @param program What the scan reads about the program.
    * @param symtab The body's symbol table.
@@ -1437,6 +1439,8 @@ public record ContainerMutations(
             || !isBuiltHere(program, symtab, du, du.getDef(write.getValue()), seen)) return false;
       } else if (use instanceof SSAReturnInstruction) {
         // The body ends.
+      } else if (use instanceof EachElementGetInstruction get && get.getUse(0) == container) {
+        // A `for` loop's step over the container, which reads it.
       } else if (!(use instanceof SSAAbstractInvokeInstruction call
           && call.getNumberOfUses() == 2
           && call.getUse(1) == container
