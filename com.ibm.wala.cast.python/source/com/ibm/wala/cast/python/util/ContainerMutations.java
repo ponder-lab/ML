@@ -35,6 +35,7 @@ import com.ibm.wala.ssa.SSABinaryOpInstruction;
 import com.ibm.wala.ssa.SSAInstruction;
 import com.ibm.wala.ssa.SSANewInstruction;
 import com.ibm.wala.ssa.SSAPutInstruction;
+import com.ibm.wala.ssa.SSAReturnInstruction;
 import com.ibm.wala.ssa.SymbolTable;
 import com.ibm.wala.types.TypeName;
 import com.ibm.wala.types.TypeReference;
@@ -147,6 +148,19 @@ public record ContainerMutations(
 
   /** The builtins whose call builds a fresh container (wala/ML#1182). */
   private static final Set<String> CONTAINER_BUILTINS = Set.of("list", "dict", "set");
+
+  /**
+   * The name of {@code collections.defaultdict}, whose call with a {@link #CONTAINER_BUILTINS}
+   * factory builds a dict whose every missing key gets a container the factory builds
+   * (wala/ML#1523).
+   */
+  private static final String DEFAULT_DICT_NAME = "defaultdict";
+
+  /**
+   * The builtins a body may pass a container it builds to without the call storing anything in it:
+   * {@code iter}, as a {@code for} loop over it is lowered, and {@code len} (wala/ML#1523).
+   */
+  private static final Set<String> NON_STORING_BUILTINS = Set.of("iter", "len");
 
   /**
    * The methods that may add an element to a list, dict or set without the analysis recording it
@@ -679,7 +693,7 @@ public record ContainerMutations(
               && readsName(du.getDef(invoke.getUse(0)), DELETE_NAME)) {
             if (invoke.getNumberOfUses() > 2) {
               if (!deletesByName(symtab, invoke)
-                  && !isBuiltHere(program, du, du.getDef(invoke.getUse(1))))
+                  && !isBuiltHere(program, symtab, du, du.getDef(invoke.getUse(1))))
                 markReceiver(
                     program, method, symtab, du, invoke.getUse(1), marks, Mutation.REPOSITION);
             } else if (deletesSubscript(method, invoke)) marks.markAll(Mutation.REPOSITION);
@@ -691,7 +705,7 @@ public record ContainerMutations(
           SSAInstruction receiver = du.getDef(read.getObjectRef());
           // A container the body builds itself is none the analysis allocates, and a function of
           // a library registered as resizing no list resizes none (wala/ML#1182).
-          if (isBuiltHere(program, du, receiver)
+          if (isBuiltHere(program, symtab, du, receiver)
               || isNonResizingLibraryFunction(
                   builder,
                   libraries,
@@ -782,7 +796,7 @@ public record ContainerMutations(
         }
       for (InstanceKey value : values) marks.mark(builder.getPointerAnalysis(), value, mutation);
       for (Store store : program.unreachedStores(field, owner))
-        if (!isBuiltHere(program, store.du(), store.du().getDef(store.value())))
+        if (!isBuiltHere(program, store.symtab(), store.du(), store.du().getDef(store.value())))
           markReceiver(
               program,
               store.method(),
@@ -1256,38 +1270,178 @@ public record ContainerMutations(
    * and its result is {@code a}. A slice read, {@code a[i:j]}, is a new list, unless the program
    * defines {@code __getitem__}, which may return any, and then only when {@code a} is built there.
    *
+   * <p>So is a {@code collections.defaultdict} whose factory is one of those builtins, and an
+   * element read off a container the body builds empty ({@link #startsEmpty}) and fills only with
+   * containers it builds ({@link #holdsOnlyBuiltHere}), as {@code lists[k]} is after {@code lists =
+   * {k: [] for k in keys}} or {@code lists = defaultdict(list)} (wala/ML#1523).
+   *
    * @param program What the scan reads about the program.
+   * @param symtab The body's symbol table.
    * @param du The body's def-use.
    * @param receiver The instruction defining the receiver, or {@code null}.
    * @return {@code true} iff the body builds the receiver.
    */
-  private static boolean isBuiltHere(Program program, DefUse du, SSAInstruction receiver) {
+  private static boolean isBuiltHere(
+      Program program, SymbolTable symtab, DefUse du, SSAInstruction receiver) {
+    return isBuiltHere(program, symtab, du, receiver, new HashSet<>());
+  }
+
+  /**
+   * Whether a receiver in a body the call graph does not reach is a container the body builds
+   * itself; see {@link #isBuiltHere(Program, SymbolTable, DefUse, SSAInstruction)}.
+   *
+   * @param program What the scan reads about the program.
+   * @param symtab The body's symbol table.
+   * @param du The body's def-use.
+   * @param receiver The instruction defining the receiver, or {@code null}.
+   * @param seen The element reads already asked about, so a store of one element of a container in
+   *     another of its positions ends.
+   * @return {@code true} iff the body builds the receiver.
+   */
+  private static boolean isBuiltHere(
+      Program program,
+      SymbolTable symtab,
+      DefUse du,
+      SSAInstruction receiver,
+      Set<SSAInstruction> seen) {
     if (receiver instanceof SSANewInstruction) return true;
     if (receiver instanceof SSABinaryOpInstruction binary
         && (binary.getOperator() == IBinaryOpInstruction.Operator.ADD
             || binary.getOperator() == IBinaryOpInstruction.Operator.MUL)) {
       String reflected =
           binary.getOperator() == IBinaryOpInstruction.Operator.ADD ? "__radd__" : "__rmul__";
-      return isBuiltHere(program, du, du.getDef(binary.getUse(0)))
-          && (!program.defines(reflected) || isBuiltHere(program, du, du.getDef(binary.getUse(1))));
+      return isBuiltHere(program, symtab, du, du.getDef(binary.getUse(0)), seen)
+          && (!program.defines(reflected)
+              || isBuiltHere(program, symtab, du, du.getDef(binary.getUse(1)), seen));
     }
+    // An element of a container the body builds empty and fills only with containers it builds,
+    // as `lists[k]` is after `lists = {k: [] for k in keys}`, is one of those (wala/ML#1523).
+    if (receiver instanceof AstPropertyRead element)
+      return seen.add(element)
+          && startsEmpty(program, du, du.getDef(element.getObjectRef()))
+          && holdsOnlyBuiltHere(program, symtab, du, element.getObjectRef(), seen);
     if (!(receiver instanceof SSAAbstractInvokeInstruction call) || call.getNumberOfUses() == 0)
       return false;
     SSAInstruction callee = du.getDef(call.getUse(0));
     if (isSliceRead(call) && readsName(callee, SLICE_NAME))
-      return !program.defines("__getitem__") || isBuiltHere(program, du, du.getDef(call.getUse(1)));
-    PropagationCallGraphBuilder builder = program.builder;
+      return !program.defines("__getitem__")
+          || isBuiltHere(program, symtab, du, du.getDef(call.getUse(1)), seen);
+    return isContainerBuiltin(getBuiltinName(program, callee)) || isDefaultDict(program, du, call);
+  }
+
+  /**
+   * Whether a call is {@code defaultdict(f)} with {@code f} one of the {@link #CONTAINER_BUILTINS},
+   * which builds an empty dict and a container for each key it is asked for that it does not hold
+   * (wala/ML#1523).
+   *
+   * @param program What the scan reads about the program.
+   * @param du The body's def-use.
+   * @param call The call.
+   * @return {@code true} iff the call is such a {@code defaultdict}.
+   */
+  private static boolean isDefaultDict(
+      Program program, DefUse du, SSAAbstractInvokeInstruction call) {
+    return call.getNumberOfUses() == 2
+        && DEFAULT_DICT_NAME.equals(getBuiltinName(program, du.getDef(call.getUse(0))))
+        && isContainerBuiltin(getBuiltinName(program, du.getDef(call.getUse(1))));
+  }
+
+  /**
+   * Whether a container a body builds starts empty, so that every element it holds arrives through
+   * a use of the value that defines it, as {@link #holdsOnlyBuiltHere} reads them (wala/ML#1523): a
+   * display or comprehension, whose elements are stores the body makes; a call of the {@code list},
+   * {@code dict} or {@code set} builtin with no argument; or a {@code defaultdict} whose factory is
+   * one of those builtins. A copy, {@code list(p)}, a sum, a repetition, a slice and an element
+   * read start with elements that arrive through other values.
+   *
+   * @param program What the scan reads about the program.
+   * @param du The body's def-use.
+   * @param definition The instruction defining the container, or {@code null}.
+   * @return {@code true} iff the container starts empty.
+   */
+  private static boolean startsEmpty(Program program, DefUse du, SSAInstruction definition) {
+    if (definition instanceof SSANewInstruction) return true;
+    if (!(definition instanceof SSAAbstractInvokeInstruction call)) return false;
+    return (call.getNumberOfUses() == 1
+            && isContainerBuiltin(getBuiltinName(program, du.getDef(call.getUse(0)))))
+        || isDefaultDict(program, du, call);
+  }
+
+  /**
+   * Whether a name is one of the {@link #CONTAINER_BUILTINS}.
+   *
+   * @param name The name, or {@code null}.
+   * @return {@code true} iff it is such a builtin's name.
+   */
+  private static boolean isContainerBuiltin(String name) {
+    return name != null && CONTAINER_BUILTINS.contains(name);
+  }
+
+  /**
+   * Whether a name is one of the {@link #NON_STORING_BUILTINS}.
+   *
+   * @param name The name, or {@code null}.
+   * @return {@code true} iff it is such a builtin's name.
+   */
+  private static boolean isNonStoringBuiltin(String name) {
+    return name != null && NON_STORING_BUILTINS.contains(name);
+  }
+
+  /**
+   * The name a body reads a module-level function by, when the call graph's nodes bind that name to
+   * no function of the program's own: a global, or a lexical read of a module's variable. A module
+   * may bind a builtin's name to a function of its own, which may return any container.
+   *
+   * @param program What the scan reads about the program.
+   * @param callee The instruction defining the function, or {@code null}.
+   * @return The name, or {@code null} when the function is no such read.
+   */
+  private static String getBuiltinName(Program program, SSAInstruction callee) {
     String name;
     if (callee instanceof AstGlobalRead global) name = getBareName(global.getGlobalName());
     else if (callee instanceof AstLexicalRead lexical
         && lexical.getAccessCount() == 1
         && isModule(lexical.getAccess(0).variableDefiner()))
       name = lexical.getAccess(0).variableName();
-    else return false;
-    if (!CONTAINER_BUILTINS.contains(name)) return false;
-    // A module may bind the name to a function of its own, which may return any container.
-    for (InstanceKey value : getVariableWrites(builder, program.writes, name, null))
-      if (value.concreteType().getName().toString().startsWith("Lscript ")) return false;
+    else return null;
+    for (InstanceKey value : getVariableWrites(program.builder, program.writes, name, null))
+      if (value.concreteType().getName().toString().startsWith("Lscript ")) return null;
+    return name;
+  }
+
+  /**
+   * Whether every element a container a body builds may hold is a container the body builds too
+   * (wala/ML#1523). It is when every use of the container is one that stores nothing in it but such
+   * a container: a store under a key of a value the body builds, a read that is no method that may
+   * resize it, its return, and a call of a {@link #NON_STORING_BUILTINS} builtin on it. Any other
+   * use, such as passing it to another function, which may store any value in it, or storing it in
+   * another object, is not.
+   *
+   * @param program What the scan reads about the program.
+   * @param symtab The body's symbol table.
+   * @param du The body's def-use.
+   * @param container The container's value number.
+   * @param seen The element reads already asked about.
+   * @return {@code true} iff the container holds only containers the body builds.
+   */
+  private static boolean holdsOnlyBuiltHere(
+      Program program, SymbolTable symtab, DefUse du, int container, Set<SSAInstruction> seen) {
+    for (Iterator<SSAInstruction> uses = du.getUses(container); uses.hasNext(); ) {
+      SSAInstruction use = uses.next();
+      if (use instanceof AstPropertyRead read && read.getObjectRef() == container) {
+        if (isRepositioning(symtab, read.getMemberRef()) || isAdding(symtab, read.getMemberRef()))
+          return false;
+      } else if (use instanceof AstPropertyWrite write && write.getObjectRef() == container) {
+        if (write.getValue() == container
+            || write.getMemberRef() == container
+            || !isBuiltHere(program, symtab, du, du.getDef(write.getValue()), seen)) return false;
+      } else if (use instanceof SSAReturnInstruction) {
+        // The body ends.
+      } else if (!(use instanceof SSAAbstractInvokeInstruction call
+          && call.getNumberOfUses() == 2
+          && call.getUse(1) == container
+          && isNonStoringBuiltin(getBuiltinName(program, du.getDef(call.getUse(0)))))) return false;
+    }
     return true;
   }
 
