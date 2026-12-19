@@ -33,14 +33,13 @@ public class TestSparseMatrixAlgebra extends AbstractTensorTest {
   }
 
   /**
-   * The product of a {@code SparseMatrix} and a dense tensor is a dense tensor at run time. The
-   * front end lowers {@code @} as {@code *}, and a {@code SparseMatrix} is no tensor here, so the
-   * product reads as a tensor of unknown shape and dtype.
+   * The product of a {@code SparseMatrix} and a dense tensor is a dense tensor at run time. A
+   * {@code SparseMatrix} is no tensor here, so the product's shape is unknown, while its dtype is
+   * the dense operand's, since a matrix product's operands agree on dtype.
    */
   @Test
   public void testProduct() throws ClassHierarchyException, CancelException, IOException {
-    // TODO: wala/ML#1418: TENSOR_3_2_FLOAT32 once a `SparseMatrix`'s shape, dtype and `@` are
-    // modeled.
-    test(FILE, "consume_product", 1, 1, Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE)));
+    // TODO: wala/ML#1418: TENSOR_3_2_FLOAT32 once a `SparseMatrix`'s shape and dtype are modeled.
+    test(FILE, "consume_product", 1, 1, Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
   }
 }

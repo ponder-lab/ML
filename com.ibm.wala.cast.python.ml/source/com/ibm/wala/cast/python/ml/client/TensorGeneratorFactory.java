@@ -308,6 +308,7 @@ import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuild
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.DescriptorKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.ElementMirrorKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.FunctionResultKey;
+import com.ibm.wala.cast.python.ir.PythonBinaryOp;
 import com.ibm.wala.cast.python.ml.types.LibrosaTypes;
 import com.ibm.wala.cast.python.ml.types.NumpyTypes;
 import com.ibm.wala.cast.python.ml.types.OpenCvTypes;
@@ -535,6 +536,9 @@ public class TensorGeneratorFactory {
           return MULTIPLY.getDeclaringClass();
         } else if (binOp.getOperator() == IBinaryOpInstruction.Operator.DIV) {
           return DIVIDE.getDeclaringClass();
+        } else if (binOp.getOperator() == PythonBinaryOp.MATMUL) {
+          // `@` is `tf.matmul` on tensors (wala/ML#1418).
+          return MATMUL.getDeclaringClass();
         } else if (binOp.getOperator() instanceof CAstBinaryOp) {
           // A comparison operator is the corresponding comparison call (wala/ML#1074). The front
           // end lowers `is` and `is not` as `==` and `!=` too; the comparison arm declines those on
@@ -5398,8 +5402,19 @@ public class TensorGeneratorFactory {
       return new Placeholder(source);
     else if (isTensorArrayRead(calledFunction)) return new TensorArrayRead(source);
     else if (isLookupTableRead(calledFunction)) return new LookupTableRead(source);
-    else if (isType(calledFunction, MATMUL.getDeclaringClass())) return new MatMul(source);
-    else if (isType(calledFunction, SIGMOID.getDeclaringClass())) return new Sigmoid(source);
+    else if (isType(calledFunction, MATMUL.getDeclaringClass())) {
+      // The `@` operator reads its operands from the operator rather than from a call, and is no
+      // tensor when neither operand is one, as the elementwise operators are not (wala/ML#1418).
+      if (source.getPointerKey() instanceof LocalPointerKey product
+          && MatMulOperator.isMatMulOperator(
+              product.getNode().getDU().getDef(product.getValueNumber()))) {
+        if (isBinopWithoutTensorOperand(source, builder, visited))
+          throw new IllegalArgumentException(
+              "Matrix product with no tensor operand: " + describe(source) + ".");
+        return new MatMulOperator(source);
+      }
+      return new MatMul(source);
+    } else if (isType(calledFunction, SIGMOID.getDeclaringClass())) return new Sigmoid(source);
     else if (isType(calledFunction, EXP.getDeclaringClass())) return new Exp(source);
     else if (isType(calledFunction, RSQRT.getDeclaringClass())) return new Rsqrt(source);
     else if (isType(calledFunction, TRANSPOSE.getDeclaringClass())) return new Transpose(source);

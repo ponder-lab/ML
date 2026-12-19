@@ -1776,7 +1776,10 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
   private ElementWiseOperation getNestedForBinop(PropagationCallGraphBuilder builder, int vn) {
     CGNode node = this.getNode();
     SSAInstruction def = node.getDU().getDef(vn);
-    if (!(def instanceof SSABinaryOpInstruction)) return null;
+    // A matrix product is no elementwise operation, and its generator is another class
+    // (wala/ML#1418).
+    if (!(def instanceof SSABinaryOpInstruction) || MatMulOperator.isMatMulOperator(def))
+      return null;
     PointerKey pk = builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, vn);
     if (builder.getPropagationSystem().isImplicit(pk)) return null;
     PointsToSetVariable nestedSource = builder.getPropagationSystem().findOrCreatePointsToSet(pk);

@@ -256,7 +256,7 @@ public class MatMul extends TensorGenerator {
    * @param operand The operand, {@link Parameters#A} or {@link Parameters#B}.
    * @return The resolved shapes, or {@code null} if neither path recovers a concrete shape.
    */
-  private ShapeResult shapeResultOfArg(PropagationCallGraphBuilder builder, Parameters operand) {
+  protected ShapeResult shapeResultOfArg(PropagationCallGraphBuilder builder, Parameters operand) {
     int paramPos = this.getParameterPosition(operand);
     String paramName = this.getParameterName(operand);
     // The per-context caller walk resolves the argument at its call site, where a φ-defined
@@ -274,14 +274,14 @@ public class MatMul extends TensorGenerator {
   }
 
   /**
-   * Dtype counterpart to {@link #shapesOfArg}.
+   * Dtype counterpart to {@link #shapeResultOfArg}.
    *
    * @param builder The propagation call graph builder.
    * @param paramPos The positional index of the arg.
    * @param paramName The keyword parameter name.
    * @return The resolved dtypes, or {@code null} if neither path recovers.
    */
-  private Set<DType> dtypesOfArg(
+  protected Set<DType> dtypesOfArg(
       PropagationCallGraphBuilder builder, int paramPos, String paramName) {
     OrdinalSet<InstanceKey> pts = this.getArgumentPointsToSet(builder, paramPos, paramName);
     Set<DType> dtypes = pts == null || pts.isEmpty() ? null : this.getDTypesOfValue(builder, pts);
