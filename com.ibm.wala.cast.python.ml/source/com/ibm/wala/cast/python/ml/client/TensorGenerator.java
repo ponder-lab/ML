@@ -6012,6 +6012,15 @@ public abstract class TensorGenerator implements Cloneable {
       if (instance != null) return instance;
     }
 
+    // `not` of a type test is the test's negation (wala/ML#1053), so `if not tf.is_tensor(x):`
+    // decides wherever `if tf.is_tensor(x):` does.
+    if (def instanceof SSAUnaryOpInstruction not
+        && not.getOpcode() == IUnaryOpInstruction.Operator.NEG
+        && node.getDU().getDef(not.getUse(0)) instanceof PythonInvokeInstruction test) {
+      Integer instance = TypeTests.resolve(builder, node, test);
+      if (instance != null) return 1 - instance;
+    }
+
     // A receiver-field read folds when every instance holds the same single constant in the
     // field (wala/ML#761): guards like `if self.use_einsum:` compare a configuration constant
     // the local points-to set cannot see.

@@ -196,4 +196,40 @@ public class TestTypeTestChains extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_2_INT32, TENSOR_1_FLOAT32, TENSOR_2_FLOAT32, TENSOR_3_FLOAT32)));
   }
+
+  /**
+   * A tensor the program's arithmetic makes takes a negated array test's arm alone, so the path
+   * past the test doesn't run.
+   */
+  @Test
+  public void testNegated() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_type_test_chain_negated.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
+
+  /** An array the program's arithmetic makes skips a negated array test's arm. */
+  @Test
+  public void testNegatedArray() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_type_test_chain_negated_array.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_2_INT64)));
+  }
+
+  /** A tensor the program's arithmetic makes skips a negated tensor test's arm. */
+  @Test
+  public void testNegatedTensorTest() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_type_test_chain_negated_tensor_test.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_1_FLOAT32)));
+  }
 }
