@@ -63,4 +63,37 @@ public class TestMatMulOperator extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_2_4_FLOAT64)));
   }
+
+  /** A tensor converts an array beside it to its own dtype. */
+  @Test
+  public void testMixedProduct() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_matmul_operator_mixed.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_4_FLOAT32)));
+  }
+
+  /** A tensor converts an array before it to its own dtype, as NumPy defers to the tensor. */
+  @Test
+  public void testMixedProductRight() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_matmul_operator_mixed_right.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_4_FLOAT32)));
+  }
+
+  /** Two arrays of different dtypes promote as NumPy promotes them. */
+  @Test
+  public void testPromotedProduct() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_matmul_operator_promoted.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_4_FLOAT64)));
+  }
 }
