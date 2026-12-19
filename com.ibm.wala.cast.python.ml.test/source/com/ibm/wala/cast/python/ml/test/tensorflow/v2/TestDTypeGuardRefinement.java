@@ -571,4 +571,19 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
                 TensorType.of(FLOAT_32),
                 TensorType.of(FLOAT_64))));
   }
+
+  /**
+   * A dtype test whose false edge rejoins its true edge, as an {@code if} without an {@code else}
+   * does, may hold past the join, so a float64 array keeps its dtype on the path that converts
+   * nothing (wala/ML#1527).
+   */
+  @Test
+  public void testRejoined() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_rejoined.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_1_INT32, TensorType.of(FLOAT_64, 4, 3))));
+  }
 }

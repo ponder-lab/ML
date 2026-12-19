@@ -328,7 +328,9 @@ final class DTypeGuards {
     while (visited.add(current)) {
       ISSABasicBlock idom = dominators.getIdom(current);
       if (idom == null) break;
-      // A branch dominating the arm governs it when exactly one of its edges leads there.
+      // A branch dominating the arm governs it when exactly one of its edges leads there and that
+      // edge is the only way into its target: a target the other edge reaches too, as the block
+      // after an `if` without an `else` is, is reached where the condition holds as well.
       ISSABasicBlock taken = null;
       int leading = 0;
       for (ISSABasicBlock successor : cfg.getNormalSuccessors(idom))
@@ -336,7 +338,7 @@ final class DTypeGuards {
           taken = successor;
           leading++;
         }
-      if (leading == 1) {
+      if (leading == 1 && cfg.getPredNodeCount(taken) == 1) {
         Integer condition = falseCondition(cfg, symbolTable, idom, taken);
         if (condition != null) ret.add(condition);
       }
