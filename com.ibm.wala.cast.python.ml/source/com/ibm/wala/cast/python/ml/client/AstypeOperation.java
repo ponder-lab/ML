@@ -1,17 +1,21 @@
 package com.ibm.wala.cast.python.ml.client;
 
 import static com.ibm.wala.cast.python.ml.client.Loggables.describe;
+import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorOrigin;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
+import com.ibm.wala.cast.python.ml.types.TfSparseTypes;
 import com.ibm.wala.cast.python.ssa.PythonPropertyRead;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointsToSetVariable;
 import com.ibm.wala.ipa.callgraph.propagation.PropagationCallGraphBuilder;
 import com.ibm.wala.ssa.SSAInstruction;
+import com.ibm.wala.types.TypeReference;
 import com.ibm.wala.util.intset.OrdinalSet;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -49,6 +53,25 @@ public class AstypeOperation extends TensorGenerator {
                 + ", receiverVn="
                 + receiverVn);
     if (receiverVn > 0) {
+      // Only an object that may carry `astype` dispatches here (wala/ML#1418).
+      OrdinalSet<InstanceKey> carrying =
+          carryingAstype(
+              builder,
+              builder
+                  .getPointerAnalysis()
+                  .getPointsToSet(builder.getPointerKeyForLocal(getNode(), receiverVn)));
+
+      if (carrying != null) {
+        Set<List<Dimension<?>>> shapes = this.getShapesOfValue(builder, carrying);
+        LOGGER.fine(
+            () ->
+                "AstypeOperation.getDefaultShapes: shapes of the receiver's objects that carry"
+                    + " `astype` -> "
+                    + shapes
+                    + ".");
+        return shapes == null || shapes.isEmpty() ? null : shapes;
+      }
+
       try {
         Set<List<Dimension<?>>> shapes = getShapes(builder, getNode(), receiverVn);
         LOGGER.fine(
@@ -88,6 +111,9 @@ public class AstypeOperation extends TensorGenerator {
     // whose caller-frame chain above does not cover every producer.
     OrdinalSet<InstanceKey> receiverPointsToSet =
         this.getArgumentPointsToSet(builder, RECEIVER_PARAMETER_POSITION, null);
+    OrdinalSet<InstanceKey> carrying = carryingAstype(builder, receiverPointsToSet);
+
+    if (carrying != null) receiverPointsToSet = carrying;
     Set<List<Dimension<?>>> preserved = this.getShapesOfValue(builder, receiverPointsToSet);
     LOGGER.fine(
         () ->
@@ -96,6 +122,38 @@ public class AstypeOperation extends TensorGenerator {
     // like its receiver, never ⊥.
     return preserved == null || preserved.isEmpty() ? null : preserved;
   }
+
+  /**
+   * The objects of a receiver that may carry an {@code astype} method, where it holds others too
+   * (<a href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>). Only such an object
+   * reaches this body through {@code x.astype}; at run time the read raises for the others. A
+   * merged receiver, such as a helper's parameter that an array and a matrix both reach, holds them
+   * too. An object of a type of {@link #WITHOUT_ASTYPE} carries no such method: its model gives its
+   * instances every method they have, and {@code astype} is not one.
+   *
+   * @param receiver The receiver's objects.
+   * @param builder The builder.
+   * @return The objects that may carry the method, or {@code null} when every object may or none
+   *     does, which tells nothing.
+   */
+  private static OrdinalSet<InstanceKey> carryingAstype(
+      PropagationCallGraphBuilder builder, OrdinalSet<InstanceKey> receiver) {
+    if (receiver == null || receiver.isEmpty()) return null;
+    List<InstanceKey> carrying = new ArrayList<>();
+    boolean lacking = false;
+    for (InstanceKey object : excludeClientOnlyKeys(receiver))
+      if (WITHOUT_ASTYPE.contains(object.concreteType().getReference())) lacking = true;
+      else carrying.add(object);
+
+    if (!lacking || carrying.isEmpty()) return null;
+    return OrdinalSet.toOrdinalSet(carrying, builder.getPointerAnalysis().getInstanceKeyMapping());
+  }
+
+  /**
+   * The types whose instances have no {@code astype} method: a {@code tf_sparse} {@code
+   * SparseMatrix}, which converts its values with {@code cast_value} instead.
+   */
+  private static final Set<TypeReference> WITHOUT_ASTYPE = Set.of(TfSparseTypes.SPARSE_MATRIX_TYPE);
 
   private int getReceiverVn() {
     com.ibm.wala.cast.python.ssa.PythonInvokeInstruction call = getInvokeInstruction();
