@@ -232,4 +232,18 @@ public class TestTypeTestChains extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_1_FLOAT32)));
   }
+
+  /**
+   * A negated array test earlier in a chain rules the tensor out of the later tensor test, which an
+   * array alone reaches.
+   */
+  @Test
+  public void testNegatedEarlier() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_type_test_chain_negated_earlier.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_FLOAT32, TENSOR_3_FLOAT32)));
+  }
 }
