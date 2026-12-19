@@ -3,6 +3,7 @@ package com.ibm.wala.cast.python.ml.client;
 import static com.ibm.wala.cast.python.ml.client.Loggables.describe;
 import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
 
+import com.ibm.wala.cast.python.ml.types.TensorFlowTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorOrigin;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
@@ -125,35 +126,56 @@ public class AstypeOperation extends TensorGenerator {
 
   /**
    * The objects of a receiver that may carry an {@code astype} method, where it holds others too
-   * (<a href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>). Only such an object
-   * reaches this body through {@code x.astype}; at run time the read raises for the others. A
-   * merged receiver, such as a helper's parameter that an array and a matrix both reach, holds them
-   * too. An object of a type of {@link #WITHOUT_ASTYPE} carries no such method: its model gives its
-   * instances every method they have, and {@code astype} is not one.
+   * (<a href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>, <a
+   * href="https://github.com/wala/ML/issues/1533">wala/ML#1533</a>). Only such an object reaches
+   * this body through {@code x.astype}; at run time the read raises for the others. A merged
+   * receiver, such as a helper's parameter that an array and a tensor both reach, holds them too.
+   * An object of a type of {@link #WITHOUT_ASTYPE} carries no such method, and a {@code tf.Tensor}
+   * carries it only where the program may run with NumPy behavior enabled ({@link NumpyBehavior}).
    *
-   * @param receiver The receiver's objects.
    * @param builder The builder.
+   * @param receiver The receiver's objects.
    * @return The objects that may carry the method, or {@code null} when every object may or none
    *     does, which tells nothing.
    */
-  private static OrdinalSet<InstanceKey> carryingAstype(
+  private OrdinalSet<InstanceKey> carryingAstype(
       PropagationCallGraphBuilder builder, OrdinalSet<InstanceKey> receiver) {
     if (receiver == null || receiver.isEmpty()) return null;
     List<InstanceKey> carrying = new ArrayList<>();
     boolean lacking = false;
-    for (InstanceKey object : excludeClientOnlyKeys(receiver))
-      if (WITHOUT_ASTYPE.contains(object.concreteType().getReference())) lacking = true;
-      else carrying.add(object);
+    Boolean numpyBehavior = null;
+    for (InstanceKey object : excludeClientOnlyKeys(receiver)) {
+      TypeReference type = object.concreteType().getReference();
+      boolean has;
+
+      if (WITHOUT_ASTYPE.contains(type)) has = false;
+      else if (type.equals(TensorFlowTypes.TENSOR_TYPE)) {
+        // The anchor's node runs where the call does: the caller's frame for a source anchor, and
+        // the operation's body, which the same processes reach, for a manual one.
+        if (numpyBehavior == null)
+          numpyBehavior = NumpyBehavior.mayBeEnabled(builder, this.getNode());
+        has = numpyBehavior;
+      } else has = true;
+
+      if (has) carrying.add(object);
+      else lacking = true;
+    }
 
     if (!lacking || carrying.isEmpty()) return null;
     return OrdinalSet.toOrdinalSet(carrying, builder.getPointerAnalysis().getInstanceKeyMapping());
   }
 
   /**
-   * The types whose instances have no {@code astype} method: a {@code tf_sparse} {@code
-   * SparseMatrix}, which converts its values with {@code cast_value} instead.
+   * The types whose instances have no {@code astype} method, whether or not the program enables
+   * NumPy behavior: a {@code tf_sparse} {@code SparseMatrix}, which converts its values with {@code
+   * cast_value} instead, and a {@code tf.Variable} and a {@code tf.SparseTensor}, which NumPy
+   * behavior leaves without NumPy's methods.
    */
-  private static final Set<TypeReference> WITHOUT_ASTYPE = Set.of(TfSparseTypes.SPARSE_MATRIX_TYPE);
+  private static final Set<TypeReference> WITHOUT_ASTYPE =
+      Set.of(
+          TfSparseTypes.SPARSE_MATRIX_TYPE,
+          TensorFlowTypes.VARIABLES_VARIABLE,
+          TensorFlowTypes.SPARSE_TENSOR_TYPE);
 
   private int getReceiverVn() {
     com.ibm.wala.cast.python.ssa.PythonInvokeInstruction call = getInvokeInstruction();
