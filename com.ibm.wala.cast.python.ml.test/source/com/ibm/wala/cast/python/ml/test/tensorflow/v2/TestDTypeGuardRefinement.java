@@ -522,7 +522,9 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
 
   /**
    * A {@code tf_sparse} identity matrix holds float32 values, so beside it a float64 array a
-   * constructor's helper converts reaches the consumer as float32 (wala/ML#1053).
+   * constructor's helper converts reaches the consumer as float32 (wala/ML#1053). The matrix
+   * reaches the consumer too, as itself: it has no {@code astype}, so the helper's conversion is no
+   * member of its (wala/ML#1418).
    */
   @Test
   public void testSparseEye() throws ClassHierarchyException, CancelException, IOException {
@@ -531,7 +533,8 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(2, Set.of(TensorType.of(FLOAT_32, 5, 20))));
+        Map.of(
+            2, Set.of(TensorType.of(FLOAT_32, 5, 5).asSparse(), TensorType.of(FLOAT_32, 5, 20))));
   }
 
   /**

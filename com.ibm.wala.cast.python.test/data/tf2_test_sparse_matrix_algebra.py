@@ -1,5 +1,5 @@
-# Test https://github.com/wala/ML/issues/1053: the algebra of `tf_sparse`'s `SparseMatrix` is the
-# library's own, which returns another `SparseMatrix`, not a tensor operation.
+# Test https://github.com/wala/ML/issues/1053 and https://github.com/wala/ML/issues/1418: the algebra
+# of `tf_sparse`'s `SparseMatrix` is the library's own, which returns another `SparseMatrix`.
 import tensorflow as tf
 import tf_sparse as tfs
 
@@ -10,10 +10,14 @@ def consume_matrix(x):
 
 def consume_sum(x):
     assert isinstance(x, tfs.SparseMatrix)
+    assert tuple(x.shape) == (3, 3)
+    assert x.dtype == tf.float32
 
 
 def consume_negated(x):
     assert isinstance(x, tfs.SparseMatrix)
+    assert tuple(x.shape) == (3, 3)
+    assert x.dtype == tf.float32
 
 
 def consume_product(x):

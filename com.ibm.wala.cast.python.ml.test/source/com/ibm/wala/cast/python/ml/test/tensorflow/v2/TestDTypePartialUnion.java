@@ -113,7 +113,7 @@ public class TestDTypePartialUnion extends AbstractTensorTest {
   /**
    * A product with a float32 kernel is float32 alone, since the runtime requires the operands to
    * agree on dtype and the kernel resolves: a partial operand does not shadow a resolved one. The
-   * unknown shape is master's and not this change's.
+   * shape is the matrix product's, as {@code @} multiplies matrices (wala/ML#1418).
    *
    * @throws ClassHierarchyException if the class hierarchy cannot be built.
    * @throws CancelException if the analysis is cancelled.
@@ -121,8 +121,7 @@ public class TestDTypePartialUnion extends AbstractTensorTest {
    */
   @Test
   public void testPartialMatMul() throws ClassHierarchyException, CancelException, IOException {
-    test(
-        FIXTURE, "consume_partial_matmul", 1, 1, Map.of(2, Set.of(new TensorType(FLOAT_32, null))));
+    test(FIXTURE, "consume_partial_matmul", 1, 1, Map.of(2, Set.of(TENSOR_2_4_FLOAT32)));
   }
 
   /**

@@ -24,6 +24,7 @@ import com.ibm.wala.cast.ir.translator.AbstractFieldEntity;
 import com.ibm.wala.cast.ir.translator.AbstractScriptEntity;
 import com.ibm.wala.cast.ir.translator.TranslatorToCAst;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
+import com.ibm.wala.cast.python.ir.PythonCAstOperator;
 import com.ibm.wala.cast.python.ir.PythonCAstToIRTranslator;
 import com.ibm.wala.cast.python.loader.DynamicAnnotatableEntity;
 import com.ibm.wala.cast.python.loader.PythonLoader;
@@ -1268,7 +1269,7 @@ public abstract class PythonParser<T> extends AbstractParser implements Translat
         case Mod:
           return CAstOperator.OP_MOD;
         case MatMult:
-          return CAstOperator.OP_MUL; // FIXME: matrix multiply
+          return PythonCAstOperator.OP_MATMUL;
         case Mult:
           return CAstOperator.OP_MUL;
         case Pow:

@@ -308,6 +308,7 @@ import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuild
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.DescriptorKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.ElementMirrorKey;
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder.FunctionResultKey;
+import com.ibm.wala.cast.python.ir.PythonBinaryOp;
 import com.ibm.wala.cast.python.ml.types.LibrosaTypes;
 import com.ibm.wala.cast.python.ml.types.NumpyTypes;
 import com.ibm.wala.cast.python.ml.types.OpenCvTypes;
@@ -535,6 +536,9 @@ public class TensorGeneratorFactory {
           return MULTIPLY.getDeclaringClass();
         } else if (binOp.getOperator() == IBinaryOpInstruction.Operator.DIV) {
           return DIVIDE.getDeclaringClass();
+        } else if (binOp.getOperator() == PythonBinaryOp.MATMUL) {
+          // `@` is `tf.matmul` on tensors (wala/ML#1418).
+          return MATMUL.getDeclaringClass();
         } else if (binOp.getOperator() instanceof CAstBinaryOp) {
           // A comparison operator is the corresponding comparison call (wala/ML#1074). The front
           // end lowers `is` and `is not` as `==` and `!=` too; the comparison arm declines those on
@@ -656,6 +660,24 @@ public class TensorGeneratorFactory {
       return anchor.makeGenerator(s -> new NpTranspose(s, false), n -> new NpTranspose(n, false));
     if (isType(type, NumpyTypes.NDARRAY_TRANSPOSE.getDeclaringClass()))
       return anchor.makeGenerator(s -> new NpTranspose(s, true), n -> new NpTranspose(n, true));
+
+    // The matrices `tf_sparse` makes, and its methods' results (wala/ML#1418), registered here so
+    // one entry serves both dispatch routes: a matrix whose value reaches an operand is read by
+    // producer delegation from the summary that allocates it.
+    if (isType(type, TfSparseTypes.SPARSE_MATRIX_CONSTRUCTOR))
+      return anchor.makeGenerator(TfSparseMatrix::new, TfSparseMatrix::new);
+    if (isType(type, TfSparseTypes.EYE))
+      return anchor.makeGenerator(TfSparseEye::new, TfSparseEye::new);
+    if (isType(type, TfSparseTypes.DIAGS))
+      return anchor.makeGenerator(TfSparseDiags::new, TfSparseDiags::new);
+    if (isType(type, TfSparseTypes.CONCAT))
+      return anchor.makeGenerator(TfSparseConcat::new, TfSparseConcat::new);
+    if (isType(type, TfSparseTypes.DROPOUT))
+      return anchor.makeGenerator(TfSparseDropout::new, TfSparseDropout::new);
+    if (isType(type, TfSparseTypes.TRANSPOSE))
+      return anchor.makeGenerator(TfSparseTranspose::new, TfSparseTranspose::new);
+    if (isType(type, TfSparseTypes.TO_DENSE))
+      return anchor.makeGenerator(TfSparseToDense::new, TfSparseToDense::new);
 
     // `SparseMatrix.matmul` of `tf_sparse`, the dense product of a sparse matrix and a dense tensor
     // (wala/ML#1418), registered here so one entry serves both dispatch routes.
@@ -4135,9 +4157,6 @@ public class TensorGeneratorFactory {
         // internal: a binop over it is sparse-matrix algebra, not a tensor op. Only its dense
         // `dot` product boundary is typed (`SparseMatrixDot`).
         if (allocated.equals(ScipyTypes.SPARSE_MATRIX_TYPE)) continue;
-        // A `tf_sparse` sparse matrix is likewise untyped: a binop over it is the library's own
-        // sparse-matrix algebra, which returns another sparse matrix (wala/ML#1053).
-        if (allocated.equals(TfSparseTypes.SPARSE_MATRIX_TYPE)) continue;
         // An allocation in a node that never runs, as a call in a store the branch fold rules out
         // makes, reaches the operand only through an edge the tensor analysis cuts, so the operand
         // it reaches reads as no tensor there (wala/ML#1417).
@@ -5398,8 +5417,19 @@ public class TensorGeneratorFactory {
       return new Placeholder(source);
     else if (isTensorArrayRead(calledFunction)) return new TensorArrayRead(source);
     else if (isLookupTableRead(calledFunction)) return new LookupTableRead(source);
-    else if (isType(calledFunction, MATMUL.getDeclaringClass())) return new MatMul(source);
-    else if (isType(calledFunction, SIGMOID.getDeclaringClass())) return new Sigmoid(source);
+    else if (isType(calledFunction, MATMUL.getDeclaringClass())) {
+      // The `@` operator reads its operands from the operator rather than from a call, and is no
+      // tensor when neither operand is one, as the elementwise operators are not (wala/ML#1418).
+      if (source.getPointerKey() instanceof LocalPointerKey product
+          && MatMulOperator.isMatMulOperator(
+              product.getNode().getDU().getDef(product.getValueNumber()))) {
+        if (isBinopWithoutTensorOperand(source, builder, visited))
+          throw new IllegalArgumentException(
+              "Matrix product with no tensor operand: " + describe(source) + ".");
+        return new MatMulOperator(source);
+      }
+      return new MatMul(source);
+    } else if (isType(calledFunction, SIGMOID.getDeclaringClass())) return new Sigmoid(source);
     else if (isType(calledFunction, EXP.getDeclaringClass())) return new Exp(source);
     else if (isType(calledFunction, RSQRT.getDeclaringClass())) return new Rsqrt(source);
     else if (isType(calledFunction, TRANSPOSE.getDeclaringClass())) return new Transpose(source);
