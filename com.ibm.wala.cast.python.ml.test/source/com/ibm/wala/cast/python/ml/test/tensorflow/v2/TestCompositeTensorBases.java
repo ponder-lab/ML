@@ -1,13 +1,17 @@
 package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
 
+import static com.ibm.wala.cast.python.types.PythonTypes.pythonLoader;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
 import com.ibm.wala.ipa.cha.IClassHierarchy;
+import com.ibm.wala.types.TypeReference;
 import com.ibm.wala.util.CancelException;
 import java.io.IOException;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import org.junit.Test;
@@ -28,6 +32,9 @@ public class TestCompositeTensorBases extends AbstractTensorTest {
 
   /** The extension type base class. */
   private static final String EXTENSION_TYPE = "Ltensorflow/experimental/ExtensionType";
+
+  /** The name of the {@code tf.data.Iterator} class. */
+  private static final String ITERATOR = "Ltensorflow/data/Iterator";
 
   /** The batchable extension type base class. */
   private static final String BATCHABLE_EXTENSION_TYPE =
@@ -81,6 +88,37 @@ public class TestCompositeTensorBases extends AbstractTensorTest {
   @Test
   public void testDataset() throws ClassHierarchyException, CancelException, IOException {
     assertReaches(this.classHierarchy(FILE), "Data", COMPOSITE_TENSOR);
+  }
+
+  /** A base spelled {@code tf.RaggedTensor}. */
+  @Test
+  public void testRaggedTensor() throws ClassHierarchyException, CancelException, IOException {
+    assertReaches(this.classHierarchy(FILE), "Ragged", COMPOSITE_TENSOR);
+  }
+
+  /** A base spelled {@code tf.data.Iterator}. */
+  @Test
+  public void testIterator() throws ClassHierarchyException, CancelException, IOException {
+    assertReaches(this.classHierarchy(FILE), "DataIterator", ITERATOR, COMPOSITE_TENSOR);
+  }
+
+  /** The iterator a dataset's {@code __iter__} returns is a {@code tf.data.Iterator}. */
+  @Test
+  public void testDatasetIterator() throws ClassHierarchyException, CancelException, IOException {
+    IClassHierarchy cha = this.classHierarchy(FILE);
+    Set<String> superclasses = new HashSet<>();
+    for (IClass c =
+            cha.lookupClass(TypeReference.findOrCreate(pythonLoader, "Ltensorflow/data/iterator"));
+        c != null;
+        c = c.getSuperclass()) superclasses.add(c.getName().toString());
+    assertTrue(
+        superclasses.toString(), superclasses.containsAll(Set.of(ITERATOR, COMPOSITE_TENSOR)));
+  }
+
+  /** A base spelled {@code tf.linalg.LinearOperator}. */
+  @Test
+  public void testLinearOperator() throws ClassHierarchyException, CancelException, IOException {
+    assertReaches(this.classHierarchy(FILE), "Operator", COMPOSITE_TENSOR);
   }
 
   /** A Keras layer and a class with no base are no composite tensors. */

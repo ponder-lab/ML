@@ -40,6 +40,18 @@ class Data(tf.data.Dataset):
     pass
 
 
+class Ragged(tf.RaggedTensor):
+    pass
+
+
+class DataIterator(tf.data.Iterator):
+    pass
+
+
+class Operator(tf.linalg.LinearOperator):
+    pass
+
+
 class KerasLayer(tf.keras.layers.Layer):
     pass
 
@@ -53,6 +65,12 @@ assert isinstance(first, composite_tensor.CompositeTensor)
 assert isinstance(Batched(tf.constant([1.0])), composite_tensor.CompositeTensor)
 assert issubclass(Data, composite_tensor.CompositeTensor)
 assert issubclass(Sparse, composite_tensor.CompositeTensor)
+assert issubclass(Ragged, composite_tensor.CompositeTensor)
+assert issubclass(DataIterator, composite_tensor.CompositeTensor)
+assert issubclass(Operator, composite_tensor.CompositeTensor)
+assert isinstance(
+    iter(tf.data.Dataset.from_tensor_slices([1, 2])), composite_tensor.CompositeTensor
+)
 assert not issubclass(KerasLayer, composite_tensor.CompositeTensor)
 scaled = first.scale(2)
 assert scaled.shape == (2,) and scaled.dtype == tf.float32

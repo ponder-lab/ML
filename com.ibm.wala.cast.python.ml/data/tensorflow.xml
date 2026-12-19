@@ -5050,8 +5050,12 @@
       <class name="Layer" super="Ltensorflow/keras/layers/Layer"></class>
     </package>
     <package name="tensorflow/python/framework/composite_tensor">
-      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/__internal__/CompositeTensor. The base of the tensors made of other tensors: extension types, sparse tensors and datasets among them. A `tf.function` method binds per instance on an ordinary class, but every instance of a composite tensor's class shares the function's one trace cache. Declaring a `super` makes the class a shell a program class's base resolves to (wala/WALA#1957), so a client recognizes the whole family by this one type name (wala/ML#1524). -->
+      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/__internal__/CompositeTensor. The base of the tensors made of other tensors: extension types, sparse and ragged tensors, datasets and their iterators, and linear operators among them. A `tf.function` method binds per instance on an ordinary class, but every instance of a composite tensor's class shares the function's one trace cache. Declaring a `super` makes the class a shell a program class's base resolves to (wala/WALA#1957), so a client recognizes the whole family by this one type name (wala/ML#1524). -->
       <class name="CompositeTensor" super="Lobject"></class>
+    </package>
+    <package name="tensorflow/linalg">
+      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/linalg/LinearOperator. An empty shell, so a program class's base `tf.linalg.LinearOperator` resolves (wala/ML#1524). A subclass whose `_type_spec` is `None` binds a `tf.function` method per instance at run time, which the class hierarchy cannot express. -->
+      <class name="LinearOperator" super="Ltensorflow/python/framework/composite_tensor/CompositeTensor"></class>
     </package>
     <package name="tensorflow/experimental">
       <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/experimental/ExtensionType. An empty shell, so a program class's base `tf.experimental.ExtensionType` resolves (wala/ML#1524). The constructor TensorFlow adds to each subclass is not modeled here. -->
@@ -6215,6 +6219,8 @@
     <package name="tensorflow">
       <!-- The `tf.SparseTensor` spelling of the sparse tensor class, for a program class's base (wala/ML#1524). -->
       <class name="SparseTensor" super="Ltensorflow/python/framework/sparse_tensor/SparseTensor"></class>
+      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/RaggedTensor. An empty shell, so a program class's base `tf.RaggedTensor` resolves (wala/ML#1524). A ragged tensor the library makes has no class of its own here: it is allocated under the class of the operation that makes it, and an operation such as `tf.ragged.constant` makes a dense tensor from a flat list, so those classes stay out of this one. -->
+      <class name="RaggedTensor" super="Ltensorflow/python/framework/composite_tensor/CompositeTensor"></class>
       <!-- Sentinel class for `tf.newaxis` (aliased as `None` at runtime) so the allocation emitted during the tensorflow import (see the `new Ltensorflow/newaxis` above) registers as an allocatable type. `NdarraySubscriptOperation.classifyField` pattern-matches on `TensorFlowTypes.NEWAXIS` (= `Ltensorflow/newaxis`) to distinguish it from other non-constant subscript elements. -->
       <class name="newaxis" allocatable="true"/>
       <class name="GradientTape" allocatable="true">
@@ -6264,8 +6270,10 @@
           <return value="it"/>
         </method>
       </class>
+      <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/data/Iterator. An empty shell, so a program class's base `tf.data.Iterator` resolves, and the base of the iterator a dataset's `__iter__` returns, which is a composite tensor (wala/ML#1524). -->
+      <class name="Iterator" super="Ltensorflow/python/framework/composite_tensor/CompositeTensor"></class>
       <!-- The iterator a dataset's `__iter__` returns. Its `__next__` (and `next`, the same body) allocates the ELEMENT the loop binds, with a component allocated at each of the first four constant indexes so an unpack `x, y = batch` reads an allocation, and each carries the dataset it came from on a `dataset` field, which its generator reads to type it from the dataset's element structure (wala/ML#1010). Until this, `__next__` returned the dataset itself: a loop variable WAS the dataset, so its unpack read the dataset's chainable-method fields (`batch`, `map`, ...) as its components, and nothing allocated an element for a generator to type. -->
-      <class name="iterator" allocatable="true">
+      <class name="iterator" allocatable="true" super="Ltensorflow/data/Iterator">
         <method name="__next__" descriptor="()LRoot;" numArgs="2" paramNames="func self">
           <getfield class="LRoot" field="dataset" fieldType="LRoot" ref="self" def="ds"/>
           <!-- The element is allocated only for a dataset whose element is not mirrored, which its producer marks (wala/ML#1190): the builder allocates it once this read may hold the marker. -->
