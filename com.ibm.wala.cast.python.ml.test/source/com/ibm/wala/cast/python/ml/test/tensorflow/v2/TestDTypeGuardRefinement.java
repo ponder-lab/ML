@@ -599,4 +599,18 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_1_INT32, TensorType.of(FLOAT_64, 4, 3))));
   }
+
+  /**
+   * An array an op whose summary returns its argument makes a tensor of may be a tensor, so the
+   * array test does not rule its float64 out (wala/ML#1526).
+   */
+  @Test
+  public void testPassThrough() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_dtype_guard_pass_through.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 2), TensorType.of(FLOAT_32, 2))));
+  }
 }
