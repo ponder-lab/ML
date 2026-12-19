@@ -27,6 +27,16 @@ import java.util.logging.Logger;
  * then reads the argument's object, such as a NumPy array or a Python number, where the program
  * holds a tensor, so such an object is tested as itself and as a dense tensor both.
  *
+ * <p>Every object such a summary returns counts, whatever op it stands for, as a summary does not
+ * say whether its op makes a tensor of the argument (<a
+ * href="https://github.com/wala/ML/issues/1530">wala/ML#1530</a>). The summary of {@code tf.map_fn}
+ * returns its {@code elems} where the op returns what its function makes of them, which may be a
+ * tensor whatever {@code elems} is, and a summary of a method may return its receiver, as a Keras
+ * constructor's returns the instance it builds. So an object no op makes a tensor of, such as a
+ * dict {@code parse_single_example} returns or a decorated function, is tested as a dense tensor
+ * too. That is sound, but a test the analysis decides for the object, such as a dict's {@code
+ * isinstance(d, dict)}, takes both arms.
+ *
  * <p>The objects are read off the call graph and the points-to sets as a solve leaves them, so the
  * guard validator reads them again at the start of each round of its checks.
  */
@@ -129,7 +139,9 @@ final class ReturnedArguments {
 
   /**
    * The parameters a node's summary returns: those of a TensorFlow summary's returns that are its
-   * parameters, other than its receiver, which a method returning itself returns as itself.
+   * parameters other than the first. The first is the function object, or the receiver of a method
+   * whose summary names no function object. The receiver of a method whose summary does, as a Keras
+   * method's does, is among them.
    *
    * @param node The node.
    * @return The parameters' value numbers, empty for a node of the program's own code.
