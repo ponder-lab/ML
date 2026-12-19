@@ -661,6 +661,24 @@ public class TensorGeneratorFactory {
     if (isType(type, NumpyTypes.NDARRAY_TRANSPOSE.getDeclaringClass()))
       return anchor.makeGenerator(s -> new NpTranspose(s, true), n -> new NpTranspose(n, true));
 
+    // The matrices `tf_sparse` makes, and its methods' results (wala/ML#1418), registered here so
+    // one entry serves both dispatch routes: a matrix whose value reaches an operand is read by
+    // producer delegation from the summary that allocates it.
+    if (isType(type, TfSparseTypes.SPARSE_MATRIX_CONSTRUCTOR))
+      return anchor.makeGenerator(TfSparseMatrix::new, TfSparseMatrix::new);
+    if (isType(type, TfSparseTypes.EYE))
+      return anchor.makeGenerator(TfSparseEye::new, TfSparseEye::new);
+    if (isType(type, TfSparseTypes.DIAGS))
+      return anchor.makeGenerator(TfSparseDiags::new, TfSparseDiags::new);
+    if (isType(type, TfSparseTypes.CONCAT))
+      return anchor.makeGenerator(TfSparseConcat::new, TfSparseConcat::new);
+    if (isType(type, TfSparseTypes.DROPOUT))
+      return anchor.makeGenerator(TfSparseDropout::new, TfSparseDropout::new);
+    if (isType(type, TfSparseTypes.TRANSPOSE))
+      return anchor.makeGenerator(TfSparseTranspose::new, TfSparseTranspose::new);
+    if (isType(type, TfSparseTypes.TO_DENSE))
+      return anchor.makeGenerator(TfSparseToDense::new, TfSparseToDense::new);
+
     // `SparseMatrix.matmul` of `tf_sparse`, the dense product of a sparse matrix and a dense tensor
     // (wala/ML#1418), registered here so one entry serves both dispatch routes.
     if (isType(type, TfSparseTypes.SPARSE_MATRIX_MATMUL.getDeclaringClass()))
@@ -4139,9 +4157,6 @@ public class TensorGeneratorFactory {
         // internal: a binop over it is sparse-matrix algebra, not a tensor op. Only its dense
         // `dot` product boundary is typed (`SparseMatrixDot`).
         if (allocated.equals(ScipyTypes.SPARSE_MATRIX_TYPE)) continue;
-        // A `tf_sparse` sparse matrix is likewise untyped: a binop over it is the library's own
-        // sparse-matrix algebra, which returns another sparse matrix (wala/ML#1053).
-        if (allocated.equals(TfSparseTypes.SPARSE_MATRIX_TYPE)) continue;
         // An allocation in a node that never runs, as a call in a store the branch fold rules out
         // makes, reaches the operand only through an edge the tensor analysis cuts, so the operand
         // it reaches reads as no tensor there (wala/ML#1417).

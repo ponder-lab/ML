@@ -2,6 +2,7 @@ package com.ibm.wala.cast.python.ml.client;
 
 import com.ibm.wala.cast.ir.ssa.CAstUnaryOp;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
+import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
 import com.ibm.wala.ipa.callgraph.propagation.LocalPointerKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointsToSetVariable;
@@ -59,6 +60,17 @@ public class UnaryOperation extends TensorGenerator {
         || !(this.getSource().getPointerKey() instanceof LocalPointerKey local)) return -1;
     SSAInstruction def = local.getNode().getDU().getDef(local.getValueNumber());
     return isTensorUnaryOperator(def) ? def.getUse(0) : -1;
+  }
+
+  /**
+   * The negation of a {@code tf_sparse} {@code SparseMatrix} is another {@code SparseMatrix}, so it
+   * is sparse (wala/ML#1418).
+   */
+  @Override
+  protected Set<TensorType> getTensorTypes(PropagationCallGraphBuilder builder) {
+    return SparseMatrixOperands.withLayout(
+        super.getTensorTypes(builder),
+        SparseMatrixOperands.share(builder, this.getNode(), this.getOperandValueNumber()));
   }
 
   @Override

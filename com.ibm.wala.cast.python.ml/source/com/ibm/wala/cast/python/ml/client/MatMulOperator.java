@@ -1,8 +1,10 @@
 package com.ibm.wala.cast.python.ml.client;
 
 import com.ibm.wala.cast.python.ir.PythonBinaryOp;
+import com.ibm.wala.cast.python.ml.client.SparseMatrixOperands.Share;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorOrigin;
+import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.PointerKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointsToSetVariable;
@@ -17,6 +19,10 @@ import java.util.Set;
  * href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>). On tensors it is {@code
  * tf.matmul(a, b)}, so it composes shapes and dtypes as {@link MatMul} does, without the flags
  * {@code tf.matmul} takes. Its operands are the operator's own, read in its own frame.
+ *
+ * <p>A {@code tf_sparse} {@code SparseMatrix} operand multiplies as the matrix it stands for: the
+ * product of two is another {@code SparseMatrix}, so it is sparse, and the product of one and a
+ * dense tensor is dense.
  */
 public class MatMulOperator extends MatMul {
 
@@ -84,6 +90,18 @@ public class MatMulOperator extends MatMul {
   protected Set<TensorOrigin> getOrigins(PropagationCallGraphBuilder builder) {
     if (this.getBinaryOpInstruction() == null) return super.getOrigins(builder);
     return new ElementWiseOperation(this.getSource()).getOrigins(builder);
+  }
+
+  /** A product of two sparse matrices is a sparse matrix. */
+  @Override
+  protected Set<TensorType> getTensorTypes(PropagationCallGraphBuilder builder) {
+    Share a = SparseMatrixOperands.share(builder, this.getNode(), this.getOperand(0));
+    Share b = SparseMatrixOperands.share(builder, this.getNode(), this.getOperand(1));
+    Share sparse =
+        a == Share.ALL && b == Share.ALL
+            ? Share.ALL
+            : a == Share.NONE || b == Share.NONE ? Share.NONE : Share.SOME;
+    return SparseMatrixOperands.withLayout(super.getTensorTypes(builder), sparse);
   }
 
   /**

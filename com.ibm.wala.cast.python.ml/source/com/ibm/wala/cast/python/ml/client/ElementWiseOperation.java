@@ -13,10 +13,12 @@ import static java.util.logging.Logger.getLogger;
 import com.ibm.wala.cast.ir.ssa.AstPropertyRead;
 import com.ibm.wala.cast.ir.ssa.AstPropertyWrite;
 import com.ibm.wala.cast.ir.ssa.EachElementGetInstruction;
+import com.ibm.wala.cast.python.ml.client.SparseMatrixOperands.Share;
 import com.ibm.wala.cast.python.ml.types.NumpyTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorOrigin;
+import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
 import com.ibm.wala.cast.python.ssa.PythonInvokeInstruction;
 import com.ibm.wala.cast.python.ssa.PythonPropertyRead;
@@ -94,6 +96,24 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
    */
   protected ElementWiseOperation(CGNode node) {
     super(node);
+  }
+
+  /**
+   * An operator with a {@code tf_sparse} {@code SparseMatrix} operand gives another {@code
+   * SparseMatrix}, so its result is sparse (wala/ML#1418).
+   */
+  @Override
+  protected Set<TensorType> getTensorTypes(PropagationCallGraphBuilder builder) {
+    Set<TensorType> types = super.getTensorTypes(builder);
+    SSABinaryOpInstruction binop = this.getBinaryOpInstruction();
+    if (binop == null) return types;
+    Share x = SparseMatrixOperands.share(builder, this.getNode(), binop.getUse(0));
+    Share y = SparseMatrixOperands.share(builder, this.getNode(), binop.getUse(1));
+    Share sparse =
+        x == Share.ALL || y == Share.ALL
+            ? Share.ALL
+            : x == Share.SOME || y == Share.SOME ? Share.SOME : Share.NONE;
+    return SparseMatrixOperands.withLayout(types, sparse);
   }
 
   protected int getXParameterPosition() {
