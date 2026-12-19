@@ -947,12 +947,24 @@ public abstract class PythonAnalysisEngine<T>
     options.setSelector(cs);
   }
 
+  /**
+   * The classes whose constructor a library generates to store their fields converted, and the
+   * functions whose results stand for the conversions (wala/ML#1524). There are none here. An
+   * engine that models such a library supplies them.
+   *
+   * @return The classes and the functions.
+   */
+  protected PythonConstructorTargetSelector.FieldConversion getFieldConversion() {
+    return PythonConstructorTargetSelector.FieldConversion.NONE;
+  }
+
   protected void addBypassLogic(IClassHierarchy cha, AnalysisOptions options) {
     options.setSelector(
         new PythonInstanceMethodTrampolineTargetSelector<T>(
             new PythonClassMethodTrampolineTargetSelector<T>(
                 new PythonConstructorTargetSelector(
-                    new PythonComprehensionTrampolines(options.getMethodTargetSelector()))),
+                    new PythonComprehensionTrampolines(options.getMethodTargetSelector()),
+                    this.getFieldConversion())),
             this));
 
     BuiltinFunctions builtins = new BuiltinFunctions(cha);

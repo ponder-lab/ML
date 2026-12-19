@@ -171,6 +171,33 @@ final class IsInstanceOracle {
   private IsInstanceOracle() {}
 
   /**
+   * Whether a class object is {@code np.ndarray}'s.
+   *
+   * @param classObject The class object.
+   * @return {@code true} iff its instances are NumPy arrays.
+   */
+  static boolean isArrayClass(InstanceKey classObject) {
+    return NumpyTypes.NDARRAY_TYPE.equals(
+        INSTANCE_TYPE_OF_CLASS.get(classObject.concreteType().getReference().getName().toString()));
+  }
+
+  /**
+   * Whether a dense tensor is an instance of a class (<a
+   * href="https://github.com/wala/ML/issues/1526">wala/ML#1526</a>): of no class this decides, as
+   * none is a dense tensor's.
+   *
+   * @param classObject The class object.
+   * @return {@link Truth#FALSE} for a class this decides, {@link Truth#BOTH} otherwise.
+   */
+  static Truth isInstanceOfDenseTensor(InstanceKey classObject) {
+    String className = classObject.concreteType().getReference().getName().toString();
+    return BUILTIN_CONTAINER_CLASSES.containsKey(className)
+            || INSTANCE_TYPE_OF_CLASS.containsKey(className)
+        ? Truth.FALSE
+        : Truth.BOTH;
+  }
+
+  /**
    * Whether an object is an instance of a class.
    *
    * @param object The object.

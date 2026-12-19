@@ -1,25 +1,14 @@
 package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
 
-import static java.util.Collections.emptyList;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
-import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.loader.IPythonClass;
-import com.ibm.wala.cast.python.ml.client.PythonTensorAnalysisEngine;
 import com.ibm.wala.cast.python.ml.types.TensorType;
-import com.ibm.wala.cast.python.types.PythonTypes;
 import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
-import com.ibm.wala.ipa.cha.IClassHierarchy;
-import com.ibm.wala.types.TypeName;
-import com.ibm.wala.types.TypeReference;
 import com.ibm.wala.util.CancelException;
 import java.io.IOException;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -62,7 +51,7 @@ public class TestBuiltinLayerSubclass extends AbstractTensorTest {
   @Test
   public void testBatchNormalizationSubclassBases()
       throws ClassHierarchyException, CancelException, IOException {
-    Set<String> bases = this.declaredBaseClosure("BatchNormalization");
+    Set<String> bases = declaredBaseClosure(this.classHierarchy(FILE), FILE, "BatchNormalization");
     assertTrue("The bases reach Layer: " + bases, bases.contains(LAYER));
   }
 
@@ -70,7 +59,7 @@ public class TestBuiltinLayerSubclass extends AbstractTensorTest {
   @Test
   public void testDenseSubclassBases()
       throws ClassHierarchyException, CancelException, IOException {
-    Set<String> bases = this.declaredBaseClosure("D");
+    Set<String> bases = declaredBaseClosure(this.classHierarchy(FILE), FILE, "D");
     assertTrue("The bases reach Layer: " + bases, bases.contains(LAYER));
   }
 
@@ -100,73 +89,9 @@ public class TestBuiltinLayerSubclass extends AbstractTensorTest {
   private List<String> superclassChain(String name)
       throws ClassHierarchyException, CancelException, IOException {
     List<String> ret = new ArrayList<>();
-    for (IClass c = this.programClass(this.classHierarchy(), name);
+    for (IClass c = programClass(this.classHierarchy(FILE), FILE, name);
         c != null;
         c = c.getSuperclass()) ret.add(c.getName().toString());
     return ret;
-  }
-
-  /**
-   * The names of the declared bases of a program class of the fixture, and of their declared bases
-   * in turn, each looked up in the class hierarchy. A class that records no bases answers with its
-   * superclass, as {@link IPythonClass#getBaseTypeNames()} does by default.
-   *
-   * @param name The program class's name in the fixture.
-   * @return The base names reached.
-   * @throws ClassHierarchyException if the class hierarchy cannot be built.
-   * @throws CancelException if the analysis is cancelled.
-   * @throws IOException if the input fixture cannot be read.
-   */
-  private Set<String> declaredBaseClosure(String name)
-      throws ClassHierarchyException, CancelException, IOException {
-    IClassHierarchy cha = this.classHierarchy();
-    Set<String> ret = new LinkedHashSet<>();
-    Deque<IClass> work = new ArrayDeque<>(List.of(this.programClass(cha, name)));
-    while (!work.isEmpty()) {
-      IClass c = work.pop();
-      List<TypeName> bases =
-          c instanceof IPythonClass python
-              ? python.getBaseTypeNames()
-              : c.getSuperclass() == null ? List.of() : List.of(c.getSuperclass().getName());
-      for (TypeName base : bases)
-        if (ret.add(base.toString())) {
-          IClass next = cha.lookupClass(TypeReference.findOrCreate(PythonTypes.pythonLoader, base));
-          if (next != null) work.push(next);
-        }
-    }
-    return ret;
-  }
-
-  /**
-   * Builds the class hierarchy for the fixture.
-   *
-   * @return The class hierarchy.
-   * @throws ClassHierarchyException if the class hierarchy cannot be built.
-   * @throws CancelException if the analysis is cancelled.
-   * @throws IOException if the input fixture cannot be read.
-   */
-  private IClassHierarchy classHierarchy()
-      throws ClassHierarchyException, CancelException, IOException {
-    PythonTensorAnalysisEngine engine =
-        makeEngine(PythonTensorAnalysisEngine.DEFAULT_TARGETED_CFA_DEPTH, emptyList(), FILE);
-    PythonSSAPropagationCallGraphBuilder builder = engine.defaultCallGraphBuilder();
-    return builder.getClassHierarchy();
-  }
-
-  /**
-   * Looks up a program class of the fixture.
-   *
-   * @param cha The class hierarchy.
-   * @param name The program class's name in the fixture.
-   * @return The class.
-   */
-  private IClass programClass(IClassHierarchy cha, String name) {
-    IClass klass =
-        cha.lookupClass(
-            TypeReference.findOrCreate(
-                PythonTypes.pythonLoader,
-                TypeName.string2TypeName("Lscript " + FILE + "/" + name)));
-    assertNotNull("The program class exists: " + name, klass);
-    return klass;
   }
 }
