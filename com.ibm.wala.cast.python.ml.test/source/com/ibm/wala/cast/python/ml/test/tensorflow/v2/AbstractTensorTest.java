@@ -261,6 +261,8 @@ public abstract class AbstractTensorTest extends TestPythonMLCallGraphShape {
 
   protected static final TensorType TENSOR_2_2_INT32 = TensorType.of(INT_32, 2, 2);
 
+  protected static final TensorType TENSOR_2_2_INT64 = TensorType.of(INT_64, 2, 2);
+
   protected static final TensorType TENSOR_3_2_FLOAT32 = TensorType.of(FLOAT_32, 3, 2);
 
   protected static final TensorType TENSOR_2_4_3_FLOAT32 = TensorType.of(FLOAT_32, 2, 4, 3);
