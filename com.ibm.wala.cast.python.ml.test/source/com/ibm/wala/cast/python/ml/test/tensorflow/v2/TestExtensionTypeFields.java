@@ -178,4 +178,24 @@ public class TestExtensionTypeFields extends AbstractTensorTest {
   public void testInit() throws ClassHierarchyException, CancelException, IOException {
     test("tf2_test_extension_type_init.py", "consume", 1, 1, Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
   }
+
+  /**
+   * A field the call omits holds its class default. The generated constructor also converts the
+   * argument it was not given, as it serves every call of the class, so the field also holds a
+   * tensor, and a tensor as a size gives a dynamic dimension.
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testDefaultField() throws ClassHierarchyException, CancelException, IOException {
+    // TODO: Just (3, 2) once the analysis reads that the field is an `int`'s (wala/ML#205).
+    test(
+        "tf2_test_extension_type_default_field.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_3_2_FLOAT32, TENSOR_NONE_2_FLOAT32)));
+  }
 }
