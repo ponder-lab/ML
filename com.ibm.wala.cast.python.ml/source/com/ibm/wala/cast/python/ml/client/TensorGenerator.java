@@ -6342,10 +6342,62 @@ public abstract class TensorGenerator implements Cloneable {
         objects.add(object);
         object = copy.getSource();
       }
-      if (hasUnseenWrite(builder, object, field)) return true;
+      if (readHasUnseenWrite(builder, node, read, object, field, visited)) return true;
       objects.add(object);
     }
     return mayWriteUnseenValue(builder, objects, field, visited);
+  }
+
+  /**
+   * Decides, as {@link #hasUnseenWrite} does, whether a write of a field on an object stores a
+   * value the points-to analysis does not hold, but for one read of the field once the analysis is
+   * solved, so that a write through a member that is not a constant, as a comprehension's, counts
+   * only when it may store what the read's set lacks (wala/ML#1418): a value the read's set does
+   * not hold an object of, or one that may itself take a value no set holds ({@link
+   * #mayTakeUnseenValue}). Whatever field such a write lands in, a value of the read's set adds
+   * nothing to what the read takes. While the call-graph builder checks a guard, the sets are still
+   * growing, so any such write counts, as before.
+   *
+   * @param builder The builder.
+   * @param node The node whose IR holds the read.
+   * @param read The read.
+   * @param object The object whose field is read.
+   * @param field The field's name.
+   * @param visited The values already read; grown.
+   * @return Whether such a write may reach the read.
+   */
+  private static boolean readHasUnseenWrite(
+      PropagationCallGraphBuilder builder,
+      CGNode node,
+      PythonPropertyRead read,
+      InstanceKey object,
+      String field,
+      Set<Pair<CGNode, Integer>> visited) {
+    UnseenWriteTargets targets =
+        UNSEEN_WRITES.computeIfAbsent(builder, TensorGenerator::newUnseenWriteTargets);
+    if (targets
+        .byField()
+        .computeIfAbsent(field, f -> unseenWriteTargets(builder, f))
+        .contains(object)) return true;
+    if (!targets.throughNonConstantMember().contains(object)) return false;
+    if (GUARD_CHECK_DURING_BUILD.get()) return true;
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    Set<InstanceKey> taken = HashSetFactory.make();
+    for (InstanceKey key : pointsToSet(pa, node, read.getDef())) taken.add(key);
+    for (PropertyWriteSite write : propertyWriteIndex(builder).nonConstantMember()) {
+      boolean reaches = false;
+      for (InstanceKey target : pointsToSet(pa, write.node(), write.object()))
+        if (target.equals(object)) {
+          reaches = true;
+          break;
+        }
+      if (!reaches) continue;
+      if (holdsNoObject(pa, write.node(), write.value())) return true;
+      for (InstanceKey stored : pointsToSet(pa, write.node(), write.value()))
+        if (!taken.contains(stored)) return true;
+      if (mayTakeUnseenValue(builder, write.node(), write.value(), visited)) return true;
+    }
+    return false;
   }
 
   /**
