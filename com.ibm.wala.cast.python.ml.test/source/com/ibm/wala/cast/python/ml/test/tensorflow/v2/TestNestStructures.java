@@ -1,10 +1,6 @@
 package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
 
-import static java.util.Arrays.asList;
-
 import com.ibm.wala.cast.python.ml.types.TensorType;
-import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
-import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
 import com.ibm.wala.util.CancelException;
 import java.io.IOException;
@@ -22,9 +18,6 @@ import org.junit.Test;
 public class TestNestStructures extends AbstractTensorTest {
 
   private static final String FILE = "tf2_test_nest_structures.py";
-
-  private static final TensorType TENSOR_UNRESOLVED_3_FLOAT32 =
-      new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(3)));
 
   private static final TensorType TENSOR_1_2_3_FLOAT32 = TensorType.of(FLOAT_32, 1, 2, 3);
 
