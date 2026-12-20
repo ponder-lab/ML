@@ -1,5 +1,6 @@
 package com.ibm.wala.cast.python.ml.client;
 
+import com.ibm.wala.cast.python.ml.types.TensorType.Layout;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.PointsToSetVariable;
 import java.util.Locale;
@@ -38,8 +39,8 @@ public class SparseEye extends EyeBase {
   }
 
   @Override
-  protected boolean producesSparseTensor() {
-    return true;
+  protected Layout producedLayout() {
+    return Layout.SPARSE;
   }
 
   @Override

@@ -19,6 +19,7 @@ import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.cast.python.ml.types.TensorType.CompoundDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
 import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
+import com.ibm.wala.cast.python.ml.types.TensorType.Layout;
 import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.SymbolicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
@@ -841,6 +842,8 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
    *     negative counting from the last; unused where {@code agreeing} is {@code null}.
    * @param agreeingDType Whether the agreeing operands also have the result's dtype; unused where
    *     {@code agreeing} is {@code null}.
+   * @param droppedLayouts The layouts of the operand members the feed drops (<a
+   *     href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>).
    */
   public record FeedPlan(
       TensorGenerator.TypeFeedKind kind,
@@ -853,7 +856,29 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
       Set<TensorShapeUtil.MatMulReading> matmulReadings,
       List<PointsToSetVariable> agreeing,
       int agreementAxis,
-      boolean agreeingDType) {
+      boolean agreeingDType,
+      Set<Layout> droppedLayouts) {
+
+    /**
+     * The operand members the feed composes: those of a layout it does not drop (<a
+     * href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>).
+     *
+     * @param operand An operand variable.
+     * @return {@code operand} itself when the feed drops no member of it, and otherwise a variable
+     *     holding its other members and its origins.
+     */
+    TensorVariable fedOperand(TensorVariable operand) {
+      if (this.droppedLayouts.isEmpty()
+          || operand.state == null
+          || operand.state.stream().noneMatch(t -> this.droppedLayouts.contains(t.layout())))
+        return operand;
+      TensorVariable fed = new TensorVariable();
+      fed.state = HashSetFactory.make();
+      for (TensorType t : operand.state)
+        if (!this.droppedLayouts.contains(t.layout())) fed.state.add(t);
+      fed.origins = operand.origins;
+      return fed;
+    }
 
     /**
      * Whether {@link FeedMode#AXIS_FILL} refines a seed member: one with a known rank and an axis
@@ -1452,6 +1477,10 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
             public byte evaluate(TensorVariable lhs, TensorVariable rhs) {
               if (lhs == null || rhs == null || rhs.state == null || rhs.state.isEmpty())
                 return NOT_CHANGED;
+              // The members of a layout the operation refuses compose nothing (wala/ML#1418).
+              rhs = this.plan.fedOperand(rhs);
+
+              if (rhs.state.isEmpty()) return NOT_CHANGED;
               boolean changed = false;
               if (lhs.state == null) lhs.state = HashSetFactory.make();
               switch (this.plan.mode()) {

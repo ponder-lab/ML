@@ -2,6 +2,7 @@ package com.ibm.wala.cast.python.ml.client;
 
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
 import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
+import com.ibm.wala.cast.python.ml.types.TensorType.Layout;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.PointsToSetVariable;
 import com.ibm.wala.ipa.callgraph.propagation.PropagationCallGraphBuilder;
@@ -29,8 +30,8 @@ import java.util.Set;
 public class VarLenFeature extends TensorTypeAllocator {
 
   @Override
-  protected boolean producesSparseTensor() {
-    return true;
+  protected Layout producedLayout() {
+    return Layout.SPARSE;
   }
 
   protected enum Parameters {

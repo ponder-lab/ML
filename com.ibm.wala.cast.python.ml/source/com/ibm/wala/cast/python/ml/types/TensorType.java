@@ -538,8 +538,18 @@ public class TensorType implements Iterable<Dimension<?>> {
    * href="https://github.com/wala/ML/issues/588">wala/ML#588</a>.
    */
   public enum Layout {
+    /** A dense tensor. */
     DENSE,
-    SPARSE
+
+    /** A {@code tf.SparseTensor}. */
+    SPARSE,
+
+    /**
+     * A {@code tf_sparse} {@code SparseMatrix}: sparse, as {@link #SPARSE} is, but not a tensor, so
+     * that TensorFlow operations that convert their input to a tensor refuse it where they accept a
+     * {@code tf.SparseTensor} (<a href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>).
+     */
+    SPARSE_MATRIX
   }
 
   /**
@@ -583,19 +593,22 @@ public class TensorType implements Iterable<Dimension<?>> {
 
   /**
    * Creates a {@link TensorType} of the given storage layout: a dense {@link TensorType} for {@link
-   * Layout#DENSE} and a {@link SparseTensorType} for {@link Layout#SPARSE}. Centralizes the
-   * layout-to-concrete-class mapping so call sites need not branch on the concrete type.
+   * Layout#DENSE}, a {@link SparseTensorType} for {@link Layout#SPARSE} and a {@link
+   * SparseMatrixType} for {@link Layout#SPARSE_MATRIX}. Centralizes the layout-to-concrete-class
+   * mapping so call sites need not branch on the concrete type.
    *
    * @param dtype The tensor element type. Must not be null.
    * @param dims The dimensions; may be null to indicate unknown rank (⊤ shape).
    * @param layout The storage layout. Must not be null.
-   * @return A dense {@link TensorType} or a {@link SparseTensorType}, per {@code layout}.
+   * @return A dense {@link TensorType}, a {@link SparseTensorType} or a {@link SparseMatrixType},
+   *     per {@code layout}.
    */
   public static TensorType of(DType dtype, List<Dimension<?>> dims, Layout layout) {
     Objects.requireNonNull(layout, TensorType.class.getSimpleName() + " layout must not be null");
     return switch (layout) {
       case DENSE -> new TensorType(dtype, dims);
       case SPARSE -> new SparseTensorType(dtype, dims);
+      case SPARSE_MATRIX -> new SparseMatrixType(dtype, dims);
     };
   }
 
@@ -634,31 +647,59 @@ public class TensorType implements Iterable<Dimension<?>> {
    * The storage layout of this tensor: the polymorphic source of truth for sparseness. Overridden
    * by {@link SparseTensorType}; the base {@code TensorType} is always {@link Layout#DENSE}.
    *
-   * @return {@link Layout#DENSE} for a dense tensor, {@link Layout#SPARSE} for a sparse one.
+   * @return {@link Layout#DENSE} for a dense tensor, {@link Layout#SPARSE} for a sparse one, and
+   *     {@link Layout#SPARSE_MATRIX} for a {@code tf_sparse} matrix.
    */
   public Layout layout() {
     return Layout.DENSE;
   }
 
   /**
-   * Convenience predicate derived from {@link #layout()}.
+   * Convenience predicate derived from {@link #layout()}: whether the value is stored sparsely, of
+   * either sparse layout.
    *
-   * @return {@code true} if this is a sparse tensor ({@link Layout#SPARSE}), {@code false} if
-   *     dense.
+   * @return {@code true} if this is sparse ({@link Layout#SPARSE} or {@link Layout#SPARSE_MATRIX}),
+   *     {@code false} if dense.
    */
   public final boolean isSparse() {
-    return this.layout() == Layout.SPARSE;
+    return this.layout() != Layout.DENSE;
   }
 
   /**
    * Returns a sparse view of this type: the same dtype and dims, as a {@link SparseTensorType}.
-   * Returns {@code this} when already sparse.
+   * Returns {@code this} when already sparse, of either sparse layout.
    *
    * @return A {@link SparseTensorType} with this type's dtype and dims, or {@code this} if already
    *     sparse.
    */
   public TensorType asSparse() {
     return this.isSparse() ? this : of(this.dtype, this.dims, Layout.SPARSE);
+  }
+
+  /**
+   * Returns a {@code tf_sparse} matrix view of this type: the same dtype and dims, as a {@link
+   * SparseMatrixType}. Returns {@code this} when already one.
+   *
+   * @return A {@link SparseMatrixType} with this type's dtype and dims, or {@code this} if already
+   *     one.
+   */
+  public TensorType asSparseMatrix() {
+    return this.layout() == Layout.SPARSE_MATRIX
+        ? this
+        : of(this.dtype, this.dims, Layout.SPARSE_MATRIX);
+  }
+
+  /**
+   * The suffix the string forms give this type's layout.
+   *
+   * @return Empty for a dense type, and the sparse layout's name otherwise.
+   */
+  private String layoutSuffix() {
+    return switch (this.layout()) {
+      case DENSE -> "";
+      case SPARSE -> " (sparse)";
+      case SPARSE_MATRIX -> " (sparse matrix)";
+    };
   }
 
   String toFormattedString(Format fmt) {
@@ -705,12 +746,7 @@ public class TensorType implements Iterable<Dimension<?>> {
       dimString = getDims().stream().map(Dimension::toMDString).collect(Collectors.joining(" ; "));
     }
 
-    return "[ "
-        + dimString
-        + " **of** _"
-        + getCellType()
-        + "_ ]"
-        + (this.isSparse() ? " (sparse)" : "");
+    return "[ " + dimString + " **of** _" + getCellType() + "_ ]" + this.layoutSuffix();
   }
 
   public String toCString(boolean useMarkdown) {
@@ -732,7 +768,7 @@ public class TensorType implements Iterable<Dimension<?>> {
       ctypeString = getCellType();
     }
 
-    return ctypeString + dimString + (this.isSparse() ? " (sparse)" : "");
+    return ctypeString + dimString + this.layoutSuffix();
   }
 
   @Override
@@ -741,7 +777,7 @@ public class TensorType implements Iterable<Dimension<?>> {
         + (getDims() == null ? "?" : getDims().toString())
         + " of "
         + getCellType()
-        + (this.isSparse() ? " (sparse)" : "")
+        + this.layoutSuffix()
         + "}";
   }
 

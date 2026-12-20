@@ -9,7 +9,8 @@ import java.util.List;
  * to the dense shape, so it is modeled as this subtype rather than a {@link Dimension}; the dense
  * shape lives in {@link #getDims()} unchanged. {@link #layout()} reports {@link Layout#SPARSE} so a
  * consumer can emit the appropriate sparse spec. See <a
- * href="https://github.com/wala/ML/issues/588">wala/ML#588</a>.
+ * href="https://github.com/wala/ML/issues/588">wala/ML#588</a>. Its subtype {@link
+ * SparseMatrixType} is a {@code tf_sparse} {@code SparseMatrix}.
  *
  * @author <a href="mailto:khatchad@hunter.cuny.edu">Raffi Khatchadourian</a>
  */

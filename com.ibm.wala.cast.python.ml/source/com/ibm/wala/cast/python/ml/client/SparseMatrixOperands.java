@@ -57,10 +57,10 @@ final class SparseMatrixOperands {
   }
 
   /**
-   * The types an operator's result has, given whether it is sparse.
+   * The types an operator's result has, given whether it is a {@code tf_sparse} matrix.
    *
    * @param types The result's types, as a dense operation computes them, or {@code null} for ⊤.
-   * @param sparse Whether the result is sparse: {@link Share#ALL} when it always is, {@link
+   * @param sparse Whether the result is a matrix: {@link Share#ALL} when it always is, {@link
    *     Share#SOME} when it may be either, and {@link Share#NONE} when it never is.
    * @return The types with the layout the result has.
    */
@@ -68,7 +68,7 @@ final class SparseMatrixOperands {
     if (types == null || sparse == Share.NONE) return types;
     Set<TensorType> ret = HashSetFactory.make();
     if (sparse == Share.SOME) ret.addAll(types);
-    for (TensorType type : types) ret.add(type.asSparse());
+    for (TensorType type : types) ret.add(type.asSparseMatrix());
     return ret;
   }
 }
