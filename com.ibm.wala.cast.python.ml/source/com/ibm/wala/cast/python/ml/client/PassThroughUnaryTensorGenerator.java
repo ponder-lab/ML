@@ -346,11 +346,14 @@ public abstract class PassThroughUnaryTensorGenerator extends TensorGenerator {
       OrdinalSet<InstanceKey> accepted = this.acceptedInputs(builder, pts);
       if (accepted != pts) {
         // An input the operation refuses yields no result, so the result is made of the others
-        // alone, and of none when every input is refused; the caller walk, which reads every
-        // input, would add the refused ones back.
+        // alone, and of none when every input is refused. The caller walk reads every input, so it
+        // would add the refused ones back: when the others resolve to no member, the result is
+        // unknown instead.
         if (accepted.isEmpty()) return ShapeResult.bottom();
         fromValue = this.getShapeResultOfValue(builder, accepted, true);
+
         if (!fromValue.members().isEmpty()) return fromValue;
+        return ShapeResult.unknown();
       } else {
         // Exact mode (wala/ML#716): the generator asserts an output shape computed from "the"
         // input shape, so a partial union here would overclaim.
@@ -473,12 +476,8 @@ public abstract class PassThroughUnaryTensorGenerator extends TensorGenerator {
       // The shape read's twin (wala/ML#961): a None-only input yields no tensor on this axis too,
       // so the two axes agree on ⊥.
       if (inputRaisesOnNone() && allNullConstants(pts)) return Collections.emptySet();
-      OrdinalSet<InstanceKey> accepted = this.acceptedInputs(builder, pts);
-      // The shape read's twin: every input refused, no tensor.
-      if (accepted.isEmpty()) return Collections.emptySet();
-      Set<DType> dtypes = this.getDTypesOfValue(builder, accepted);
+      Set<DType> dtypes = this.getDTypesOfValue(builder, pts);
       if (dtypes != null && !dtypes.isEmpty()) return dtypes;
-      if (accepted != pts) return dtypes;
     }
     return this.getArgumentDTypesViaCallers(builder, paramPos, paramName);
   }
