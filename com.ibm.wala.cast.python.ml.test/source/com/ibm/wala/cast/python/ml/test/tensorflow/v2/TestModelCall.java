@@ -1679,9 +1679,8 @@ public class TestModelCall extends AbstractTensorTest {
 
   /**
    * The weight of {@link #testAddWeightKernelModelBuild()} as {@code @}'s right operand: the
-   * product is float32. The shape is unknown because the front end translates {@code @} as an
-   * elementwise multiply, whose broadcast of {@code (5, 4)} against {@code (4, 2)} has no shape;
-   * the dtype is the subject here. See <a
+   * product of the {@code (5, 4)} float32 input is {@code (5, 2)} float32, since {@code @}
+   * multiplies matrices (<a href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>). See <a
    * href="https://github.com/wala/ML/issues/938">wala/ML#938</a>.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
@@ -1692,12 +1691,7 @@ public class TestModelCall extends AbstractTensorTest {
   @Test
   public void testAddWeightKernelModelBuildAt()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    test(
-        "tf2_test_add_weight_kernel.py",
-        "at_build",
-        1,
-        1,
-        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+    test("tf2_test_add_weight_kernel.py", "at_build", 1, 1, Map.of(2, Set.of(TENSOR_5_2_FLOAT32)));
   }
 
   /**
@@ -1721,10 +1715,10 @@ public class TestModelCall extends AbstractTensorTest {
   }
 
   /**
-   * The weight of {@link #testAddWeightKernelModelInit()} as {@code @}'s right operand. The shape
-   * is unknown because the front end translates {@code @} as an elementwise multiply, whose
-   * broadcast of {@code (5, 4)} against {@code (4, 2)} has no shape; the dtype is the subject here.
-   * See <a href="https://github.com/wala/ML/issues/938">wala/ML#938</a>.
+   * The weight of {@link #testAddWeightKernelModelInit()} as {@code @}'s right operand. The product
+   * of the {@code (5, 4)} input is {@code (5, 2)}, since {@code @} multiplies matrices (<a
+   * href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>). See <a
+   * href="https://github.com/wala/ML/issues/938">wala/ML#938</a>.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -1734,12 +1728,7 @@ public class TestModelCall extends AbstractTensorTest {
   @Test
   public void testAddWeightKernelModelInitAt()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    test(
-        "tf2_test_add_weight_kernel.py",
-        "at_init",
-        1,
-        1,
-        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+    test("tf2_test_add_weight_kernel.py", "at_init", 1, 1, Map.of(2, Set.of(TENSOR_5_2_FLOAT32)));
   }
 
   /**
@@ -1785,9 +1774,9 @@ public class TestModelCall extends AbstractTensorTest {
 
   /**
    * The weight of {@link #testAddWeightKernelModelFloat64()} as {@code @}'s right operand, against
-   * a float64 left operand. The shape is unknown because the front end translates {@code @} as an
-   * elementwise multiply, whose broadcast of {@code (5, 4)} against {@code (4, 2)} has no shape;
-   * the dtype is the subject here. See <a
+   * a float64 left operand. The product of the {@code (5, 4)} input is {@code (5, 2)}, since
+   * {@code @} multiplies matrices (<a
+   * href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>). See <a
    * href="https://github.com/wala/ML/issues/938">wala/ML#938</a>.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
@@ -1799,11 +1788,7 @@ public class TestModelCall extends AbstractTensorTest {
   public void testAddWeightKernelModelFloat64At()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
     test(
-        "tf2_test_add_weight_kernel.py",
-        "at_float64",
-        1,
-        1,
-        Map.of(2, Set.of(new TensorType(FLOAT_64, null))));
+        "tf2_test_add_weight_kernel.py", "at_float64", 1, 1, Map.of(2, Set.of(TENSOR_5_2_FLOAT64)));
   }
 
   /**
@@ -1829,9 +1814,9 @@ public class TestModelCall extends AbstractTensorTest {
 
   /**
    * The weight of {@link #testAddWeightKernelModelInitializerCall()} as {@code @}'s right operand.
-   * The shape is unknown because the front end translates {@code @} as an elementwise multiply,
-   * whose broadcast of {@code (5, 4)} against {@code (4, 2)} has no shape; the dtype is the subject
-   * here. See <a href="https://github.com/wala/ML/issues/938">wala/ML#938</a>.
+   * The product of the {@code (5, 4)} input is {@code (5, 2)}, since {@code @} multiplies matrices
+   * (<a href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>). See <a
+   * href="https://github.com/wala/ML/issues/938">wala/ML#938</a>.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -1846,7 +1831,7 @@ public class TestModelCall extends AbstractTensorTest {
         "at_initializer_call",
         1,
         1,
-        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+        Map.of(2, Set.of(TENSOR_5_2_FLOAT32)));
   }
 
   /**
@@ -1871,9 +1856,9 @@ public class TestModelCall extends AbstractTensorTest {
 
   /**
    * The weight of {@link #testAddWeightKernelModelNoInitializer()} as {@code @}'s right operand.
-   * The shape is unknown because the front end translates {@code @} as an elementwise multiply,
-   * whose broadcast of {@code (5, 4)} against {@code (4, 2)} has no shape; the dtype is the subject
-   * here. See <a href="https://github.com/wala/ML/issues/938">wala/ML#938</a>.
+   * The product of the {@code (5, 4)} input is {@code (5, 2)}, since {@code @} multiplies matrices
+   * (<a href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>). See <a
+   * href="https://github.com/wala/ML/issues/938">wala/ML#938</a>.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -1888,7 +1873,7 @@ public class TestModelCall extends AbstractTensorTest {
         "at_no_initializer",
         1,
         1,
-        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+        Map.of(2, Set.of(TENSOR_5_2_FLOAT32)));
   }
 
   /**
@@ -1913,9 +1898,9 @@ public class TestModelCall extends AbstractTensorTest {
 
   /**
    * The weight of {@link #testAddWeightKernelModelKeywordName()} as {@code @}'s right operand. The
-   * shape is unknown because the front end translates {@code @} as an elementwise multiply, whose
-   * broadcast of {@code (5, 4)} against {@code (4, 2)} has no shape; the dtype is the subject here.
-   * See <a href="https://github.com/wala/ML/issues/938">wala/ML#938</a>.
+   * product of the {@code (5, 4)} input is {@code (5, 2)}, since {@code @} multiplies matrices (<a
+   * href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>). See <a
+   * href="https://github.com/wala/ML/issues/938">wala/ML#938</a>.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -1930,7 +1915,7 @@ public class TestModelCall extends AbstractTensorTest {
         "at_keyword_name",
         1,
         1,
-        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+        Map.of(2, Set.of(TENSOR_5_2_FLOAT32)));
   }
 
   /**
@@ -1955,9 +1940,9 @@ public class TestModelCall extends AbstractTensorTest {
 
   /**
    * The weight of {@link #testAddWeightKernelModelRegularizer()} as {@code @}'s right operand. The
-   * shape is unknown because the front end translates {@code @} as an elementwise multiply, whose
-   * broadcast of {@code (5, 4)} against {@code (4, 2)} has no shape; the dtype is the subject here.
-   * See <a href="https://github.com/wala/ML/issues/938">wala/ML#938</a>.
+   * product of the {@code (5, 4)} input is {@code (5, 2)}, since {@code @} multiplies matrices (<a
+   * href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>). See <a
+   * href="https://github.com/wala/ML/issues/938">wala/ML#938</a>.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -1972,7 +1957,7 @@ public class TestModelCall extends AbstractTensorTest {
         "at_regularizer",
         1,
         1,
-        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+        Map.of(2, Set.of(TENSOR_5_2_FLOAT32)));
   }
 
   /**
@@ -1996,10 +1981,10 @@ public class TestModelCall extends AbstractTensorTest {
   }
 
   /**
-   * The weight of {@link #testAddWeightKernelModelNested()} as {@code @}'s right operand. The shape
-   * is unknown because the front end translates {@code @} as an elementwise multiply, whose
-   * broadcast of {@code (5, 4)} against {@code (4, 2)} has no shape; the dtype is the subject here.
-   * See <a href="https://github.com/wala/ML/issues/938">wala/ML#938</a>.
+   * The weight of {@link #testAddWeightKernelModelNested()} as {@code @}'s right operand. The
+   * product of the {@code (5, 4)} input is {@code (5, 2)}, since {@code @} multiplies matrices (<a
+   * href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>). See <a
+   * href="https://github.com/wala/ML/issues/938">wala/ML#938</a>.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -2009,12 +1994,7 @@ public class TestModelCall extends AbstractTensorTest {
   @Test
   public void testAddWeightKernelModelNestedAt()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    test(
-        "tf2_test_add_weight_kernel.py",
-        "at_nested",
-        1,
-        1,
-        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+    test("tf2_test_add_weight_kernel.py", "at_nested", 1, 1, Map.of(2, Set.of(TENSOR_5_2_FLOAT32)));
   }
 
   /**

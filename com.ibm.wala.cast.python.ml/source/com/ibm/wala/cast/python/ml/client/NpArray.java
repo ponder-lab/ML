@@ -43,6 +43,7 @@ import com.ibm.wala.util.collections.HashSetFactory;
 import com.ibm.wala.util.collections.Pair;
 import com.ibm.wala.util.intset.OrdinalSet;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -159,6 +160,21 @@ public class NpArray extends TensorGenerator {
     LOGGER.fine(
         () -> "NpArray.getDefaultShapes: source=" + describe(source) + ", sourceVn=" + sourceVn);
     if (sourceVn > 0) {
+      // A matrix the argument may be makes no array of its shape (wala/ML#1418), so the array's
+      // shapes are the other objects' alone, and there is no array of numbers when it is only one.
+      OrdinalSet<InstanceKey> objects = this.sourceObjects(builder);
+
+      if (objects != null && !objects.isEmpty()) {
+        OrdinalSet<InstanceKey> kept = withoutSparseMatrices(builder, objects);
+
+        if (kept.isEmpty()) return ShapeResult.bottom();
+
+        if (kept != objects) {
+          ShapeResult read = this.getShapeResultOfValue(builder, kept, false);
+
+          if (!read.members().isEmpty()) return read;
+        }
+      }
       try {
         // The default-mode read: a partial's members are its resolvable subset (wala/ML#716).
         ShapeResult read = this.getSequenceShapeResult(builder, getNode(), sourceVn, false);
@@ -544,8 +560,29 @@ public class NpArray extends TensorGenerator {
         && name.equals(((AstLexicalRead) def).getAccess(0).getName().fst);
   }
 
+  /**
+   * The objects the array's argument may be, read from its points-to set in this node.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @return The objects, or {@code null} when the argument is not located.
+   */
+  private OrdinalSet<InstanceKey> sourceObjects(PropagationCallGraphBuilder builder) {
+    int sourceVn = getArgumentValueNumber(0);
+
+    if (sourceVn <= 0) return null;
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    return excludeClientOnlyKeys(
+        pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(getNode(), sourceVn)));
+  }
+
   @Override
   protected Set<DType> getDefaultDTypes(PropagationCallGraphBuilder builder) {
+    // No array of numbers either when the argument is only a matrix, as on the shape axis.
+    OrdinalSet<InstanceKey> objects = this.sourceObjects(builder);
+
+    if (objects != null && !objects.isEmpty() && withoutSparseMatrices(builder, objects).isEmpty())
+      return Collections.emptySet();
+
     // The explicit `dtype` argument is a token (`np.int32`, the builtin `int`), not a value whose
     // dtype the value walk could compute (that walk deliberately ignores `DType` allocations), so
     // it resolves through the dtype-argument token resolver, with the argument located by the

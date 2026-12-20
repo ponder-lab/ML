@@ -262,7 +262,13 @@ final class IsInstanceOracle {
     if (!type.equals(TensorFlowTypes.TENSOR_TYPE) || opName == null) return Truth.BOTH;
     CGNode op = ((AllocationSiteInNode) object).getNode();
     if (DENSE_OPS.contains(opName)) return Truth.FALSE;
-    if (!CAST_OP.equals(opName) || depth >= MAX_DEPTH) return Truth.BOTH;
+    if (!CAST_OP.equals(opName)) return Truth.BOTH;
+
+    // A cast converts its input to a tensor, which a `SparseMatrix` refuses, so a cast never makes
+    // one, whatever its input (wala/ML#1418).
+    if (instanceType.equals(TfSparseTypes.SPARSE_MATRIX_TYPE)) return Truth.FALSE;
+
+    if (depth >= MAX_DEPTH) return Truth.BOTH;
     if (!casts.add(op)) return Truth.NEITHER;
     Collection<InstanceKey> inputs = reader.read(op, CAST_INPUT);
     if (inputs == null) return Truth.BOTH;

@@ -160,6 +160,11 @@ final class TypeTests {
     Truth truth = Truth.NEITHER;
     int reaching = 0;
     for (InstanceKey object : objects) {
+      // The object a call of a tensor makes stands for no value, since the call raises, so it takes
+      // no arm of the test (wala/ML#1418).
+      if (object instanceof AllocationSiteInNode allocation
+          && DTypeGuards.isCallOfTensor(allocation)) continue;
+
       if (!reaches(builder, node, earlier, object)) continue;
       reaching++;
       Truth member =

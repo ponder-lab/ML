@@ -400,6 +400,10 @@ public abstract class AbstractTensorTest extends TestPythonMLCallGraphShape {
 
   protected static final TensorType TENSOR_2_4_FLOAT32 = TensorType.of(FLOAT_32, 2, 4);
 
+  protected static final TensorType TENSOR_2_4_FLOAT64 = TensorType.of(FLOAT_64, 2, 4);
+
+  protected static final TensorType TENSOR_7_2_5_FLOAT32 = TensorType.of(FLOAT_32, 7, 2, 5);
+
   protected static final TensorType TENSOR_2_6_INT32 = TensorType.of(INT_32, 2, 6);
 
   protected static final TensorType TENSOR_2_1_FLOAT32 = TensorType.of(FLOAT_32, 2, 1);
@@ -527,6 +531,9 @@ public abstract class AbstractTensorTest extends TestPythonMLCallGraphShape {
 
   protected static final TensorType TENSOR_UNRESOLVED_UNRESOLVED_FLOAT32 =
       new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, UnresolvedDim.INSTANCE));
+
+  protected static final TensorType TENSOR_UNRESOLVED_3_FLOAT32 =
+      new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE, new NumericDim(3)));
 
   protected static final TensorType TENSOR_1_UNRESOLVED_UNRESOLVED_FLOAT32 =
       new TensorType(
