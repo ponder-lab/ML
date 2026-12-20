@@ -4483,9 +4483,9 @@
       <class name="attribute" allocatable="true"></class>
     </package>
     <package name="tensorflow/keras/models">
-      <!-- One output of a model's `predict`, a NumPy array of the forward pass's `output` concatenated over the batches of `x`; see `KerasPredictOutput` (wala/ML#1535). -->
+      <!-- One output of a model's `predict`, a NumPy array of the forward pass's `output` concatenated over the batches of `x`, the first `steps` batches of `batch_size` rows where both are given; see `KerasPredictOutput` (wala/ML#1535). -->
       <class name="predict_output" allocatable="true">
-        <method name="do" descriptor="()LRoot;" numArgs="3" paramNames="self output x">
+        <method name="do" descriptor="()LRoot;" numArgs="5" paramNames="self output x batch_size steps">
           <new def="ret" class="Lnumpy/ndarray"/>
           <new def="astype_fn" class="Lnumpy/ndarray/astype"/>
           <putfield class="LRoot" field="astype" fieldType="LRoot" ref="ret" value="astype_fn"/>
@@ -4679,7 +4679,7 @@
           <new def="leaves_op" class="Ltensorflow/nest/leaves"/>
           <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="leaves_op" arg1="pred" numArgs="2" def="pred_leaf"/>
           <new def="to_array" class="Ltensorflow/keras/models/predict_output"/>
-          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="to_array" arg1="pred_leaf" arg2="x" numArgs="3" def="leaf_array"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="to_array" arg1="pred_leaf" arg2="x" arg3="batch_size" arg4="steps" numArgs="5" def="leaf_array"/>
           <new def="rebuild" class="Ltensorflow/nest/rebuild"/>
           <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="rebuild" arg1="pred" arg2="leaf_array" numArgs="3" def="pred_array"/>
           <return value="pred_array"/>
