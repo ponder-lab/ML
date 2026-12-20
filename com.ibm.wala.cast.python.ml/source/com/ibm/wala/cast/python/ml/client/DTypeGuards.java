@@ -534,7 +534,7 @@ final class DTypeGuards {
    * @param allocation The allocation.
    * @return {@code true} iff it is a generic {@code object} the tensor type's {@code do} allocates.
    */
-  private static boolean isCallOfTensor(AllocationSiteInNode allocation) {
+  static boolean isCallOfTensor(AllocationSiteInNode allocation) {
     return allocation.concreteType().getReference().equals(PythonTypes.object)
         && allocation
             .getNode()
