@@ -98,13 +98,21 @@ public class Cast extends PassThroughUnaryTensorGenerator {
    * declaration, a result whose target dtype did not resolve would be written back carrying the
    * INPUT's dtype through the feed channel, reinstating the corruption the default below refuses.
    *
+   * <p>A cast that refuses some object its input may be ({@link #acceptedInputs}) declares no feed
+   * (<a href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>). The feed forwards the
+   * input's whole state, so it would carry a refused matrix's sparse members into the result, and a
+   * layout cannot tell a {@code SparseMatrix}'s members from a {@code tf.SparseTensor}'s, whose
+   * cast is sparse. The cost: when such a cast's own read gives no shape, its result stays of
+   * unknown shape rather than taking the shapes its other inputs feed, including an input typed
+   * only by the dataflow (<a href="https://github.com/wala/ML/issues/796">wala/ML#796</a>).
+   *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
-   * @return The shape-only feed over the input operand, or {@code null} when none is located.
+   * @return The shape-only feed over the input operand, or {@code null} when none is located or the
+   *     cast refuses some input.
    */
   @Override
   protected TypeFeed getTypeFeed(PropagationCallGraphBuilder builder) {
-    // A cast that refuses every input makes nothing, so it forwards no input's shape either.
-    if (this.refusesEveryInput(builder)) return null;
+    if (this.refusal(builder) != Refusal.NONE) return null;
     return this.getTypeFeed(builder, TypeFeedKind.SHAPE_ONLY);
   }
 
@@ -124,18 +132,33 @@ public class Cast extends PassThroughUnaryTensorGenerator {
     return withoutSparseMatrices(builder, inputs);
   }
 
+  /** How many of the objects a cast's input may be the cast refuses ({@link #acceptedInputs}). */
+  private enum Refusal {
+    /** None, or the input is not located. */
+    NONE,
+    /** Some but not all. */
+    SOME,
+    /** Every one, so the cast makes no tensor at all. */
+    EVERY
+  }
+
   /**
-   * Whether this cast refuses every object its input may be ({@link #acceptedInputs}), so that it
-   * makes no tensor at all.
+   * How many of the objects this cast's input may be it refuses, decided by {@link #acceptedInputs}
+   * alone, so that the feed and the dtype read cannot disagree.
    *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
-   * @return {@code true} iff the input may be some object and every one is refused.
+   * @return The refusal.
    */
-  private boolean refusesEveryInput(PropagationCallGraphBuilder builder) {
+  private Refusal refusal(PropagationCallGraphBuilder builder) {
     OrdinalSet<InstanceKey> inputs =
         this.getArgumentPointsToSet(
             builder, this.getInputParameterPosition(), this.getInputParameterName());
-    return inputs != null && !inputs.isEmpty() && this.acceptedInputs(builder, inputs).isEmpty();
+
+    if (inputs == null || inputs.isEmpty()) return Refusal.NONE;
+    OrdinalSet<InstanceKey> accepted = this.acceptedInputs(builder, inputs);
+
+    if (accepted == inputs) return Refusal.NONE;
+    return accepted.isEmpty() ? Refusal.EVERY : Refusal.SOME;
   }
 
   /**
@@ -158,7 +181,7 @@ public class Cast extends PassThroughUnaryTensorGenerator {
   @Override
   protected Set<DType> getDefaultDTypes(PropagationCallGraphBuilder builder) {
     // No tensor on this axis either when every input is refused, as on the shape axis.
-    if (this.refusesEveryInput(builder)) return Collections.emptySet();
+    if (this.refusal(builder) == Refusal.EVERY) return Collections.emptySet();
     Set<DType> viaAttribute =
         this.getDTypeFromDTypeAttributeArgument(
             builder, this.getDTypeParameterPosition(), this.getDTypeParameterName());
