@@ -163,8 +163,10 @@ public class NpArray extends TensorGenerator {
       // A matrix the argument may be makes no array of its shape (wala/ML#1418), so the array's
       // shapes are the other objects' alone, and there is no array of numbers when it is only one.
       OrdinalSet<InstanceKey> objects = this.sourceObjects(builder);
+
       if (objects != null && !objects.isEmpty()) {
         OrdinalSet<InstanceKey> kept = withoutSparseMatrices(builder, objects);
+
         if (kept.isEmpty()) return ShapeResult.bottom();
 
         if (kept != objects) {
@@ -565,6 +567,7 @@ public class NpArray extends TensorGenerator {
    */
   private OrdinalSet<InstanceKey> sourceObjects(PropagationCallGraphBuilder builder) {
     int sourceVn = getArgumentValueNumber(0);
+
     if (sourceVn <= 0) return null;
     PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
     return excludeClientOnlyKeys(
@@ -575,6 +578,7 @@ public class NpArray extends TensorGenerator {
   protected Set<DType> getDefaultDTypes(PropagationCallGraphBuilder builder) {
     // No array of numbers either when the argument is only a matrix, as on the shape axis.
     OrdinalSet<InstanceKey> objects = this.sourceObjects(builder);
+
     if (objects != null && !objects.isEmpty() && withoutSparseMatrices(builder, objects).isEmpty())
       return Collections.emptySet();
 

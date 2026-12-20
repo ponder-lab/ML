@@ -6376,11 +6376,14 @@ public abstract class TensorGenerator implements Cloneable {
       Set<Pair<CGNode, Integer>> visited) {
     UnseenWriteTargets targets =
         UNSEEN_WRITES.computeIfAbsent(builder, TensorGenerator::newUnseenWriteTargets);
+
     if (targets
         .byField()
         .computeIfAbsent(field, f -> unseenWriteTargets(builder, f))
         .contains(object)) return true;
+
     if (!targets.throughNonConstantMember().contains(object)) return false;
+
     if (GUARD_CHECK_DURING_BUILD.get()) return true;
     PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
     Set<InstanceKey> taken = HashSetFactory.make();
@@ -6392,10 +6395,13 @@ public abstract class TensorGenerator implements Cloneable {
           reaches = true;
           break;
         }
+
       if (!reaches) continue;
+
       if (holdsNoObject(pa, write.node(), write.value())) return true;
       for (InstanceKey stored : pointsToSet(pa, write.node(), write.value()))
         if (!taken.contains(stored)) return true;
+
       if (mayTakeUnseenValue(builder, write.node(), write.value(), visited)) return true;
     }
     return false;
@@ -9502,6 +9508,7 @@ public abstract class TensorGenerator implements Cloneable {
       if (TfSparseTypes.SPARSE_MATRIX_TYPE.equals(object.concreteType().getReference()))
         dropped = true;
       else kept.add(object);
+
     if (!dropped) return objects;
     return OrdinalSet.toOrdinalSet(kept, builder.getPointerAnalysis().getInstanceKeyMapping());
   }
