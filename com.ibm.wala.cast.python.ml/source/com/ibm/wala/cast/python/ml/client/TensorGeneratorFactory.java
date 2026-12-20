@@ -1251,12 +1251,12 @@ public class TensorGeneratorFactory {
       PointerKey pk = current.getPointerKey();
       LOGGER.fine(() -> "findCreator visiting: " + describe(current));
 
-      if (pk instanceof ReturnValueKey) {
+      if (pk instanceof ReturnValueKey && !isStructureRebuild(current, builder)) {
         LOGGER.fine(() -> "findCreator found ReturnValueKey: " + describe(pk));
         return current;
       }
 
-      if (pk instanceof LocalPointerKey) {
+      if (pk instanceof LocalPointerKey && !isStructureRebuild(current, builder)) {
         LocalPointerKey lpk = (LocalPointerKey) pk;
         SSAInstruction def = lpk.getNode().getDU().getDef(lpk.getValueNumber());
         // A binary-op-defined value is a creator too: the factory dispatches it to the elementwise
@@ -1548,6 +1548,47 @@ public class TensorGeneratorFactory {
   }
 
   /**
+   * Whether a variable is the result of a structure rebuild call ({@link
+   * TensorFlowTypes#NEST_REBUILD}), or the return value of the rebuild's summary, at neither of
+   * which a walk back from a value stops. Where the rebuilt structure is a leaf, the call graph
+   * builder fills the result with the call's later arguments through assignment edges, while the
+   * summary's body returns a field nothing writes (wala/ML#1280). A walk that stopped at the call
+   * would read the summary's return and find no creator, so it continues along those edges to the
+   * values that take the leaf's place, such as the arrays a Keras model's {@code predict} returns
+   * (wala/ML#1535). Where the structure is a list, a tuple, a dict or a namedtuple, the result
+   * holds a copy of it and no assignment edge reaches it, so the walk finds no creator there, as
+   * before.
+   *
+   * @param variable The variable.
+   * @param builder The {@link PropagationCallGraphBuilder} for the current analysis.
+   * @return {@code true} iff the variable is a rebuild call's result or its summary's return value.
+   */
+  private static boolean isStructureRebuild(
+      PointsToSetVariable variable, PropagationCallGraphBuilder builder) {
+    PointerKey pk = variable.getPointerKey();
+    if (pk instanceof ReturnValueKey ret) return isStructureRebuild(ret.getNode());
+    if (!(pk instanceof LocalPointerKey lpk)) return false;
+
+    CGNode node = lpk.getNode();
+    if (!(node.getDU().getDef(lpk.getValueNumber()) instanceof SSAAbstractInvokeInstruction call))
+      return false;
+
+    Set<CGNode> targets = builder.getCallGraph().getPossibleTargets(node, call.getCallSite());
+    return !targets.isEmpty()
+        && targets.stream().allMatch(TensorGeneratorFactory::isStructureRebuild);
+  }
+
+  /**
+   * Whether a node is the structure rebuild summary's ({@link TensorFlowTypes#NEST_REBUILD}).
+   *
+   * @param node The node.
+   * @return {@code true} iff the node's method is declared by the rebuild class.
+   */
+  private static boolean isStructureRebuild(CGNode node) {
+    return node.getMethod().getDeclaringClass().getReference().equals(TensorFlowTypes.NEST_REBUILD);
+  }
+
+  /**
    * Decides whether {@link #findCreator} stops at a variable: a return value, or a local defined by
    * an invoke, an iteration, a property read, a binary operation or a {@linkplain
    * #packComponentRead component read} of the data a Keras step is given.
@@ -1558,6 +1599,7 @@ public class TensorGeneratorFactory {
    */
   private static boolean isCreator(
       PointsToSetVariable variable, PropagationCallGraphBuilder builder) {
+    if (isStructureRebuild(variable, builder)) return false;
     PointerKey pk = variable.getPointerKey();
     if (pk instanceof ReturnValueKey) return true;
     if (!(pk instanceof LocalPointerKey)) return false;

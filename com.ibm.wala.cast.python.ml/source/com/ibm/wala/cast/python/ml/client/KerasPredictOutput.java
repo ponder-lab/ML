@@ -3,6 +3,7 @@ package com.ibm.wala.cast.python.ml.client;
 import static com.ibm.wala.cast.python.types.PythonTypes.dict;
 import static com.ibm.wala.cast.python.types.PythonTypes.list;
 import static com.ibm.wala.cast.python.types.PythonTypes.tuple;
+import static com.ibm.wala.cast.python.util.Util.getAllocationSiteInNode;
 
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
@@ -11,6 +12,7 @@ import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
 import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import com.ibm.wala.ipa.callgraph.CGNode;
+import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointsToSetVariable;
 import com.ibm.wala.ipa.callgraph.propagation.PropagationCallGraphBuilder;
@@ -120,6 +122,104 @@ public class KerasPredictOutput extends TensorGenerator {
     ShapeResult ret = new ShapeResult(members, outputShapes.hasUnknown());
     LOGGER.fine(
         () -> "KerasPredictOutput.getDefaultShapeResult: " + this.getNode() + " -> " + ret + ".");
+    return ret;
+  }
+
+  /**
+   * The model calls whose results the forward pass's output may be, each with its output displays,
+   * when every one is a functional model's call whose outputs are a list or a tuple display
+   * (wala/ML#1157). Such a call returns a list of the outputs, which its result stands in for as
+   * one tensor, and {@code predict} then returns a list of arrays, one per output.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @return The calls and their displays, or {@code null} when the output may be anything else.
+   */
+  private List<Pair<ModelCall, List<ModelCall.OutputDisplay>>> sequenceOutputs(
+      PropagationCallGraphBuilder builder) {
+    OrdinalSet<InstanceKey> output = this.getArgumentPointsToSet(builder, OUTPUT, "output");
+    if (output == null || output.isEmpty()) return null;
+    List<Pair<ModelCall, List<ModelCall.OutputDisplay>>> ret = new ArrayList<>();
+
+    for (InstanceKey key : output) {
+      AllocationSiteInNode allocation = getAllocationSiteInNode(key);
+      if (allocation == null) return null;
+
+      TensorGenerator generator;
+      try {
+        generator = createManualGenerator(allocation.getNode(), allocation, builder);
+      } catch (IllegalArgumentException e) {
+        return null;
+      }
+      if (!(generator instanceof ModelCall call)) return null;
+
+      List<ModelCall.OutputDisplay> displays = call.getSequenceOutputGenerators(builder);
+      if (displays == null) return null;
+      ret.add(Pair.make(call, displays));
+    }
+    return ret;
+  }
+
+  /**
+   * Whether an element of this array is an array of one of a functional model's outputs rather than
+   * a slice of one array; see {@link #sequenceOutputs}.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @return {@code true} iff the forward pass's output is a list or tuple of outputs.
+   */
+  boolean hasSequenceOutputs(PropagationCallGraphBuilder builder) {
+    return this.sequenceOutputs(builder) != null;
+  }
+
+  /**
+   * The shapes of an element of this array where it is a list of arrays ({@link
+   * #hasSequenceOutputs}): those of the output at the index, or of every output where the index is
+   * not a constant, with {@code x}'s rows, as {@code predict} concatenates the batches of each. A
+   * list of one output is returned as that output's array itself, whose element is a row.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param index The element's constant index, or {@code null} for any element.
+   * @return The shapes, empty when the index is out of range, or {@code null} when an output's
+   *     shapes do not resolve.
+   */
+  Set<List<Dimension<?>>> getOutputElementShapes(
+      PropagationCallGraphBuilder builder, Integer index) {
+    Set<Dimension<?>> rows = this.readRows(builder);
+    Set<List<Dimension<?>>> ret = HashSetFactory.make();
+
+    for (Pair<ModelCall, List<ModelCall.OutputDisplay>> outputs : this.sequenceOutputs(builder))
+      for (ModelCall.OutputDisplay display : outputs.snd) {
+        Set<List<Dimension<?>>> shapes =
+            outputs.fst.getOutputElementShapes(builder, List.of(display), index);
+        if (shapes == null) return null;
+
+        for (List<Dimension<?>> shape : shapes) {
+          if (display.unwrapped() || shape.isEmpty()) {
+            ret.add(shape);
+            continue;
+          }
+
+          for (Dimension<?> row : rows) {
+            List<Dimension<?>> concatenated = new ArrayList<>(shape);
+            concatenated.set(0, row);
+            ret.add(concatenated);
+          }
+        }
+      }
+    return ret;
+  }
+
+  /**
+   * The dtypes of an element of this array where it is a list of arrays ({@link
+   * #hasSequenceOutputs}), as {@link #getOutputElementShapes} gives its shapes.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param index The element's constant index, or {@code null} for any element.
+   * @return The dtypes.
+   */
+  Set<DType> getOutputElementDTypes(PropagationCallGraphBuilder builder, Integer index) {
+    Set<DType> ret = EnumSet.noneOf(DType.class);
+    for (Pair<ModelCall, List<ModelCall.OutputDisplay>> outputs : this.sequenceOutputs(builder))
+      ret.addAll(outputs.fst.getOutputElementDTypes(builder, outputs.snd, index));
     return ret;
   }
 
