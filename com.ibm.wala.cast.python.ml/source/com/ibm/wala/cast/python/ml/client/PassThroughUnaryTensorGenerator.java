@@ -344,6 +344,7 @@ public abstract class PassThroughUnaryTensorGenerator extends TensorGenerator {
       // EMPTY set is no evidence and stays on the ordinary route.
       if (inputRaisesOnNone() && allNullConstants(pts)) return ShapeResult.bottom();
       OrdinalSet<InstanceKey> accepted = this.acceptedInputs(builder, pts);
+
       if (accepted != pts) {
         // An input the operation refuses yields no result, so the result is made of the others
         // alone, and of none when every input is refused. The caller walk reads every input, so it

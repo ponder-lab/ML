@@ -171,6 +171,7 @@ public class NpArray extends TensorGenerator {
 
         if (kept != objects) {
           ShapeResult read = this.getShapeResultOfValue(builder, kept, false);
+
           if (!read.members().isEmpty()) return read;
         }
       }
