@@ -67,14 +67,107 @@ public class TestKerasPredict extends AbstractTensorTest {
 
   /**
    * A model that returns a dict returns, from {@code predict}, a dict of arrays under the same
-   * keys, so a key reads its own output's array.
+   * keys. A rebuilt structure holds every array in every leaf's place, so a key reads every
+   * output's array.
    *
-   * <p>TODO: https://github.com/wala/ML/issues/1536; remove {@code expected = AssertionError.class}
-   * once a rebuilt structure pairs each array with its key.
+   * <p>TODO: https://github.com/wala/ML/issues/1536; the key should read its own output's array,
+   * {@code TENSOR_2_3_FLOAT32} alone.
    */
-  @Test(expected = AssertionError.class)
+  @Test
   public void testPredictDict() throws ClassHierarchyException, CancelException, IOException {
-    test("tf2_test_keras_predict_dict.py", "consume", 1, 1, Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
+    test(
+        "tf2_test_keras_predict_dict.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_FLOAT32, TENSOR_2_5_FLOAT32)));
+  }
+
+  /** {@code predict} given {@code x} by keyword returns an array with the input's rows. */
+  @Test
+  public void testPredictKeyword() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_keras_predict_keyword.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
+  }
+
+  /**
+   * {@code predict} runs the first {@code steps} batches of {@code batch_size} rows only, so its
+   * array has 30 of the input's 100 rows. The call passes {@code x} by position and the others by
+   * keyword.
+   */
+  @Test
+  public void testPredictSteps() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_keras_predict_steps.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 30, 3))));
+  }
+
+  /**
+   * Given {@code steps} but no {@code batch_size}, {@code predict} sizes its batches from the
+   * steps, which then cover every one of the input's 100 rows.
+   */
+  @Test
+  public void testPredictStepsOnly() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_keras_predict_steps_only.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 100, 3))));
+  }
+
+  /**
+   * Given a number of steps no constant holds, {@code predict} returns the input's rows or fewer,
+   * so the rows are the input's or unresolved.
+   */
+  @Test
+  public void testPredictUnreadSteps()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_keras_predict_unread_steps.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 100, 3), TENSOR_UNRESOLVED_3_FLOAT32)));
+  }
+
+  /**
+   * Given an array of rows no constant holds, {@code predict} returns as many rows, so the rows are
+   * unresolved.
+   */
+  @Test
+  public void testPredictUnreadRows() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_keras_predict_unread_rows.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_3_FLOAT32)));
+  }
+
+  /**
+   * Given either an array or a generator of batches, {@code predict} returns the array's rows or as
+   * many as the generator yields. The forward pass over a generator's batches is untyped, so its
+   * array's shape is unknown rather than of unresolved rows.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1538; the generator's array should read {@code
+   * TENSOR_UNRESOLVED_3_FLOAT32}.
+   */
+  @Test
+  public void testPredictMixedInput() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_keras_predict_mixed_input.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 100, 3), TENSOR_UNKNOWN_SHAPE_FLOAT32)));
   }
 
   /** A {@code predict} output is no tensor, so a {@code tf.is_tensor} test of it is false. */
@@ -85,18 +178,13 @@ public class TestKerasPredict extends AbstractTensorTest {
 
   /**
    * A {@code Sequential} model's {@code predict} returns an array of its forward pass's shape and
-   * dtype.
+   * dtype. Its forward pass is untyped, so the array is too, and the sink holds no tensor.
    *
-   * <p>TODO: https://github.com/wala/ML/issues/832; remove {@code expected = AssertionError.class}
-   * once a {@code Sequential} model's forward pass is typed.
+   * <p>TODO: https://github.com/wala/ML/issues/832; the sink should hold {@code
+   * TENSOR_2_3_FLOAT32}.
    */
-  @Test(expected = AssertionError.class)
+  @Test
   public void testSequentialPredict() throws ClassHierarchyException, CancelException, IOException {
-    test(
-        "tf2_test_keras_predict_sequential.py",
-        "consume",
-        1,
-        1,
-        Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
+    test("tf2_test_keras_predict_sequential.py", "consume", 0, 0);
   }
 }
