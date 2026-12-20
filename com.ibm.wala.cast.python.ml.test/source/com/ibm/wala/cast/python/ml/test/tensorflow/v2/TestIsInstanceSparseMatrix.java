@@ -92,4 +92,19 @@ public class TestIsInstanceSparseMatrix extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_3_3_FLOAT32)));
   }
+
+  /**
+   * A cast whose input may be a {@code SparseMatrix} or a tensor of a shape the analysis cannot
+   * read takes no shape from the matrix: its result's shape is unknown, not the matrix's.
+   */
+  @Test
+  public void testCastInputUnknownShape()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_sparse_matrix_cast_unknown.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
 }
