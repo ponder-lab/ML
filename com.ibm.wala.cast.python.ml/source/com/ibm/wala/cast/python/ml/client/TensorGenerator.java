@@ -11802,6 +11802,9 @@ public abstract class TensorGenerator implements Cloneable {
    * @param agreement The operands that agree with the result on every axis but one, whose dataflow
    *     states may then fill the seed's unsized axes (wala/ML#1382), or {@code null} where the
    *     generator declares none.
+   * @param droppedLayouts The layouts of the operand members the feed drops, as the operation
+   *     refuses an input of that layout (<a
+   *     href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>); empty where it drops none.
    */
   public record TypeFeed(
       TypeFeedKind kind,
@@ -11809,7 +11812,8 @@ public abstract class TensorGenerator implements Cloneable {
       ShapeTransform transform,
       DTypeTransform dtypeTransform,
       Set<MatMulReading> matmulReadings,
-      Agreement agreement) {
+      Agreement agreement,
+      Set<Layout> droppedLayouts) {
 
     /**
      * The operands of an operation that agree with its result on every axis but one, as the
@@ -11835,6 +11839,28 @@ public abstract class TensorGenerator implements Cloneable {
       if (matmulReadings != null && kind != TypeFeedKind.MATMUL)
         throw new IllegalArgumentException(
             "Operand flag readings are carried by the MATMUL kind only: " + kind + ".");
+      droppedLayouts = droppedLayouts == null ? Set.of() : Set.copyOf(droppedLayouts);
+    }
+
+    /**
+     * A feed dropping no layout.
+     *
+     * @param kind The composition kind.
+     * @param operands The operand pointer keys, in operand order.
+     * @param transform The shape rule for {@link TypeFeedKind#TRANSFORM}, else {@code null}.
+     * @param dtypeTransform The dtype rule for {@link TypeFeedKind#DTYPE_ONLY}, else {@code null}.
+     * @param matmulReadings The operand flag readings for {@link TypeFeedKind#MATMUL}, else {@code
+     *     null}.
+     * @param agreement The agreeing operands, or {@code null} where the generator declares none.
+     */
+    public TypeFeed(
+        TypeFeedKind kind,
+        List<PointerKey> operands,
+        ShapeTransform transform,
+        DTypeTransform dtypeTransform,
+        Set<MatMulReading> matmulReadings,
+        Agreement agreement) {
+      this(kind, operands, transform, dtypeTransform, matmulReadings, agreement, null);
     }
 
     /**
@@ -11927,7 +11953,28 @@ public abstract class TensorGenerator implements Cloneable {
           this.transform,
           this.dtypeTransform,
           this.matmulReadings,
-          agreement);
+          agreement,
+          this.droppedLayouts);
+    }
+
+    /**
+     * This feed, also dropping the operand members of the given layout (<a
+     * href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>).
+     *
+     * @param layout The layout of the members to drop, as the operation refuses such an input.
+     * @return The feed.
+     */
+    public TypeFeed withoutLayout(Layout layout) {
+      Set<Layout> dropped = EnumSet.of(layout);
+      dropped.addAll(this.droppedLayouts);
+      return new TypeFeed(
+          this.kind,
+          this.operands,
+          this.transform,
+          this.dtypeTransform,
+          this.matmulReadings,
+          this.agreement,
+          dropped);
     }
   }
 
