@@ -22,13 +22,13 @@ public class TestSparseMatrixAlgebra extends AbstractTensorTest {
   /** The sum of two matrices is a matrix. */
   @Test
   public void testSum() throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "consume_sum", 1, 1, Map.of(2, Set.of(TENSOR_3_3_FLOAT32.asSparse())));
+    test(FILE, "consume_sum", 1, 1, Map.of(2, Set.of(TENSOR_3_3_FLOAT32.asSparseMatrix())));
   }
 
   /** The negation of a matrix is a matrix. */
   @Test
   public void testNegated() throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "consume_negated", 1, 1, Map.of(2, Set.of(TENSOR_3_3_FLOAT32.asSparse())));
+    test(FILE, "consume_negated", 1, 1, Map.of(2, Set.of(TENSOR_3_3_FLOAT32.asSparseMatrix())));
   }
 
   /** The product of a matrix and a dense tensor is a dense tensor. */
@@ -67,7 +67,7 @@ public class TestSparseMatrixAlgebra extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(2, Set.of(TENSOR_3_3_FLOAT32.asSparse())));
+        Map.of(2, Set.of(TENSOR_3_3_FLOAT32.asSparseMatrix())));
   }
 
   /** A matrix scaled elementwise is a matrix. */
@@ -78,7 +78,7 @@ public class TestSparseMatrixAlgebra extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(2, Set.of(TENSOR_3_4_FLOAT32.asSparse())));
+        Map.of(2, Set.of(TENSOR_3_4_FLOAT32.asSparseMatrix())));
   }
 
   /** A dense matrix pooled by an assignment matrix, {@code S^T A S}, is dense. */

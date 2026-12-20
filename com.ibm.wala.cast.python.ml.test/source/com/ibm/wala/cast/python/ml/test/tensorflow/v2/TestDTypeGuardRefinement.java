@@ -534,7 +534,9 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
         1,
         1,
         Map.of(
-            2, Set.of(TensorType.of(FLOAT_32, 5, 5).asSparse(), TensorType.of(FLOAT_32, 5, 20))));
+            2,
+            Set.of(
+                TensorType.of(FLOAT_32, 5, 5).asSparseMatrix(), TensorType.of(FLOAT_32, 5, 20))));
   }
 
   /**

@@ -24,7 +24,7 @@ public class TestSparseMatrixTypes extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(2, Set.of(TENSOR_3_4_FLOAT32.asSparse())));
+        Map.of(2, Set.of(TENSOR_3_4_FLOAT32.asSparseMatrix())));
   }
 
   /**
@@ -38,7 +38,7 @@ public class TestSparseMatrixTypes extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_FLOAT32.asSparse())));
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_FLOAT32.asSparseMatrix())));
   }
 
   /** A matrix's transpose has its axes swapped. */
@@ -49,7 +49,7 @@ public class TestSparseMatrixTypes extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(2, Set.of(TENSOR_4_3_FLOAT32.asSparse())));
+        Map.of(2, Set.of(TENSOR_4_3_FLOAT32.asSparseMatrix())));
   }
 
   /** A matrix's dense tensor has its shape. */
@@ -71,7 +71,7 @@ public class TestSparseMatrixTypes extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(2, Set.of(TENSOR_3_4_FLOAT32.asSparse())));
+        Map.of(2, Set.of(TENSOR_3_4_FLOAT32.asSparseMatrix())));
   }
 
   /** An identity matrix is square. */
@@ -82,7 +82,7 @@ public class TestSparseMatrixTypes extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(2, Set.of(TENSOR_3_3_FLOAT32.asSparse())));
+        Map.of(2, Set.of(TENSOR_3_3_FLOAT32.asSparseMatrix())));
   }
 
   /** A diagonal matrix is as wide as its diagonal. */
@@ -93,6 +93,6 @@ public class TestSparseMatrixTypes extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(2, Set.of(TENSOR_3_3_FLOAT32.asSparse())));
+        Map.of(2, Set.of(TENSOR_3_3_FLOAT32.asSparseMatrix())));
   }
 }

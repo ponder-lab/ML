@@ -1,6 +1,7 @@
 package com.ibm.wala.cast.python.ml.client;
 
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
+import com.ibm.wala.cast.python.ml.types.TensorType.Layout;
 import com.ibm.wala.cast.python.ml.types.TfSparseTypes;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.PointsToSetVariable;
@@ -51,7 +52,7 @@ public class TfSparseTranspose extends TfSparseMatrixMethod {
   }
 
   @Override
-  protected boolean producesSparseTensor() {
-    return true;
+  protected Layout producedLayout() {
+    return Layout.SPARSE_MATRIX;
   }
 }

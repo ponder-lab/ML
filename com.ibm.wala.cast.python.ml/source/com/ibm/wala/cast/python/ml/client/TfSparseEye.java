@@ -3,6 +3,7 @@ package com.ibm.wala.cast.python.ml.client;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType.FLOAT32;
 
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
+import com.ibm.wala.cast.python.ml.types.TensorType.Layout;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.PointsToSetVariable;
 import com.ibm.wala.ipa.callgraph.propagation.PropagationCallGraphBuilder;
@@ -31,6 +32,16 @@ public class TfSparseEye extends SparseEye {
    */
   protected TfSparseEye(CGNode node) {
     super(node);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A {@code tf_sparse} matrix, unlike the {@code tf.SparseTensor} {@code tf.sparse.eye} makes.
+   */
+  @Override
+  protected Layout producedLayout() {
+    return Layout.SPARSE_MATRIX;
   }
 
   /**

@@ -1070,7 +1070,7 @@ public abstract class TensorGenerator implements Cloneable {
 
     Set<TensorType> ret = HashSetFactory.make();
 
-    final Layout layout = this.producesSparseTensor() ? Layout.SPARSE : Layout.DENSE;
+    final Layout layout = this.producedLayout();
 
     // Create a tensor type for each resolved shape and dtype combination; an unknown remainder
     // additionally emits null-dims (⊤-shape) types so the dtype information is preserved and a
@@ -1085,16 +1085,17 @@ public abstract class TensorGenerator implements Cloneable {
   }
 
   /**
-   * Whether this generator produces a sparse tensor (a {@code tf.sparse.SparseTensor} / {@code
-   * tf.SparseTensor}), as opposed to a dense one. Sparse generators override this to {@code true};
-   * {@link #getTensorTypes} then emits a sparse {@link TensorType} for every result so a consumer
-   * can distinguish a sparse result from a dense one (<a
-   * href="https://github.com/wala/ML/issues/588">wala/ML#588</a>).
+   * The storage layout of what this generator produces: a dense tensor, a sparse tensor (a {@code
+   * tf.sparse.SparseTensor} / {@code tf.SparseTensor}), or a {@code tf_sparse} {@code
+   * SparseMatrix}. Sparse generators override this; {@link #getTensorTypes} then emits a type of
+   * that layout for every result so a consumer can distinguish a sparse result from a dense one (<a
+   * href="https://github.com/wala/ML/issues/588">wala/ML#588</a>), and a matrix from a sparse
+   * tensor (<a href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>).
    *
-   * @return {@code true} if the produced tensor is sparse; {@code false} (the default) for dense.
+   * @return The produced layout; {@link Layout#DENSE} by default.
    */
-  protected boolean producesSparseTensor() {
-    return false;
+  protected Layout producedLayout() {
+    return Layout.DENSE;
   }
 
   /**
