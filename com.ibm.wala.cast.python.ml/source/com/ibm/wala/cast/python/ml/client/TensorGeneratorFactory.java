@@ -923,6 +923,9 @@ public class TensorGeneratorFactory {
     // The Keras utility `pad_sequences`, which pads in NumPy (wala/ML#1390).
     if (isType(type, TensorFlowTypes.PAD_SEQUENCES_TYPE))
       return anchor.makeGenerator(PadSequences::new, PadSequences::new);
+    // One output of a Keras model's `predict`, a NumPy array (wala/ML#1535).
+    if (isType(type, TensorFlowTypes.KERAS_PREDICT_OUTPUT_TYPE))
+      return anchor.makeGenerator(KerasPredictOutput::new, KerasPredictOutput::new);
     if (isType(type, NumpyTypes.REPEAT.getDeclaringClass()))
       return anchor.makeGenerator(NpRepeat::new, NpRepeat::new);
     if (isType(type, NumpyTypes.DIAG.getDeclaringClass()))

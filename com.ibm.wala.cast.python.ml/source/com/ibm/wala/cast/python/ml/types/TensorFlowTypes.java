@@ -639,6 +639,17 @@ public class TensorFlowTypes extends PythonTypes {
       "tf.keras.preprocessing.image.ImageDataGenerator.flow_from_directory()";
 
   /**
+   * One output of a Keras model's {@code predict}, a NumPy array (<a
+   * href="https://github.com/wala/ML/issues/1535">wala/ML#1535</a>).
+   */
+  public static final TypeReference KERAS_PREDICT_OUTPUT_TYPE =
+      TypeReference.findOrCreate(
+          pythonLoader, TypeName.findOrCreate("Ltensorflow/keras/models/predict_output"));
+
+  /** The signature of {@link #KERAS_PREDICT_OUTPUT_TYPE}. */
+  public static final String KERAS_PREDICT_OUTPUT_SIGNATURE = "tf.keras.Model.predict()";
+
+  /**
    * The Keras utility {@code pad_sequences}, exported as both {@code
    * tf.keras.preprocessing.sequence.pad_sequences} and {@code tf.keras.utils.pad_sequences} (<a
    * href="https://github.com/wala/ML/issues/1390">wala/ML#1390</a>).
@@ -3774,6 +3785,7 @@ public class TensorFlowTypes extends PythonTypes {
           Map.entry(LIST_FILES_DATASET_TYPE, DATASET_LIST_FILES_SIGNATURE),
           Map.entry(IMAGE_DATA_GENERATOR_FLOW_FROM_DIRECTORY_TYPE, FLOW_FROM_DIRECTORY_SIGNATURE),
           Map.entry(PAD_SEQUENCES_TYPE, PAD_SEQUENCES_SIGNATURE),
+          Map.entry(KERAS_PREDICT_OUTPUT_TYPE, KERAS_PREDICT_OUTPUT_SIGNATURE),
           Map.entry(DIRECTORY_ITERATOR_IMAGES_TYPE, FLOW_FROM_DIRECTORY_SIGNATURE),
           Map.entry(DIRECTORY_ITERATOR_LABELS_TYPE, FLOW_FROM_DIRECTORY_SIGNATURE),
           Map.entry(DATASET_FROM_GENERATOR_TYPE, DATASET_FROM_GENERATOR_SIGNATURE),

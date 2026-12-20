@@ -4483,6 +4483,21 @@
       <class name="attribute" allocatable="true"></class>
     </package>
     <package name="tensorflow/keras/models">
+      <!-- One output of a model's `predict`, a NumPy array of the forward pass's `output` concatenated over the batches of `x`; see `KerasPredictOutput` (wala/ML#1535). -->
+      <class name="predict_output" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="3" paramNames="self output x">
+          <new def="ret" class="Lnumpy/ndarray"/>
+          <new def="astype_fn" class="Lnumpy/ndarray/astype"/>
+          <putfield class="LRoot" field="astype" fieldType="LRoot" ref="ret" value="astype_fn"/>
+          <new def="tolist_fn" class="Lnumpy/ndarray/tolist"/>
+          <putfield class="LRoot" field="tolist" fieldType="LRoot" ref="ret" value="tolist_fn"/>
+          <new def="reshape_fn" class="Lnumpy/ndarray/reshape"/>
+          <putfield class="LRoot" field="reshape" fieldType="LRoot" ref="ret" value="reshape_fn"/>
+          <new def="transpose_fn" class="Lnumpy/ndarray/transpose"/>
+          <putfield class="LRoot" field="transpose" fieldType="LRoot" ref="ret" value="transpose_fn"/>
+          <return value="ret"/>
+        </method>
+      </class>
       <!-- Declaring a `super` opts `Model` in to class-shell materialization (wala/WALA#1957), so a source subclass such as `class MyModel(tf.keras.models.Model)` resolves its base to this canonical instance type instead of falling back to `object` (wala/ML#118, wala/ML#662). The shell carries this class's method references (`PythonLoader.defineSummaryClassShell`, wala/ML#106), so it does not shadow the bypass-served `__call__`/`call` bodies below. -->
       <class name="Model" allocatable="true" super="Lobject">
         <!-- Keras `Model.__init__` assigns the ambient distribution strategy to `self._distribution_strategy` (surfaced publicly as the `distribute_strategy` property). Source subclasses reach this through `super().__init__()`, so modeling it here resolves the receiver of `self._distribution_strategy.run(...)`/`experimental_run_v2(...)` and lets the existing `tensorflow/distribute/run` summaries materialize the invoke edge to the function argument (wala/ML#683). The strategy instance's fields replicate the strategy-constructor wiring above. -->
@@ -4660,7 +4675,14 @@
           <new def="predict_hooks" class="Ltensorflow/keras/callbacks/predict_hooks"/>
           <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="predict_hooks" arg1="callbacks" arg2="self" numArgs="3" def="predict_hooks_result"/>
           <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="step" arg1="joined_data" numArgs="2" def="pred"/>
-          <return value="pred"/>
+          <!-- `predict` keeps the structure of the forward pass's outputs and returns each as a NumPy array, the batches' outputs concatenated, not as the tensors the forward pass makes (wala/ML#1535). The structure is rebuilt with every array in every leaf's place, as `tf.nest.map_structure`'s is. -->
+          <new def="leaves_op" class="Ltensorflow/nest/leaves"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="leaves_op" arg1="pred" numArgs="2" def="pred_leaf"/>
+          <new def="to_array" class="Ltensorflow/keras/models/predict_output"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="to_array" arg1="pred_leaf" arg2="x" numArgs="3" def="leaf_array"/>
+          <new def="rebuild" class="Ltensorflow/nest/rebuild"/>
+          <call class="LRoot" name="do" descriptor="()LRoot;" type="virtual" arg0="rebuild" arg1="pred" arg2="leaf_array" numArgs="3" def="pred_array"/>
+          <return value="pred_array"/>
         </method>
       </class>
       <!-- The distinct Sequential instance type (wala/ML#817). Declares only `__call__`, duplicated from `Model`: the instance-method trampoline resolves the callable's method on the exact receiver class with no superclass walk (wala/ML#833), so a body-less shell left `model(x)` unresolved. `__init__` and `call` are NOT duplicated — their resolution walks the hierarchy chain, so `Model`'s bodies serve — and `super` chains into the canonical `Model`, so a source subclass such as `class M(tf.keras.Sequential)` joins the same hierarchy a `Model` subclass does (wala/ML#118, wala/ML#662). -->
