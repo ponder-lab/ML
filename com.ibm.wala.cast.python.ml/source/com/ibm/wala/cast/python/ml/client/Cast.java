@@ -2,8 +2,11 @@ package com.ibm.wala.cast.python.ml.client;
 
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.ipa.callgraph.CGNode;
+import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointsToSetVariable;
 import com.ibm.wala.ipa.callgraph.propagation.PropagationCallGraphBuilder;
+import com.ibm.wala.util.intset.OrdinalSet;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Set;
@@ -100,7 +103,39 @@ public class Cast extends PassThroughUnaryTensorGenerator {
    */
   @Override
   protected TypeFeed getTypeFeed(PropagationCallGraphBuilder builder) {
+    // A cast that refuses every input makes nothing, so it forwards no input's shape either.
+    if (this.refusesEveryInput(builder)) return null;
     return this.getTypeFeed(builder, TypeFeedKind.SHAPE_ONLY);
+  }
+
+  /**
+   * The input's objects a cast accepts: all but a {@code tf_sparse} {@code SparseMatrix}, which the
+   * cast's conversion of its input to a tensor refuses by raising (<a
+   * href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>), so a matrix yields no dense
+   * copy of itself.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param inputs The input's objects, not empty.
+   * @return The accepted objects: {@code inputs} itself when none is a matrix.
+   */
+  @Override
+  protected OrdinalSet<InstanceKey> acceptedInputs(
+      PropagationCallGraphBuilder builder, OrdinalSet<InstanceKey> inputs) {
+    return withoutSparseMatrices(builder, inputs);
+  }
+
+  /**
+   * Whether this cast refuses every object its input may be ({@link #acceptedInputs}), so that it
+   * makes no tensor at all.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @return {@code true} iff the input may be some object and every one is refused.
+   */
+  private boolean refusesEveryInput(PropagationCallGraphBuilder builder) {
+    OrdinalSet<InstanceKey> inputs =
+        this.getArgumentPointsToSet(
+            builder, this.getInputParameterPosition(), this.getInputParameterName());
+    return inputs != null && !inputs.isEmpty() && this.acceptedInputs(builder, inputs).isEmpty();
   }
 
   /**
@@ -122,6 +157,8 @@ public class Cast extends PassThroughUnaryTensorGenerator {
    */
   @Override
   protected Set<DType> getDefaultDTypes(PropagationCallGraphBuilder builder) {
+    // No tensor on this axis either when every input is refused, as on the shape axis.
+    if (this.refusesEveryInput(builder)) return Collections.emptySet();
     Set<DType> viaAttribute =
         this.getDTypeFromDTypeAttributeArgument(
             builder, this.getDTypeParameterPosition(), this.getDTypeParameterName());

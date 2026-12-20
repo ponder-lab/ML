@@ -67,6 +67,7 @@ import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.Layout;
 import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
+import com.ibm.wala.cast.python.ml.types.TfSparseTypes;
 import com.ibm.wala.cast.python.ml.util.TensorShapeUtil.MatMulReading;
 import com.ibm.wala.cast.python.ssa.PythonInvokeInstruction;
 import com.ibm.wala.cast.python.ssa.PythonPropertyRead;
@@ -9480,6 +9481,29 @@ public abstract class TensorGenerator implements Cloneable {
       found = true;
     }
     return found;
+  }
+
+  /**
+   * The objects of a set that are not a {@code tf_sparse} {@code SparseMatrix}, for an operation
+   * that makes no tensor of one (<a
+   * href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>): {@code tf.cast} raises on a
+   * matrix, and {@code np.array} wraps it in an array of {@code object} dtype and rank 0, so
+   * neither gives a matrix's shape or dtype to its result.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose analysis indexes the objects.
+   * @param objects The objects.
+   * @return {@code objects} itself when none is a matrix, and otherwise the others.
+   */
+  protected static OrdinalSet<InstanceKey> withoutSparseMatrices(
+      PropagationCallGraphBuilder builder, OrdinalSet<InstanceKey> objects) {
+    List<InstanceKey> kept = new ArrayList<>();
+    boolean dropped = false;
+    for (InstanceKey object : objects)
+      if (TfSparseTypes.SPARSE_MATRIX_TYPE.equals(object.concreteType().getReference()))
+        dropped = true;
+      else kept.add(object);
+    if (!dropped) return objects;
+    return OrdinalSet.toOrdinalSet(kept, builder.getPointerAnalysis().getInstanceKeyMapping());
   }
 
   /**

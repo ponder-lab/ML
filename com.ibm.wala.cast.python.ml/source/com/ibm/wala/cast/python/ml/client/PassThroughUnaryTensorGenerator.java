@@ -343,10 +343,20 @@ public abstract class PassThroughUnaryTensorGenerator extends TensorGenerator {
       // (wala/ML#961): infeasible-arm pruning in the wala/ML#746 sense, decided per context. An
       // EMPTY set is no evidence and stays on the ordinary route.
       if (inputRaisesOnNone() && allNullConstants(pts)) return ShapeResult.bottom();
-      // Exact mode (wala/ML#716): the generator asserts an output shape computed from "the"
-      // input shape, so a partial union here would overclaim.
-      fromValue = this.getShapeResultOfValue(builder, pts, true);
-      if (!fromValue.members().isEmpty() && !fromValue.hasUnknown()) return fromValue;
+      OrdinalSet<InstanceKey> accepted = this.acceptedInputs(builder, pts);
+      if (accepted != pts) {
+        // An input the operation refuses yields no result, so the result is made of the others
+        // alone, and of none when every input is refused; the caller walk, which reads every
+        // input, would add the refused ones back.
+        if (accepted.isEmpty()) return ShapeResult.bottom();
+        fromValue = this.getShapeResultOfValue(builder, accepted, true);
+        if (!fromValue.members().isEmpty()) return fromValue;
+      } else {
+        // Exact mode (wala/ML#716): the generator asserts an output shape computed from "the"
+        // input shape, so a partial union here would overclaim.
+        fromValue = this.getShapeResultOfValue(builder, pts, true);
+        if (!fromValue.members().isEmpty() && !fromValue.hasUnknown()) return fromValue;
+      }
     }
     // An incomplete points-to union commonly reflects context collapse, so the per-context
     // caller walk is preferred; the union's resolvable members are the floor when the walk
@@ -354,6 +364,20 @@ public abstract class PassThroughUnaryTensorGenerator extends TensorGenerator {
     ShapeResult viaCallers = this.getArgumentShapeResultViaCallers(builder, paramPos, paramName);
     if (!viaCallers.members().isEmpty()) return viaCallers;
     return fromValue.members().isEmpty() ? viaCallers : fromValue;
+  }
+
+  /**
+   * The input's objects this operation accepts: those it does not refuse by raising (<a
+   * href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>). A refused object yields no
+   * result, so the result's type is read off the others alone.
+   *
+   * @param builder The propagation call graph builder.
+   * @param inputs The input's objects, not empty.
+   * @return The accepted objects: {@code inputs} itself when the operation refuses none of them.
+   */
+  protected OrdinalSet<InstanceKey> acceptedInputs(
+      PropagationCallGraphBuilder builder, OrdinalSet<InstanceKey> inputs) {
+    return inputs;
   }
 
   /**
@@ -449,8 +473,12 @@ public abstract class PassThroughUnaryTensorGenerator extends TensorGenerator {
       // The shape read's twin (wala/ML#961): a None-only input yields no tensor on this axis too,
       // so the two axes agree on ⊥.
       if (inputRaisesOnNone() && allNullConstants(pts)) return Collections.emptySet();
-      Set<DType> dtypes = this.getDTypesOfValue(builder, pts);
+      OrdinalSet<InstanceKey> accepted = this.acceptedInputs(builder, pts);
+      // The shape read's twin: every input refused, no tensor.
+      if (accepted.isEmpty()) return Collections.emptySet();
+      Set<DType> dtypes = this.getDTypesOfValue(builder, accepted);
       if (dtypes != null && !dtypes.isEmpty()) return dtypes;
+      if (accepted != pts) return dtypes;
     }
     return this.getArgumentDTypesViaCallers(builder, paramPos, paramName);
   }
