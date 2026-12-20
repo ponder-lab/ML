@@ -1009,6 +1009,46 @@ public class TestTensorOrigins extends TestPythonMLCallGraphShape {
   }
 
   /**
+   * An element of what {@code predict} returns for a functional model built with a list of outputs
+   * is the array of one output, so it reads {@link TensorOrigin#NUMPY} (wala/ML#1535).
+   *
+   * @throws ClassHierarchyException If the class hierarchy cannot be built.
+   * @throws CancelException If the analysis is canceled.
+   * @throws IOException If the test file cannot be read.
+   */
+  @Test
+  public void testKerasPredictOutputElementOrigin()
+      throws ClassHierarchyException, CancelException, IOException {
+    SinkOrigins sinkOrigins =
+        getSinkOrigins("tf2_test_keras_predict_functional_outputs.py", "consume");
+    assertEquals(
+        List.of(EnumSet.of(TensorOrigin.NUMPY)), sinkOrigins.argumentOrigins().get("consume"));
+  }
+
+  /**
+   * A row of the array {@code predict} returns, read by a subscript or by iteration, reads {@link
+   * TensorOrigin#NUMPY} (wala/ML#1535).
+   *
+   * @throws ClassHierarchyException If the class hierarchy cannot be built.
+   * @throws CancelException If the analysis is canceled.
+   * @throws IOException If the test file cannot be read.
+   */
+  @Test
+  public void testKerasPredictRowOrigin()
+      throws ClassHierarchyException, CancelException, IOException {
+    assertEquals(
+        List.of(EnumSet.of(TensorOrigin.NUMPY)),
+        getSinkOrigins("tf2_test_keras_predict_subscript.py", "consume")
+            .argumentOrigins()
+            .get("consume"));
+    assertEquals(
+        List.of(EnumSet.of(TensorOrigin.NUMPY)),
+        getSinkOrigins("tf2_test_keras_predict_iterate.py", "consume")
+            .argumentOrigins()
+            .get("consume"));
+  }
+
+  /**
    * Runs the tensor analysis on the given file and collects, for each named sink function, the
    * origins of its first parameter (value number 2, unioned across calling contexts) and of the
    * caller-side argument local at each of its call sites (in source order).

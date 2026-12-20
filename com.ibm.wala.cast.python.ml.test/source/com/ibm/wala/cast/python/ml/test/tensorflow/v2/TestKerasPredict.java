@@ -170,6 +170,70 @@ public class TestKerasPredict extends AbstractTensorTest {
         Map.of(2, Set.of(TensorType.of(FLOAT_32, 100, 3), TENSOR_UNKNOWN_SHAPE_FLOAT32)));
   }
 
+  /**
+   * A functional model built with a list of outputs returns, from {@code predict}, a list of
+   * arrays, so an element is the array of the output at that position.
+   */
+  @Test
+  public void testPredictFunctionalOutputs()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_keras_predict_functional_outputs.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 3, 5))));
+  }
+
+  /**
+   * A functional model built with a list of outputs it appends returns, from {@code predict}, a
+   * list of {@code float32} arrays, which keep their dtype through a reshape and a concatenation.
+   * The appended list's positions are unknown, so the shape is unresolved.
+   */
+  @Test
+  public void testPredictAppendedOutputs()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_keras_predict_appended_outputs.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_FLOAT32)));
+  }
+
+  /**
+   * An element of what {@code predict} returns for a functional model built with a list of outputs
+   * has {@code predict}'s rows, the first {@code steps} batches of {@code batch_size}, not the
+   * model's.
+   */
+  @Test
+  public void testPredictOutputsRows()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_keras_predict_outputs_rows.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 30, 3, 5))));
+  }
+
+  /** An element of the array {@code predict} returns is a row of it. */
+  @Test
+  public void testPredictSubscript() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_keras_predict_subscript.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
+
+  /** Iterating the array {@code predict} returns binds its rows. */
+  @Test
+  public void testPredictIterate() throws ClassHierarchyException, CancelException, IOException {
+    test("tf2_test_keras_predict_iterate.py", "consume", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
+
   /** A {@code predict} output is no tensor, so a {@code tf.is_tensor} test of it is false. */
   @Test
   public void testPredictIsTensor() throws ClassHierarchyException, CancelException, IOException {
