@@ -108,6 +108,28 @@ public class TestNumpyBehaviorProcesses extends AbstractTensorTest {
   }
 
   /**
+   * A script that imports a module with the built-in {@code __import__}, by a name computed at run
+   * time, may run a function of it that enables NumPy behavior.
+   */
+  @Test
+  public void testDynamicBuiltinImport()
+      throws ClassHierarchyException, CancelException, IOException {
+    assertEnabled(
+        List.of("b"),
+        List.of("f_off"),
+        false,
+        "dynamic_builtin.py",
+        "dyn_enabler_fn.py",
+        "driver_off.py");
+  }
+
+  /** NumPy behavior enabled through the function a star import binds, which is read as a global. */
+  @Test
+  public void testStarImport() throws ClassHierarchyException, CancelException, IOException {
+    assertEnabled(List.of("s"), List.of(), false, "spelling_star.py");
+  }
+
+  /**
    * Pytest collects every test module before it runs a test, so a test of a module that does not
    * enable NumPy behavior runs with it when another collected module does.
    */
