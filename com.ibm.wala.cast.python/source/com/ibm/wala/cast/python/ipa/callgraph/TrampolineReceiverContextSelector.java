@@ -486,6 +486,26 @@ public class TrampolineReceiverContextSelector implements ContextSelector {
       // pair per recursive call. Degrade to the base selector on a method repeat, with an
       // absolute backstop against pathological acyclic towers.
       if (chainsThroughMethod(caller, callee)) {
+        // A callee that only allocated a receiver up the chain, as a constructor a method calls for
+        // a new instance of its own class does (a `copy` returning `Graph(self.x)`), is keyed on
+        // the receiver's construction root: the base selector has no call string of a
+        // receiver-keyed caller to extend, so it keyed the call on the method's site alone, and one
+        // constructor node built every receiver's copy (wala/ML#1052). The root is the same for an
+        // object rebuilt from its predecessor, so a rebuild loop reaches a fixed point.
+        CGNode root = repeatsOnChain(caller, callee) ? null : constructionRoot(caller);
+
+        if (root != null) {
+          LOGGER.fine(
+              () ->
+                  "Keying "
+                      + callee
+                      + ", which allocated a receiver up the chain of caller: "
+                      + caller
+                      + ", on the construction root: "
+                      + root
+                      + ".");
+          return new AnchoredCallerSiteContext(root, caller.getMethod(), site, null);
+        }
         LOGGER.fine(
             () ->
                 "Caller-pair recursion (or backstop) at caller: "
@@ -715,6 +735,20 @@ public class TrampolineReceiverContextSelector implements ContextSelector {
    * @return {@code true} iff pairing would chain through a repeated method or exceed the backstop.
    */
   private static boolean chainsThroughMethod(CGNode caller, IMethod callee) {
+    return repeatsOnChain(caller, callee) || allocatesThroughMethod(caller, callee);
+  }
+
+  /**
+   * Returns whether the given callee's method already appears on the caller-pair chain, or the
+   * chain has reached {@link #MAX_CALLER_PAIR_DEPTH}: the part of {@link #chainsThroughMethod} that
+   * walks callers rather than the receivers' allocating nodes.
+   *
+   * @param caller The calling {@link CGNode}.
+   * @param callee The dispatched callee.
+   * @return {@code true} iff the callee is the caller's method or on its chain, or the chain
+   *     exceeds the backstop.
+   */
+  private static boolean repeatsOnChain(CGNode caller, IMethod callee) {
     if (caller.getMethod().equals(callee)) return true; // Direct self-recursion.
     int depth = 0;
     Context c = caller.getContext();
@@ -726,7 +760,48 @@ public class TrampolineReceiverContextSelector implements ContextSelector {
       if (up.getMethod().equals(callee)) return true; // The callee is already on the chain.
       c = up.getContext();
     }
-    return allocatesThroughMethod(caller, callee);
+    return false;
+  }
+
+  /**
+   * Returns the construction root of the given caller's receiver: the nearest node, among the
+   * receivers' allocating nodes and the anchors reachable from the caller's context, whose own
+   * context is keyed on neither a receiver nor a calling node. An object built by a method of an
+   * object built there has the same root, so keying a constructor on it stays finite however long a
+   * chain of rebuilds runs.
+   *
+   * @param caller The calling {@link CGNode}.
+   * @return The root, or {@code null} if the walk finds none within {@link #MAX_CREATOR_VISITS}.
+   */
+  private static CGNode constructionRoot(CGNode caller) {
+    Set<CGNode> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+    Deque<CGNode> pending = new ArrayDeque<>();
+    upChain(caller.getContext(), pending);
+    while (!pending.isEmpty() && visited.size() < MAX_CREATOR_VISITS) {
+      CGNode node = pending.poll();
+      if (!visited.add(node)) continue;
+      Context context = node.getContext();
+
+      if (!(context instanceof AnchoredCallerSiteContext)
+          && context.get(ContextKey.RECEIVER) == null) return node;
+      upChain(context, pending);
+    }
+    return null;
+  }
+
+  /**
+   * Adds the nodes a context leads up to: the allocating node of its receiver, then its anchor.
+   *
+   * @param context The context.
+   * @param pending The nodes to visit, which this extends.
+   */
+  private static void upChain(Context context, Deque<CGNode> pending) {
+    if (context.get(ContextKey.RECEIVER) instanceof InstanceKey receiver) {
+      CGNode creator = allocator(receiver);
+      if (creator != null) pending.add(creator);
+    }
+
+    if (context instanceof AnchoredCallerSiteContext anchored) pending.add(anchored.getAnchor());
   }
 
   /**
