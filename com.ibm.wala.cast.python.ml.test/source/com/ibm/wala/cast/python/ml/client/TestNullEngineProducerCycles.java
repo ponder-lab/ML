@@ -156,13 +156,16 @@ public class TestNullEngineProducerCycles extends AbstractTensorTest {
   /**
    * A NumPy array and a cast that feed each other through a constructor parameter, read outside an
    * analysis run (<a href="https://github.com/wala/ML/issues/1174">wala/ML#1174</a>). The program's
-   * value is {@code (2, 3)} float64. The read keeps the shape with an unknown dtype, where the
-   * analysis reads float32 beside the unknown.
+   * value is {@code (2, 3)} float64. The read keeps the shape, with the program's dtype beside an
+   * unknown one, where the analysis reads the program's value alone. The constructor's class method
+   * is analyzed for each construction (wala/ML#1052), so the construction from a list reads the
+   * array it makes.
    */
   @Test
   public void testArrayAndCastCycleReadDirectly()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    assertEquals(Set.of(TensorType.of(UNKNOWN, 2, 3)), readDirectly("consume_array"));
+    assertEquals(
+        Set.of(TensorType.of(UNKNOWN, 2, 3), TENSOR_2_3_FLOAT64), readDirectly("consume_array"));
   }
 
   /**

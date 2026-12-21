@@ -1,5 +1,7 @@
 package com.ibm.wala.cast.python.ipa.callgraph;
 
+import static com.ibm.wala.cast.python.types.PythonTypes.TRAMPOLINE_METHOD_NAME;
+
 import com.ibm.wala.classLoader.CallSiteReference;
 import com.ibm.wala.classLoader.IMethod;
 import com.ibm.wala.ipa.callgraph.CGNode;
@@ -20,8 +22,12 @@ import com.ibm.wala.ssa.SSAAbstractInvokeInstruction;
  * arguments are the caller's own values keeps one site, and so does one whose arguments are only
  * computed from its parameters, as in {@code helper(x.data)}.
  *
- * <p>A call made by a trampoline or a summary keeps two sites where the caller's own string has
- * two, so a method reached through a trampoline is separated as a function called directly is.
+ * <p>A method a trampoline calls takes the trampoline's own string, so it is separated as a
+ * function called directly is (wala/ML#1052). A trampoline adapts one call to the method it calls,
+ * so its own site tells the method's callers apart no more than the call to the trampoline does,
+ * and it would take one of the sites that do: a class method a helper calls with one of its
+ * parameters would otherwise have the trampoline's site and the helper's, and lose the helper's
+ * caller. A call made by a summary keeps two sites where the caller's own string has two.
  */
 public class ForwardingCallStringSelector extends CallStringContextSelector {
 
@@ -89,6 +95,31 @@ public class ForwardingCallStringSelector extends CallStringContextSelector {
       for (int i = 1; i < call.getNumberOfUses(); i++)
         if (ir.getSymbolTable().isParameter(call.getUse(i))) return true;
     return false;
+  }
+
+  /**
+   * Whether the given node is a trampoline, which adapts a call to the method it calls.
+   *
+   * @param node The node.
+   * @return Whether {@code node}'s method is a trampoline.
+   */
+  private static boolean isTrampoline(CGNode node) {
+    return node.getMethod().getName().toString().startsWith(TRAMPOLINE_METHOD_NAME);
+  }
+
+  @Override
+  protected CallString getCallString(CGNode caller, CallSiteReference site, IMethod target) {
+    CallString trampolineString =
+        isTrampoline(caller) ? (CallString) caller.getContext().get(CALL_STRING) : null;
+
+    if (trampolineString == null) return super.getCallString(caller, site, target);
+
+    // A call into a function already on the string keeps one site, as a direct call does.
+    for (IMethod method : trampolineString.getMethods())
+      if (target.equals(method))
+        return new CallString(
+            trampolineString.getCallSiteRefs()[0], trampolineString.getMethods()[0]);
+    return trampolineString;
   }
 
   @Override
