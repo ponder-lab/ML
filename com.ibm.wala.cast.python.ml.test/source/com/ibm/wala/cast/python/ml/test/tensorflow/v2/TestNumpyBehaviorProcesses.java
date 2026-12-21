@@ -156,6 +156,20 @@ public class TestNumpyBehaviorProcesses extends AbstractTensorTest {
   }
 
   /**
+   * Pytest imports a {@code conftest.py} before it collects the test modules beside it, so a test
+   * of a module that does not enable NumPy behavior runs with it when the {@code conftest.py} does.
+   */
+  @Test
+  public void testPytestRunConftest() throws ClassHierarchyException, CancelException, IOException {
+    assertEnabled(
+        List.of("test_conftest"),
+        List.of(),
+        true,
+        "conftest_run/conftest.py",
+        "conftest_run/test_np_conftest.py");
+  }
+
+  /**
    * A script that imports a module by a name computed at run time may run a function of it that
    * enables NumPy behavior, though no call the analysis resolves reaches that function.
    */
