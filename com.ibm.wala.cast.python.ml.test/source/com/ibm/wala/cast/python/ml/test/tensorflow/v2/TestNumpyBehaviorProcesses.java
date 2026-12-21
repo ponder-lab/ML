@@ -117,10 +117,36 @@ public class TestNumpyBehaviorProcesses extends AbstractTensorTest {
         List.of("test_on", "test_off"), List.of(), true, "test_np_on.py", "test_np_off.py");
   }
 
-  /** Control for {@link #testPytestRun()}: alone, the test module runs without NumPy behavior. */
+  /** Control for {@link #testPytestRun()}: alone, a test module runs without NumPy behavior. */
   @Test
   public void testPytestRunAlone() throws ClassHierarchyException, CancelException, IOException {
-    assertEnabled(List.of(), List.of("test_off"), true, "test_np_off.py");
+    assertEnabled(List.of(), List.of("test_plain"), true, "test_np_plain.py");
+  }
+
+  /**
+   * Control for {@link #testPytestRun()}: a script that enables NumPy behavior is a process of its
+   * own, so the pytest run beside it runs its tests without it.
+   */
+  @Test
+  public void testPytestRunBesideScript()
+      throws ClassHierarchyException, CancelException, IOException {
+    assertEnabled(List.of("f_on"), List.of("test_plain"), true, "test_np_plain.py", "driver_on.py");
+  }
+
+  /**
+   * A script that imports a module by a name computed at run time may run a function of it that
+   * enables NumPy behavior, though no call the analysis resolves reaches that function.
+   */
+  @Test
+  public void testDynamicallyImportedFunction()
+      throws ClassHierarchyException, CancelException, IOException {
+    assertEnabled(
+        List.of("e"),
+        List.of("f_off"),
+        false,
+        "dynamic_caller.py",
+        "dyn_enabler_fn.py",
+        "driver_off.py");
   }
 
   /**
