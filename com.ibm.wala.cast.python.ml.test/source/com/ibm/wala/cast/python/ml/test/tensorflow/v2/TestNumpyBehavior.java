@@ -20,6 +20,9 @@ public class TestNumpyBehavior extends AbstractTensorTest {
    * astype}, so it reaches the consumer as itself only. The float64 array is the unconverted array
    * of the guard's untaken arm, <a
    * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>'s.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1053; once the guard's untaken arm no longer joins
+   * the unconverted array, drop the float64 array.
    */
   @Test
   public void testWithout() throws ClassHierarchyException, CancelException, IOException {
@@ -40,6 +43,9 @@ public class TestNumpyBehavior extends AbstractTensorTest {
    * NumPy behavior gives a {@code tf.Variable} no {@code astype}, so the variable reaches the
    * consumer as itself only. The float64 array is <a
    * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>'s.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1053; once the guard's untaken arm no longer joins
+   * the unconverted array, drop the float64 array.
    */
   @Test
   public void testVariable() throws ClassHierarchyException, CancelException, IOException {
@@ -60,6 +66,9 @@ public class TestNumpyBehavior extends AbstractTensorTest {
    * NumPy behavior gives a {@code tf.SparseTensor} no {@code astype}, so the sparse tensor reaches
    * the consumer as itself only. The float64 array is <a
    * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>'s.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1053; once the guard's untaken arm no longer joins
+   * the unconverted array, drop the float64 array.
    */
   @Test
   public void testSparseTensor() throws ClassHierarchyException, CancelException, IOException {
