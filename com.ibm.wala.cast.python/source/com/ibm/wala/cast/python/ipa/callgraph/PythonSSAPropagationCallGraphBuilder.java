@@ -11152,8 +11152,8 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
 
     /**
      * Flows every catalogued field of {@code from}, and its appended and operation contents, into
-     * {@code to}'s operation-contents field. The catalog is read by a side effect with value
-     * equality on (from, to), so re-evaluation registers nothing twice.
+     * {@code to}'s operation-contents field, which {@code to}'s catalog names. The catalog is read
+     * by a side effect with value equality on (from, to), so re-evaluation registers nothing twice.
      */
     private void copyElements(InstanceKey from, InstanceKey to) {
       AstPointerKeyFactory factory = (AstPointerKeyFactory) getPointerKeyFactory();
@@ -11163,6 +11163,13 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
       if (contents == null || appended == null) return;
       PointerKey contentsKey = factory.getPointerKeyForInstanceField(to, contents);
       logger.fine(() -> "list operation at " + pc + " in " + node + ": " + to + " from " + from);
+      // Catalogued, as a literal's write of the field is, so a reader of the result's fields reads
+      // its elements, and a store into it at an index the analysis cannot read reaches them
+      // (wala/ML#1546): the store may replace any of them (wala/ML#1394).
+      getSystem()
+          .newConstraint(
+              factory.getPointerKeyForObjectCatalog(to),
+              getInstanceKeyForConstant(PythonTypes.string, LIST_OPERATION_CONTENTS_FIELD));
       // The operand's own appended contents and operation contents flow through unchanged, so a
       // chain of operations, or an operation over an appended list, keeps every element.
       getSystem()
