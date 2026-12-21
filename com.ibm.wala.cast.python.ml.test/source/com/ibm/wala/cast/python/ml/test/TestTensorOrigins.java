@@ -976,6 +976,39 @@ public class TestTensorOrigins extends TestPythonMLCallGraphShape {
   }
 
   /**
+   * Without NumPy behavior a Keras model's {@code predict} output is a NumPy array, so its {@code
+   * astype} result is one too (wala/ML#1533).
+   *
+   * @throws ClassHierarchyException If the class hierarchy cannot be built.
+   * @throws CancelException If the analysis is canceled.
+   * @throws IOException If the test file cannot be read.
+   */
+  @Test
+  public void testAstypePredictOrigin()
+      throws ClassHierarchyException, CancelException, IOException {
+    SinkOrigins sinkOrigins = getSinkOrigins("tf2_test_astype_predict_origin.py", "consume");
+    assertEquals(
+        List.of(EnumSet.of(TensorOrigin.NUMPY)), sinkOrigins.argumentOrigins().get("consume"));
+  }
+
+  /**
+   * A helper's {@code astype} converts a Keras model's {@code predict} output as it converts any
+   * other array, so both of its results are NumPy arrays (wala/ML#1533).
+   *
+   * @throws ClassHierarchyException If the class hierarchy cannot be built.
+   * @throws CancelException If the analysis is canceled.
+   * @throws IOException If the test file cannot be read.
+   */
+  @Test
+  public void testAstypePredictHelperOrigin()
+      throws ClassHierarchyException, CancelException, IOException {
+    SinkOrigins sinkOrigins = getSinkOrigins("tf2_test_astype_predict_helper.py", "consume");
+    assertEquals(
+        List.of(EnumSet.of(TensorOrigin.NUMPY), EnumSet.of(TensorOrigin.NUMPY)),
+        sinkOrigins.argumentOrigins().get("consume"));
+  }
+
+  /**
    * Every numpy API the summaries model produces an ndarray, so each result in {@code
    * tf2_test_numpy_origin_audit.py} reads {@link TensorOrigin#NUMPY} at its sink's call site
    * (wala/ML#724). Before wala/ML#980, {@code np.arange}, {@code np.pad} and the three transpose

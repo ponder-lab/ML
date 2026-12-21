@@ -95,4 +95,47 @@ public class TestNumpyBehavior extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TensorType.of(FLOAT_32, 5, 5), TensorType.of(FLOAT_32, 5, 20))));
   }
+
+  /**
+   * Without NumPy behavior a Keras model's {@code predict} output is a NumPy array, which has
+   * {@code astype}, so the call converts it.
+   */
+  @Test
+  public void testPredictOutput() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_astype_predict_origin.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 2, 3))));
+  }
+
+  /**
+   * A helper's parameter that a Keras model's {@code predict} output and another array both reach
+   * converts both.
+   */
+  @Test
+  public void testPredictOutputHelper()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_astype_predict_helper.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 2, 3), TensorType.of(FLOAT_64, 5, 20))));
+  }
+
+  /**
+   * A value that may be a Keras model's {@code predict} output or another array converts both, so
+   * the {@code predict} output keeps its converted copy.
+   */
+  @Test
+  public void testPredictOutputJoin() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_astype_predict_join.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 2, 3), TensorType.of(FLOAT_64, 5, 20))));
+  }
 }
