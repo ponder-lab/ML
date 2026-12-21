@@ -6426,23 +6426,30 @@ public abstract class TensorGenerator implements Cloneable {
       Set<InstanceKey> objects,
       String field,
       Set<Pair<CGNode, Integer>> visited) {
-    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
-    for (PropertyWriteSite write :
-        propertyWriteIndex(builder).byAttribute().getOrDefault(field, List.of()))
-      for (InstanceKey object : pointsToSet(pa, write.node(), write.object()))
-        if (objects.contains(object)) {
-          // Only a parameter, a lexical read and a dictionary read with a default are followed:
-          // any other stored value's set stands for what it holds unless it is empty, which
-          // hasUnseenWrite already answers. A read with a default holds the default even when its
-          // dictionary is one the analysis doesn't allocate (wala/ML#1339).
-          SSAInstruction def = write.node().getDU().getDef(write.value());
-          if ((def == null
-                  || def instanceof AstLexicalRead
-                  || (def instanceof SSAAbstractInvokeInstruction call
-                      && dictDefaultReadReceiver(write.node(), call) > 0))
-              && mayTakeUnseenValue(builder, write.node(), write.value(), visited)) return true;
-          break;
-        }
+    FieldWrites writes = fieldWrites(builder, field);
+    BitSet reaching = new BitSet();
+    for (InstanceKey object : objects) {
+      BitSet positions = writes.positions().get(object);
+
+      if (positions != null) reaching.or(positions);
+    }
+
+    // In the order of the field's writes: the walk's visited set grows with each write it follows,
+    // and its limit makes the answer depend on that order.
+    for (int i = reaching.nextSetBit(0); i >= 0; i = reaching.nextSetBit(i + 1)) {
+      PropertyWriteSite write = writes.sites().get(i);
+      // Only a parameter, a lexical read and a dictionary read with a default are followed: any
+      // other stored value's set stands for what it holds unless it is empty, which hasUnseenWrite
+      // already answers. A read with a default holds the default even when its dictionary is one
+      // the analysis doesn't allocate (wala/ML#1339).
+      SSAInstruction def = write.node().getDU().getDef(write.value());
+
+      if ((def == null
+              || def instanceof AstLexicalRead
+              || (def instanceof SSAAbstractInvokeInstruction call
+                  && dictDefaultReadReceiver(write.node(), call) > 0))
+          && mayTakeUnseenValue(builder, write.node(), write.value(), visited)) return true;
+    }
     return false;
   }
 
@@ -6495,9 +6502,51 @@ public abstract class TensorGenerator implements Cloneable {
    *
    * @param byField The objects per field.
    * @param throughNonConstantMember The objects a write through a non-constant member reaches.
+   * @param writesByField The writes of each field asked of, by the objects they may write ({@link
+   *     #fieldWrites}).
    */
   private record UnseenWriteTargets(
-      Map<String, Set<InstanceKey>> byField, Set<InstanceKey> throughNonConstantMember) {}
+      Map<String, Set<InstanceKey>> byField,
+      Set<InstanceKey> throughNonConstantMember,
+      Map<String, FieldWrites> writesByField) {}
+
+  /**
+   * The writes of a field, in the order of the {@linkplain #propertyWriteIndex write index}, with,
+   * for each object a write may store in, the positions of the writes that may.
+   *
+   * @param sites The writes.
+   * @param positions The positions in {@code sites} of the writes that may store in each object.
+   */
+  private record FieldWrites(List<PropertyWriteSite> sites, Map<InstanceKey, BitSet> positions) {}
+
+  /**
+   * The writes of a field by the objects they may store in, for a builder, collected when the field
+   * is first asked of. A read asks which of the field's writes may store in its objects, and
+   * scanning the writes and their receivers' points-to sets for every read took most of a
+   * whole-project analysis (wala/ML#1541).
+   *
+   * @param builder The builder.
+   * @param field The field's name.
+   * @return The field's writes.
+   */
+  private static FieldWrites fieldWrites(PropagationCallGraphBuilder builder, String field) {
+    return UNSEEN_WRITES
+        .computeIfAbsent(builder, TensorGenerator::newUnseenWriteTargets)
+        .writesByField()
+        .computeIfAbsent(
+            field,
+            f -> {
+              PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+              List<PropertyWriteSite> sites =
+                  propertyWriteIndex(builder).byAttribute().getOrDefault(f, List.of());
+              Map<InstanceKey, BitSet> positions = HashMapFactory.make();
+              for (int i = 0; i < sites.size(); i++)
+                for (InstanceKey object :
+                    pointsToSet(pa, sites.get(i).node(), sites.get(i).object()))
+                  positions.computeIfAbsent(object, o -> new BitSet()).set(i);
+              return new FieldWrites(sites, positions);
+            });
+  }
 
   /**
    * Collects the objects a write through a member that is not a string constant reaches, and an
@@ -6511,7 +6560,7 @@ public abstract class TensorGenerator implements Cloneable {
     Set<InstanceKey> reached = HashSetFactory.make();
     for (PropertyWriteSite write : propertyWriteIndex(builder).nonConstantMember())
       for (InstanceKey object : pointsToSet(pa, write.node(), write.object())) reached.add(object);
-    return new UnseenWriteTargets(new ConcurrentHashMap<>(), reached);
+    return new UnseenWriteTargets(new ConcurrentHashMap<>(), reached, new ConcurrentHashMap<>());
   }
 
   /**
