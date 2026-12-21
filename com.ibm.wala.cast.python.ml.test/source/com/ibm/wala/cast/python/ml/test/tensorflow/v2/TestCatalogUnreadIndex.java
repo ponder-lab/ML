@@ -224,4 +224,120 @@ public class TestCatalogUnreadIndex extends AbstractTensorTest {
                 TensorType.of(FLOAT_32, 1, 106, 80),
                 TensorType.of(FLOAT_32, 1, 112, 80))));
   }
+
+  /**
+   * A concatenation along the first axis of a list made by repetition, {@code [None] * 2}, whose
+   * elements are then stored at an index the analysis cannot read (<a
+   * href="https://github.com/wala/ML/issues/1546">wala/ML#1546</a>). The stores reach the
+   * repetition's elements, so the list holds the stored {@code (3, 7)} tensors as well as {@code
+   * None}. The run has {@code (6, 7)}.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1547; the elements have no positions, and the
+   * concatenation reads no shape.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testRepetitionConcat() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_catalog_unread_index_repetition_concat.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * A stack of the same list. The run has {@code (2, 3, 7)}.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1547; the stack reads neither a shape nor a dtype,
+   * as it did before the stores reached the elements.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testRepetitionStack() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_catalog_unread_index_repetition_stack.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE)));
+  }
+
+  /**
+   * An element of the same list read at an index the analysis cannot read.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testRepetitionElement() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_catalog_unread_index_repetition_element.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3, 7))));
+  }
+
+  /**
+   * An element of the same list read at a constant index.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testRepetitionConstantElement()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_catalog_unread_index_repetition_constant_element.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3, 7))));
+  }
+
+  /**
+   * Each element of the same list, read by iterating it.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testRepetitionIterated()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_catalog_unread_index_repetition_iterated.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3, 7))));
+  }
+
+  /**
+   * An element read at an index the analysis cannot read of a list made by concatenation, {@code
+   * [None] + [None]}, whose elements are then stored at such an index.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testConcatenationElement()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_catalog_unread_index_concatenation_element.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3, 7))));
+  }
 }
