@@ -2,6 +2,7 @@ package com.ibm.wala.cast.python.ml.client;
 
 import static com.ibm.wala.cast.python.ml.client.Loggables.describe;
 import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
+import static com.ibm.wala.cast.python.util.Util.isClientOnlyKey;
 
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
@@ -133,36 +134,58 @@ public class AstypeOperation extends TensorGenerator {
    * An object of a type of {@link #WITHOUT_ASTYPE} carries no such method, and a {@code tf.Tensor}
    * carries it only where the program may run with NumPy behavior enabled ({@link NumpyBehavior}).
    *
+   * <p>A key for points-to clients only is no value, with or without the method: the filter keeps
+   * it as the unfiltered receiver holds it, and it decides nothing.
+   *
    * @param builder The builder.
    * @param receiver The receiver's objects.
-   * @return The objects that may carry the method, or {@code null} when every object may or none
-   *     does, which tells nothing.
+   * @return The objects that may carry the method, with the receiver's keys for points-to clients
+   *     only, or {@code null} when every other object may carry it or none does, which tells
+   *     nothing.
    */
   private OrdinalSet<InstanceKey> carryingAstype(
       PropagationCallGraphBuilder builder, OrdinalSet<InstanceKey> receiver) {
     if (receiver == null || receiver.isEmpty()) return null;
-    List<InstanceKey> carrying = new ArrayList<>();
+    List<InstanceKey> kept = new ArrayList<>();
+    boolean carries = false;
     boolean lacking = false;
-    Boolean numpyBehavior = null;
-    for (InstanceKey object : excludeClientOnlyKeys(receiver)) {
-      TypeReference type = object.concreteType().getReference();
-      boolean has;
 
-      if (WITHOUT_ASTYPE.contains(type)) has = false;
-      else if (type.equals(TensorFlowTypes.TENSOR_TYPE)) {
-        // The anchor's node runs where the call does: the caller's frame for a source anchor, and
-        // the operation's body, which the same processes reach, for a manual one.
-        if (numpyBehavior == null)
-          numpyBehavior = NumpyBehavior.mayBeEnabled(builder, this.getNode());
-        has = numpyBehavior;
-      } else has = true;
+    for (InstanceKey object : receiver) {
+      if (isClientOnlyKey(object)) {
+        kept.add(object);
+        continue;
+      }
 
-      if (has) carrying.add(object);
-      else lacking = true;
+      if (this.mayCarryAstype(builder, object)) {
+        kept.add(object);
+        carries = true;
+      } else lacking = true;
     }
 
-    if (!lacking || carrying.isEmpty()) return null;
-    return OrdinalSet.toOrdinalSet(carrying, builder.getPointerAnalysis().getInstanceKeyMapping());
+    if (!lacking || !carries) return null;
+    return OrdinalSet.toOrdinalSet(kept, builder.getPointerAnalysis().getInstanceKeyMapping());
+  }
+
+  /**
+   * Whether an object may carry an {@code astype} method: not one of a type of {@link
+   * #WITHOUT_ASTYPE}, and a {@code tf.Tensor} only where the program may run with NumPy behavior
+   * enabled ({@link NumpyBehavior}).
+   *
+   * @param builder The builder.
+   * @param object The object.
+   * @return {@code true} iff the object may carry the method.
+   */
+  private boolean mayCarryAstype(PropagationCallGraphBuilder builder, InstanceKey object) {
+    if (object.concreteType() == null) return true;
+    TypeReference type = object.concreteType().getReference();
+
+    if (WITHOUT_ASTYPE.contains(type)) return false;
+
+    // The anchor's node runs where the call does: the caller's frame for a source anchor, and the
+    // operation's body, which the same processes reach, for a manual one.
+    if (type.equals(TensorFlowTypes.TENSOR_TYPE))
+      return NumpyBehavior.mayBeEnabled(builder, this.getNode());
+    return true;
   }
 
   /**
