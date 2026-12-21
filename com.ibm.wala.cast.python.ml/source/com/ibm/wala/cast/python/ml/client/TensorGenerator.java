@@ -500,55 +500,16 @@ public abstract class TensorGenerator implements Cloneable {
    */
   private static Set<List<Dimension<?>>> legacyDelegatedShapes(
       PropagationCallGraphBuilder builder, TensorGenerator generator) {
-    if (WorklistTypeResolver.active(builder) != null) return executableShapes(builder, generator);
+    if (WorklistTypeResolver.active(builder) != null)
+      return generator.cannotExecute(builder)
+          ? HashSetFactory.make()
+          : generator.getShapes(builder);
     return nullEngineRead(
         builder,
         generator.boundKey(HashedPair.of("shape-legacy", evaluationKey(generator))),
-        () -> executableShapes(builder, generator),
+        () ->
+            generator.cannotExecute(builder) ? HashSetFactory.make() : generator.getShapes(builder),
         null);
-  }
-
-  /**
-   * The generator's legacy shape read, or no tensor when its operation cannot execute (<a
-   * href="https://github.com/wala/ML/issues/961">wala/ML#961</a>).
-   *
-   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
-   * @param generator The generator to read.
-   * @return The generator's shapes, or the empty set (⊥) when its operation cannot execute.
-   */
-  private static Set<List<Dimension<?>>> executableShapes(
-      PropagationCallGraphBuilder builder, TensorGenerator generator) {
-    return generator.cannotExecute(builder) ? HashSetFactory.make() : generator.getShapes(builder);
-  }
-
-  /**
-   * The generator's shape record, or no tensor when its operation cannot execute (<a
-   * href="https://github.com/wala/ML/issues/961">wala/ML#961</a>).
-   *
-   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
-   * @param generator The generator to read.
-   * @return The generator's shape record, or ⊥ when its operation cannot execute.
-   */
-  private static ShapeResult executableShapeResult(
-      PropagationCallGraphBuilder builder, TensorGenerator generator) {
-    return generator.cannotExecute(builder)
-        ? ShapeResult.bottom()
-        : generator.getShapeResult(builder);
-  }
-
-  /**
-   * The generator's dtypes, or no tensor when its operation cannot execute (<a
-   * href="https://github.com/wala/ML/issues/961">wala/ML#961</a>), so the two axes agree on ⊥.
-   *
-   * @param builder The {@link PropagationCallGraphBuilder} used for call graph and PA lookup.
-   * @param generator The generator to read.
-   * @return The generator's dtypes, or the empty set (⊥) when its operation cannot execute.
-   */
-  private static Set<DType> executableDTypes(
-      PropagationCallGraphBuilder builder, TensorGenerator generator) {
-    return generator.cannotExecute(builder)
-        ? EnumSet.noneOf(DType.class)
-        : generator.getDTypes(builder);
   }
 
   /**
@@ -568,8 +529,22 @@ public abstract class TensorGenerator implements Cloneable {
     Object key = generator.boundKey(HashedPair.of("shape-eval", evaluationKey(generator)));
     if (engine == null)
       return nullEngineRead(
-          builder, key, () -> executableShapeResult(builder, generator), ShapeResult.unknown());
-    java.util.function.Supplier<Object> transfer = () -> executableShapeResult(builder, generator);
+          builder,
+          key,
+          () ->
+              generator.cannotExecute(builder)
+                  ? ShapeResult.bottom()
+                  : generator.getShapeResult(builder),
+          ShapeResult.unknown());
+    // An operation that cannot execute reads no tensor (wala/ML#961). The check sits in the
+    // transfer itself, as in the other memoized reads, rather than in a helper: a chain of reads
+    // nests one transfer per link, and a helper's frame on each would overflow a default stack
+    // before `nullEngineReadDepthLimit` cuts the chain.
+    java.util.function.Supplier<Object> transfer =
+        () ->
+            generator.cannotExecute(builder)
+                ? ShapeResult.bottom()
+                : generator.getShapeResult(builder);
     return (ShapeResult)
         (engine.isEvaluating()
             ? engine.read(key, transfer, true)
@@ -590,8 +565,18 @@ public abstract class TensorGenerator implements Cloneable {
     Object key = generator.boundKey(HashedPair.of("dtype-eval", evaluationKey(generator)));
     if (engine == null)
       return nullEngineRead(
-          builder, key, () -> executableDTypes(builder, generator), EnumSet.of(UNKNOWN));
-    java.util.function.Supplier<Object> transfer = () -> executableDTypes(builder, generator);
+          builder,
+          key,
+          () ->
+              generator.cannotExecute(builder)
+                  ? EnumSet.noneOf(DType.class)
+                  : generator.getDTypes(builder),
+          EnumSet.of(UNKNOWN));
+    java.util.function.Supplier<Object> transfer =
+        () ->
+            generator.cannotExecute(builder)
+                ? EnumSet.noneOf(DType.class)
+                : generator.getDTypes(builder);
     @SuppressWarnings("unchecked")
     Set<DType> diverted =
         (Set<DType>)
