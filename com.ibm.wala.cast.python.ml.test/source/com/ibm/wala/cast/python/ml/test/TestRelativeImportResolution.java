@@ -1,6 +1,7 @@
 package com.ibm.wala.cast.python.ml.test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 
 import com.ibm.wala.cast.python.ipa.callgraph.PythonSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.python.ml.analysis.TensorTypeAnalysis;
@@ -30,6 +31,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.StringJoiner;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Function;
@@ -157,14 +159,35 @@ public class TestRelativeImportResolution extends TestPythonMLCallGraphShape {
    */
   private Analysis analyze(Path root, boolean reversed, List<File> pythonPath)
       throws IOException, ClassHierarchyException, CancelException {
-    List<Path> files;
-    try (Stream<Path> walk = Files.walk(root)) {
-      files = walk.filter(p -> p.toString().endsWith(".py")).sorted().collect(Collectors.toList());
-    }
+    List<Path> files = pythonFiles(root);
     if (reversed) Collections.reverse(files);
     // An ordered list: the harness's makeEngine collects modules into a hash set, which loses it.
     List<Module> modules = new ArrayList<>();
     for (Path f : files) modules.add(getScript(f.toString()));
+    return analyze(modules, pythonPath);
+  }
+
+  /**
+   * The Python files of a tree, in path order.
+   *
+   * @param root The tree's root.
+   * @return The tree's Python files, sorted.
+   */
+  private static List<Path> pythonFiles(Path root) throws IOException {
+    try (Stream<Path> walk = Files.walk(root)) {
+      return walk.filter(p -> p.toString().endsWith(".py")).sorted().collect(Collectors.toList());
+    }
+  }
+
+  /**
+   * Analyzes the given modules under a PYTHONPATH, handing them to the engine in the given order.
+   *
+   * @param modules The modules, in order.
+   * @param pythonPath The PYTHONPATH entries, in order.
+   * @return The call graph's nodes and edges and the tensor types, by method signature.
+   */
+  private Analysis analyze(List<Module> modules, List<File> pythonPath)
+      throws IOException, ClassHierarchyException, CancelException {
     PythonTensorAnalysisEngine engine =
         new PythonTensorAnalysisEngine(
             pythonPath,
@@ -271,45 +294,90 @@ public class TestRelativeImportResolution extends TestPythonMLCallGraphShape {
     try {
       List<String> wrong = new ArrayList<>();
       for (String name : NAMES) {
-        Analysis a = analyze(checkOut(parent, name), false);
-        boolean layer =
-            a.nodes().keySet().stream()
-                .anyMatch(s -> s.contains("pkg.layers.conv.dense.py.Layer.__init__."));
-        Set<TensorType> scaled = parameterTypes(a, "consume_scaled");
-        Set<TensorType> dense = parameterTypes(a, "consume_dense");
-        Set<TensorType> twoDot = parameterTypes(a, "consume_two_dot");
-        Set<TensorType> sibling = parameterTypes(a, "consume_sibling");
-        Set<TensorType> three = parameterTypes(a, "consume_three");
-        Set<TensorType> otherThree = parameterTypes(a, "consume_other_three");
-        if (!layer
-            || !scaled.equals(Set.of(TensorType.of(DType.FLOAT32, 2, 3)))
-            || !dense.equals(Set.of(TensorType.of(DType.FLOAT32, 5)))
-            || !twoDot.equals(Set.of(TensorType.of(DType.FLOAT32, 2, 3)))
-            || !sibling.equals(Set.of(TensorType.of(DType.FLOAT32, 5)))
-            || !three.equals(Set.of(TensorType.of(DType.FLOAT32, 7)))
-            || !otherThree.equals(Set.of(TensorType.of(DType.FLOAT32, 9, 9))))
-          wrong.add(
-              name
-                  + " (Layer.__init__ "
-                  + layer
-                  + ", scaled "
-                  + scaled
-                  + ", dense "
-                  + dense
-                  + ", two-dot "
-                  + twoDot
-                  + ", sibling "
-                  + sibling
-                  + ", three-level "
-                  + three
-                  + ", other three-level "
-                  + otherThree
-                  + ")");
+        String misbinding = misbinding(analyze(checkOut(parent, name), false));
+        if (misbinding != null) wrong.add(name + " " + misbinding);
       }
       assertEquals("Checkouts binding a re-export to the wrong module", List.of(), wrong);
     } finally {
       delete(parent);
     }
+  }
+
+  /**
+   * The relative imports of {@link #testRelativeImportBindsImportersPackage()} bind the same
+   * modules when the scripts are read from a jar, as a test module's resources are when the build
+   * resolves it as a packaged artifact (<a
+   * href="https://github.com/wala/ML/issues/1545">wala/ML#1545</a>). The PYTHONPATH entry is the
+   * path of the fixture's jar URL, as the harness gives a fixture read from the class path.
+   */
+  @Test
+  public void testRelativeImportFromJarBindsImportersPackage() throws Exception {
+    Path parent = Files.createTempDirectory("relimport-jar");
+    try {
+      Path root = checkOut(parent, "checkout");
+      Path jar = parent.resolve("fixture.jar");
+      try (FileSystem fs = FileSystems.newFileSystem(jar, Map.of("create", "true"))) {
+        copyTree(root, fs.getPath("/" + FIXTURE));
+      }
+      String base = "jar:" + jar.toFile().toURI() + "!/" + FIXTURE;
+      List<Module> modules = new ArrayList<>();
+      for (Path f : pythonFiles(root)) {
+        StringJoiner entry = new StringJoiner("/");
+        for (Path component : root.relativize(f)) entry.add(component.toString());
+        modules.add(getScript(base + "/" + entry));
+      }
+      List<File> pythonPath = List.of(new File(URI.create(base).toURL().getPath()));
+      assertNull(
+          "A re-export read from a jar binding the wrong module",
+          misbinding(analyze(modules, pythonPath)));
+    } finally {
+      delete(parent);
+    }
+  }
+
+  /**
+   * How an analysis of the fixture binds a re-export to the wrong module, if it does: the layer's
+   * constructor is a node, and the consumers read the types {@link
+   * #testRelativeImportBindsImportersPackage()} gives.
+   *
+   * @param a The analysis.
+   * @return What the analysis gave, or {@code null} if each re-export bound its own package's
+   *     module.
+   */
+  private static String misbinding(Analysis a) {
+    boolean layer =
+        a.nodes().keySet().stream()
+            .anyMatch(s -> s.contains("pkg.layers.conv.dense.py.Layer.__init__."));
+    Set<TensorType> scaled = parameterTypes(a, "consume_scaled");
+    Set<TensorType> dense = parameterTypes(a, "consume_dense");
+    Set<TensorType> twoDot = parameterTypes(a, "consume_two_dot");
+    Set<TensorType> sibling = parameterTypes(a, "consume_sibling");
+    Set<TensorType> three = parameterTypes(a, "consume_three");
+    Set<TensorType> otherThree = parameterTypes(a, "consume_other_three");
+
+    if (layer
+        && scaled.equals(Set.of(TensorType.of(DType.FLOAT32, 2, 3)))
+        && dense.equals(Set.of(TensorType.of(DType.FLOAT32, 5)))
+        && twoDot.equals(Set.of(TensorType.of(DType.FLOAT32, 2, 3)))
+        && sibling.equals(Set.of(TensorType.of(DType.FLOAT32, 5)))
+        && three.equals(Set.of(TensorType.of(DType.FLOAT32, 7)))
+        && otherThree.equals(Set.of(TensorType.of(DType.FLOAT32, 9, 9)))) return null;
+
+    return "(Layer.__init__ "
+        + layer
+        + ", scaled "
+        + scaled
+        + ", dense "
+        + dense
+        + ", two-dot "
+        + twoDot
+        + ", sibling "
+        + sibling
+        + ", three-level "
+        + three
+        + ", other three-level "
+        + otherThree
+        + ")";
   }
 
   /**

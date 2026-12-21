@@ -309,6 +309,12 @@ public class PythonModuleParser extends PythonParser<ModuleEntry> {
        * import by the hash order of the scripts' absolute paths. An importer outside every
        * PYTHONPATH entry keeps that trailing-components name, which is all it can have.
        *
+       * <p>The importer's path is made absolute, as each entry's is, before the two are compared
+       * (<a href="https://github.com/wala/ML/issues/1545">wala/ML#1545</a>). The file part of a jar
+       * URL, {@code file:/.../x.jar!/pkg/layers/__init__.py}, reads as a relative path, so a script
+       * read from a jar was otherwise never found under its entry and took the trailing-components
+       * name.
+       *
        * @param importName The relative package, subpackage, or module to resolve.
        * @return The actual corresponding package, subpackage, or module name.
        */
@@ -325,7 +331,8 @@ public class PythonModuleParser extends PythonParser<ModuleEntry> {
         }
         String rest = importName.substring(i);
 
-        Path importer = Path.of(PythonModuleParser.this.getParsedURL().getFile());
+        Path importer =
+            Path.of(PythonModuleParser.this.getParsedURL().getFile()).toAbsolutePath().normalize();
         Path base = importer.getParent();
         for (int up = 1; up < dots && base != null; up++) base = base.getParent();
 
