@@ -3,6 +3,7 @@ package com.ibm.wala.cast.python.ml.client;
 import com.ibm.wala.cast.ir.ssa.AstGlobalRead;
 import com.ibm.wala.cast.python.ipa.callgraph.PytesttEntrypoint;
 import com.ibm.wala.cast.python.ssa.PythonPropertyRead;
+import com.ibm.wala.classLoader.IMethod;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.ibm.wala.ipa.callgraph.Entrypoint;
@@ -94,6 +95,15 @@ public final class NumpyBehavior {
   private record Answer(Set<CGNode> enabled, Set<CGNode> reached, boolean anyEnabler) {}
 
   /**
+   * What a node's code tells about NumPy behavior, read once per node.
+   *
+   * @param imports The type names of the scripts whose modules its code imports.
+   * @param enabler Whether it is program code that reads an enabler.
+   * @param dynamicImport Whether it is program code that reads a dynamic importer.
+   */
+  private record Facts(List<String> imports, boolean enabler, boolean dynamicImport) {}
+
+  /**
    * Whether a node may run with NumPy behavior enabled.
    *
    * @param builder The {@link PropagationCallGraphBuilder} whose call graph holds the node.
@@ -128,28 +138,29 @@ public final class NumpyBehavior {
         bodies.computeIfAbsent(type, k -> HashSetFactory.make()).add(node);
     }
 
+    Map<CGNode, Facts> facts = HashMapFactory.make();
     boolean anyEnabler = false;
     for (CGNode node : cg)
-      if (isProgramCode(node) && reads(node, ENABLERS)) {
+      if (isProgramCode(node.getMethod()) && facts(node, facts).enabler()) {
         anyEnabler = true;
         break;
       }
 
     Set<CGNode> enabled = HashSetFactory.make();
     Set<CGNode> reached = HashSetFactory.make();
-    if (anyEnabler)
+
+    if (anyEnabler) {
       for (Collection<CGNode> roots : processes(builder, cg, bodies)) {
-        Set<CGNode> reach = reach(cg, bodies, roots);
+        Set<CGNode> reach = reach(cg, bodies, roots, facts);
         reached.addAll(reach);
         boolean enabling = false;
-        boolean dynamicImport = false;
-        for (CGNode node : reach)
-          if (isProgramCode(node)) {
-            enabling |= reads(node, ENABLERS);
-            dynamicImport |= reads(node, DYNAMIC_IMPORTERS);
-          }
-        if (enabling || dynamicImport) enabled.addAll(reach);
+        for (CGNode node : reach) {
+          Facts nodeFacts = facts(node, facts);
+          enabling |= nodeFacts.enabler() || nodeFacts.dynamicImport();
+        }
+        if (enabling) enabled.addAll(reach);
       }
+    }
 
     final boolean any = anyEnabler;
     LOGGER.fine(
@@ -209,10 +220,14 @@ public final class NumpyBehavior {
    * @param cg The call graph.
    * @param bodies The script bodies, by type name.
    * @param roots The process's roots.
+   * @param facts The facts of the nodes read so far, which this extends.
    * @return The nodes it reaches, its roots among them.
    */
   private static Set<CGNode> reach(
-      CallGraph cg, Map<String, Set<CGNode>> bodies, Collection<CGNode> roots) {
+      CallGraph cg,
+      Map<String, Set<CGNode>> bodies,
+      Collection<CGNode> roots,
+      Map<CGNode, Facts> facts) {
     Set<CGNode> reach = HashSetFactory.make();
     Deque<CGNode> worklist = new ArrayDeque<>(roots);
     while (!worklist.isEmpty()) {
@@ -220,28 +235,46 @@ public final class NumpyBehavior {
       if (!reach.add(node)) continue;
       for (Iterator<CGNode> callees = cg.getSuccNodes(node); callees.hasNext(); )
         worklist.push(callees.next());
-      IR ir = node.getIR();
-      if (ir != null)
-        for (SSAInstruction instruction : ir.getInstructions())
-          if (instruction instanceof AstGlobalRead read
-              && read.getGlobalName().startsWith(SCRIPT_GLOBAL_PREFIX))
-            worklist.addAll(
-                bodies.getOrDefault(
-                    "L" + read.getGlobalName().substring("global ".length()), Set.of()));
+      for (String imported : facts(node, facts).imports())
+        worklist.addAll(bodies.getOrDefault(imported, Set.of()));
     }
     return reach;
   }
 
   /**
-   * Whether a node's code reads an attribute, or a global, of one of the given names.
+   * A node's facts, read from its IR the first time a process reaches it. Each process's walk reads
+   * them again otherwise, which costs the processes times the program's whole IR when every script
+   * is a process.
    *
    * @param node The node.
+   * @param facts The facts of the nodes read so far, which this extends.
+   * @return The node's facts.
+   */
+  private static Facts facts(CGNode node, Map<CGNode, Facts> facts) {
+    return facts.computeIfAbsent(
+        node,
+        n -> {
+          IR ir = n.getIR();
+          if (ir == null) return new Facts(List.of(), false, false);
+          List<String> imports = new ArrayList<>();
+          for (SSAInstruction instruction : ir.getInstructions())
+            if (instruction instanceof AstGlobalRead read
+                && read.getGlobalName().startsWith(SCRIPT_GLOBAL_PREFIX))
+              imports.add("L" + read.getGlobalName().substring("global ".length()));
+          boolean program = isProgramCode(n.getMethod());
+          return new Facts(
+              imports, program && reads(ir, ENABLERS), program && reads(ir, DYNAMIC_IMPORTERS));
+        });
+  }
+
+  /**
+   * Whether code reads an attribute, or a global, of one of the given names.
+   *
+   * @param ir The code's IR.
    * @param names The names.
    * @return Whether it reads one.
    */
-  private static boolean reads(CGNode node, Set<String> names) {
-    IR ir = node.getIR();
-    if (ir == null) return false;
+  private static boolean reads(IR ir, Set<String> names) {
     SymbolTable st = ir.getSymbolTable();
     for (SSAInstruction instruction : ir.getInstructions()) {
       String name = null;
@@ -258,13 +291,13 @@ public final class NumpyBehavior {
   }
 
   /**
-   * Whether a node is the analyzed program's code, rather than a library summary or a trampoline.
+   * Whether a method is the analyzed program's code, rather than a library summary or a trampoline.
    *
-   * @param node The node.
+   * @param method The method.
    * @return {@code true} iff its declaring class is a script's.
    */
-  private static boolean isProgramCode(CGNode node) {
-    return node.getMethod().getDeclaringClass().getName().toString().startsWith(SCRIPT_TYPE_PREFIX)
-        && !node.getMethod().getSignature().contains(".trampoline");
+  private static boolean isProgramCode(IMethod method) {
+    return method.getDeclaringClass().getName().toString().startsWith(SCRIPT_TYPE_PREFIX)
+        && !method.getSignature().contains(".trampoline");
   }
 }
