@@ -157,4 +157,210 @@ public class TestNoneInput extends AbstractTensorTest {
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
     test(FILE, "consume_mixed", 1, 1, Map.of(2, Set.of(TensorType.of(FLOAT_32, 2, 6, 4))));
   }
+
+  /**
+   * A {@code tf.gather} whose {@code params} is only ever None, under a guard the analysis cannot
+   * decide, cannot execute, so its result is no tensor and the consumer reads none (<a
+   * href="https://github.com/wala/ML/issues/961">wala/ML#961</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testGatherNoneParams()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_none_input_gather.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * The same {@code tf.gather}, with its arguments passed by keyword.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testGatherNoneParamsKeyword()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_none_input_gather_keyword.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * A {@code tf.gather} whose {@code indices} is only ever None, beside a tensor {@code params},
+   * cannot execute either.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testGatherNoneIndices()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_none_input_gather_indices.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * A {@code tf.nn.embedding_lookup} whose {@code params} is only ever None cannot execute.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testEmbeddingLookupNoneParams()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_none_input_embedding_lookup.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * A {@code tf.gather_nd} whose {@code params} is only ever None cannot execute.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testGatherNdNoneParams()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_none_input_gather_nd.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * A {@code tf.math.segment_sum} whose {@code data} is only ever None cannot execute.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testSegmentSumNoneData()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_none_input_segment_sum.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * A {@code tf.math.unsorted_segment_sum} whose {@code data} is only ever None cannot execute.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testUnsortedSegmentSumNoneData()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_none_input_unsorted_segment_sum.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * A {@code tf.matmul} whose {@code a} is only ever None cannot execute.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testMatMulNoneA()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_none_input_matmul.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * A {@code tf.matmul} whose {@code b} is only ever None cannot execute.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testMatMulNoneB()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_none_input_matmul_b.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * A product {@code y @ b} whose left operand is only ever None cannot execute.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testMatMulOperatorNone()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_none_input_matmul_operator.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * A {@code tf.reshape} whose {@code tensor} is only ever None cannot execute.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testReshapeNone()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_none_input_reshape.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * A {@code tf.shape} whose {@code input} is only ever None cannot execute.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testShapeNone()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_none_input_shape.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * A {@code tf.stack} one of whose {@code values} elements is only ever None cannot execute.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testStackNoneElement()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_none_input_stack.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * The control: a {@code tf.gather} that one context calls with a None {@code params} and another
+   * with a tensor reads no tensor in the first and the tensor's gathered type in the second, so the
+   * consumer reads that type alone.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testGatherTensorContextKeepsItsMembers()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_none_input_gather_context.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
+  }
 }
