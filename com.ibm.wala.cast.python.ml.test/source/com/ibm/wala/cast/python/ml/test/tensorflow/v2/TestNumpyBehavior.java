@@ -40,6 +40,22 @@ public class TestNumpyBehavior extends AbstractTensorTest {
   }
 
   /**
+   * Without NumPy behavior the helper's {@code astype} converts only the array, and its {@code
+   * tf.cast} arm converts the tensor to the type the dropped copy had, so the tensor still reaches
+   * the consumer as float32.
+   */
+  @Test
+  public void testWithoutBesideCastArm()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_astype_tensor_beside_cast_arm.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 5, 5), TensorType.of(FLOAT_32, 5, 20))));
+  }
+
+  /**
    * NumPy behavior gives a {@code tf.Variable} no {@code astype}, so the variable reaches the
    * consumer as itself only. The float64 array is <a
    * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>'s.
