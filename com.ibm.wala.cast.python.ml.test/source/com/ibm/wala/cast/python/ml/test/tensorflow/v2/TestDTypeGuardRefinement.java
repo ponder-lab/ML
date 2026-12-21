@@ -559,8 +559,8 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
    * object, whose test is left undecided, the {@code astype} call it never reaches reads as a
    * float32 tensor of unknown shape.
    *
-   * <p>TODO: Reads the converted array alone once wala/ML#1542 decides the test false for an
-   * instance of a program class.
+   * <p>TODO: https://github.com/wala/ML/issues/1542; once the test is decided false for an instance
+   * of a program class, the consumer reads the converted array alone.
    */
   @Test
   public void testObject() throws ClassHierarchyException, CancelException, IOException {

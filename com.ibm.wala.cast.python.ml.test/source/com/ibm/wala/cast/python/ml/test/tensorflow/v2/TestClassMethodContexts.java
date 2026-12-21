@@ -9,51 +9,58 @@ import java.util.Set;
 import org.junit.Test;
 
 /**
- * Tests class methods that a helper or a constructor calls with one of its parameters, and a
- * graph's copy that a method of the graph constructs, each reached once with features and once with
- * an index (wala/ML#1052). A class method is called through a trampoline, whose own call site took
- * one of the two sites of the method's call string, so the method had one node for every caller of
- * the helper; it now takes the trampoline's string.
+ * Tests class methods and constructors that program code reaches with features and with an index,
+ * each through one construct (wala/ML#1052). A class method is called through a trampoline, whose
+ * own call site took one of the two sites of the method's call string, so the method had one node
+ * for every caller of its caller; it now takes the trampoline's string.
  */
 public class TestClassMethodContexts extends AbstractTensorTest {
-
-  private static final String FILE = "tf2_test_class_method_contexts.py";
-
-  /** The index as it runs. */
-  private static final TensorType INDEX = TensorType.of(INT_32, 5);
-
-  /** The features as they run. */
-  private static final TensorType FEATURES = TensorType.of(FLOAT_32, 5, 4);
-
-  /** The index and the features joined in one node, each shape with each dtype. */
-  private static final Set<TensorType> JOINED =
-      Set.of(INDEX, FEATURES, TensorType.of(FLOAT_32, 5), TensorType.of(INT_32, 5, 4));
 
   /** The features converted by a class method that a helper calls read their own type alone. */
   @Test
   public void testHelperFeatures() throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "consume_helper_features", 1, 1, Map.of(2, Set.of(FEATURES)));
+    test(
+        "tf2_test_class_method_helper.py",
+        "consume_features",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 5, 4))));
   }
 
   /** The index converted by a class method that a helper calls reads its own type alone. */
   @Test
   public void testHelperIndex() throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "consume_helper_index", 1, 1, Map.of(2, Set.of(INDEX)));
+    test(
+        "tf2_test_class_method_helper.py",
+        "consume_index",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_32, 5))));
   }
 
   /**
    * The features converted by a class method that a constructor calls read their own type alone.
    */
   @Test
-  public void testConstructedFeatures()
+  public void testConstructorFeatures()
       throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "consume_constructed_features", 1, 1, Map.of(2, Set.of(FEATURES)));
+    test(
+        "tf2_test_class_method_constructor.py",
+        "consume_features",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 5, 4))));
   }
 
   /** The index converted by a class method that a constructor calls reads its own type alone. */
   @Test
-  public void testConstructedIndex() throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "consume_constructed_index", 1, 1, Map.of(2, Set.of(INDEX)));
+  public void testConstructorIndex() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_class_method_constructor.py",
+        "consume_index",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_32, 5))));
   }
 
   /**
@@ -63,36 +70,93 @@ public class TestClassMethodContexts extends AbstractTensorTest {
    * one node for both copies, and the features read the index's types beside their own, each shape
    * with each dtype.
    *
-   * <p>TODO: Reads {@link #FEATURES} alone once wala/ML#1052 separates a constructor that a method
-   * calls by the method's receiver.
+   * <p>TODO: https://github.com/wala/ML/issues/1052; once a constructor that a method calls is
+   * separated by the method's receiver, the features read their own type alone.
    */
   @Test
-  public void testCopiedFeatures() throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "consume_copied_features", 1, 1, Map.of(2, JOINED));
+  public void testCopyFeatures() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_class_method_copy.py",
+        "consume_features",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(FLOAT_32, 5, 4),
+                TensorType.of(INT_32, 5),
+                TensorType.of(FLOAT_32, 5),
+                TensorType.of(INT_32, 5, 4))));
   }
 
   /**
    * The index of a graph's copy, which a method of the graph constructs, reads the features' types
-   * beside its own, as {@link #testCopiedFeatures} explains.
+   * beside its own, as {@link #testCopyFeatures} explains.
    *
-   * <p>TODO: Reads {@link #INDEX} alone once wala/ML#1052 separates a constructor that a method
-   * calls by the method's receiver.
+   * <p>TODO: https://github.com/wala/ML/issues/1052; once a constructor that a method calls is
+   * separated by the method's receiver, the index reads its own type alone.
    */
   @Test
-  public void testCopiedIndex() throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "consume_copied_index", 1, 1, Map.of(2, JOINED));
+  public void testCopyIndex() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_class_method_copy.py",
+        "consume_index",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(INT_32, 5),
+                TensorType.of(FLOAT_32, 5, 4),
+                TensorType.of(FLOAT_32, 5),
+                TensorType.of(INT_32, 5, 4))));
   }
 
   /**
-   * The index converted by a recursive class method that a helper calls: the method's call to
+   * The features converted by a recursive class method that a helper calls. The method's call to
    * itself keeps one site, as a function's does, so its recursive calls have one node for both of
-   * the helper's calls, and the index reads the features' types beside its own, each shape with
+   * the helper's calls, and the features read the index's types beside their own, each shape with
    * each dtype.
    *
-   * <p>TODO: Reads {@link #INDEX} alone once wala/ML#1318 separates a recursive helper's callers.
+   * <p>TODO: https://github.com/wala/ML/issues/1318; once a recursive helper's callers are
+   * separated, the features read their own type alone.
    */
   @Test
-  public void testWalkedIndex() throws ClassHierarchyException, CancelException, IOException {
-    test(FILE, "consume_walked_index", 1, 1, Map.of(2, JOINED));
+  public void testRecursionFeatures() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_class_method_recursion.py",
+        "consume_features",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(FLOAT_32, 5, 4),
+                TensorType.of(INT_32, 5),
+                TensorType.of(FLOAT_32, 5),
+                TensorType.of(INT_32, 5, 4))));
+  }
+
+  /**
+   * The index converted by a recursive class method that a helper calls reads the features' types
+   * beside its own, as {@link #testRecursionFeatures} explains.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1318; once a recursive helper's callers are
+   * separated, the index reads its own type alone.
+   */
+  @Test
+  public void testRecursionIndex() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_class_method_recursion.py",
+        "consume_index",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                TensorType.of(INT_32, 5),
+                TensorType.of(FLOAT_32, 5, 4),
+                TensorType.of(FLOAT_32, 5),
+                TensorType.of(INT_32, 5, 4))));
   }
 }
