@@ -67,8 +67,23 @@ public final class NumpyBehavior {
   private static final Set<String> ENABLERS =
       Set.of("enable_numpy_behavior", "experimental_enable_numpy_behavior");
 
-  /** The names of the functions that import a module by a name computed at run time. */
-  private static final Set<String> DYNAMIC_IMPORTERS = Set.of("import_module", "__import__");
+  /**
+   * The names of the functions that run a module, or other code, the analysis cannot resolve: those
+   * importing a module by a name computed at run time ({@code importlib.import_module}, {@code
+   * __import__}), those loading a module from a spec or a path ({@code exec_module}, {@code
+   * load_module}, {@code imp.load_source}), those running one as a script ({@code runpy.run_path},
+   * {@code runpy.run_module}), and {@code exec}.
+   */
+  private static final Set<String> DYNAMIC_IMPORTERS =
+      Set.of(
+          "import_module",
+          "__import__",
+          "exec_module",
+          "load_module",
+          "load_source",
+          "run_path",
+          "run_module",
+          "exec");
 
   /** The prefix of the global an import reads, which names the imported module's script. */
   private static final String SCRIPT_GLOBAL_PREFIX = "global script ";
