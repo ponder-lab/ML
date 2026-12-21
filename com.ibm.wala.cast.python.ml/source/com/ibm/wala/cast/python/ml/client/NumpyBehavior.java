@@ -94,6 +94,9 @@ public final class NumpyBehavior {
   /** The suffix of a script's file name, which ends its body's type name. */
   private static final String PY_SUFFIX = ".py";
 
+  /** The suffix of a script's file name where a nested type's name continues past it. */
+  private static final String PY_PATH_SUFFIX = PY_SUFFIX + "/";
+
   /** The file name of a module pytest imports before the test modules of its directory. */
   private static final String CONFTEST = "conftest.py";
 
@@ -209,7 +212,7 @@ public final class NumpyBehavior {
       if (entrypoint instanceof PytesttEntrypoint) {
         pytest.addAll(nodes);
         String type = entrypoint.getMethod().getDeclaringClass().getName().toString();
-        int end = type.indexOf(PY_SUFFIX);
+        int end = type.indexOf(PY_PATH_SUFFIX);
         if (end > 0)
           pytest.addAll(bodies.getOrDefault(type.substring(0, end + PY_SUFFIX.length()), Set.of()));
       } else if (!nodes.isEmpty()) processes.add(nodes);
