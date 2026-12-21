@@ -64,14 +64,9 @@ public class TestClassMethodContexts extends AbstractTensorTest {
   }
 
   /**
-   * The features of a graph's copy, which a method of the graph constructs. The method runs once
-   * per graph, but the constructor it calls already allocated the graph, so the receiver context
-   * leaves the call to the call string, which the method has none of to extend: the constructor has
-   * one node for both copies, and the features read the index's types beside their own, each shape
-   * with each dtype.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1052; once a constructor that a method calls is
-   * separated by the method's receiver, the features read their own type alone.
+   * The features of a graph's copy, which a method of the graph constructs, read their own type
+   * alone. The constructor the method calls already allocated the graph, so it is keyed on the
+   * graph's construction root, one per graph here.
    */
   @Test
   public void testCopyFeatures() throws ClassHierarchyException, CancelException, IOException {
@@ -80,21 +75,12 @@ public class TestClassMethodContexts extends AbstractTensorTest {
         "consume_features",
         1,
         1,
-        Map.of(
-            2,
-            Set.of(
-                TensorType.of(FLOAT_32, 5, 4),
-                TensorType.of(INT_32, 5),
-                TensorType.of(FLOAT_32, 5),
-                TensorType.of(INT_32, 5, 4))));
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 5, 4))));
   }
 
   /**
-   * The index of a graph's copy, which a method of the graph constructs, reads the features' types
-   * beside its own, as {@link #testCopyFeatures} explains.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1052; once a constructor that a method calls is
-   * separated by the method's receiver, the index reads its own type alone.
+   * The index of a graph's copy, which a method of the graph constructs, reads its own type alone,
+   * as {@link #testCopyFeatures} explains.
    */
   @Test
   public void testCopyIndex() throws ClassHierarchyException, CancelException, IOException {
@@ -103,13 +89,36 @@ public class TestClassMethodContexts extends AbstractTensorTest {
         "consume_index",
         1,
         1,
-        Map.of(
-            2,
-            Set.of(
-                TensorType.of(INT_32, 5),
-                TensorType.of(FLOAT_32, 5, 4),
-                TensorType.of(FLOAT_32, 5),
-                TensorType.of(INT_32, 5, 4))));
+        Map.of(2, Set.of(TensorType.of(INT_32, 5))));
+  }
+
+  /**
+   * The features of a graph rebuilt in a loop from its own copy read their own type alone. Each
+   * copy has its predecessor's construction root, so the loop's copies share one constructor node
+   * per root, and the call graph stays finite.
+   */
+  @Test
+  public void testRebuildFeatures() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_class_method_rebuild.py",
+        "consume_features",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 5, 4))));
+  }
+
+  /**
+   * The index of a graph rebuilt in a loop from its own copy reads its own type alone, as {@link
+   * #testRebuildFeatures} explains.
+   */
+  @Test
+  public void testRebuildIndex() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_class_method_rebuild.py",
+        "consume_index",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_32, 5))));
   }
 
   /**
