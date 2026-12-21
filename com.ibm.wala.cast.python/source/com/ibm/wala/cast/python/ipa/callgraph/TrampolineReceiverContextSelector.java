@@ -29,9 +29,11 @@ import com.ibm.wala.ipa.callgraph.Context;
 import com.ibm.wala.ipa.callgraph.ContextItem;
 import com.ibm.wala.ipa.callgraph.ContextKey;
 import com.ibm.wala.ipa.callgraph.ContextSelector;
+import com.ibm.wala.ipa.callgraph.impl.Everywhere;
 import com.ibm.wala.ipa.callgraph.propagation.AllocationSiteInNode;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
 import com.ibm.wala.ipa.callgraph.propagation.ReceiverInstanceContext;
+import com.ibm.wala.ipa.callgraph.propagation.cfa.CallStringContext;
 import com.ibm.wala.ipa.callgraph.propagation.cfa.CallerSiteContext;
 import com.ibm.wala.ipa.cha.IClassHierarchy;
 import com.ibm.wala.ipa.summaries.SummarizedMethod;
@@ -765,10 +767,16 @@ public class TrampolineReceiverContextSelector implements ContextSelector {
 
   /**
    * Returns the construction root of the given caller's receiver: the nearest node, among the
-   * receivers' allocating nodes and the anchors reachable from the caller's context, whose own
-   * context is keyed on neither a receiver nor a calling node. An object built by a method of an
-   * object built there has the same root, so keying a constructor on it stays finite however long a
-   * chain of rebuilds runs.
+   * receivers' allocating nodes, the anchors and the calling nodes reachable from the caller's
+   * context, whose own context is keyed on a call string alone ({@link #keyedOnCallString}). Such
+   * contexts are finitely many, and a context keyed on a node or an instance is never one, so
+   * keying a constructor on its root stays finite however long a chain of rebuilds runs: an object
+   * built by a method of an object built there has the same root. A context the walk cannot see
+   * through, such as the one a {@code super} call is analyzed in, ends that path.
+   *
+   * <p>The anchor skips the frames between the root and the caller, so from a node keyed on it,
+   * {@link #repeatsOnChain} does not see their methods. A chain through them stays bounded by
+   * {@link #MAX_CALLER_PAIR_DEPTH}.
    *
    * @param caller The calling {@link CGNode}.
    * @return The root, or {@code null} if the walk finds none within {@link #MAX_CREATOR_VISITS}.
@@ -780,17 +788,29 @@ public class TrampolineReceiverContextSelector implements ContextSelector {
     while (!pending.isEmpty() && visited.size() < MAX_CREATOR_VISITS) {
       CGNode node = pending.poll();
       if (!visited.add(node)) continue;
-      Context context = node.getContext();
-
-      if (!(context instanceof AnchoredCallerSiteContext)
-          && context.get(ContextKey.RECEIVER) == null) return node;
-      upChain(context, pending);
+      if (keyedOnCallString(node.getContext())) return node;
+      upChain(node.getContext(), pending);
     }
     return null;
   }
 
   /**
-   * Adds the nodes a context leads up to: the allocating node of its receiver, then its anchor.
+   * Returns whether a context is keyed on a call string alone, or on nothing, together with any
+   * attributes a summary's result shadows ({@link ShadowedAttributesContext}). Such a context holds
+   * no calling node and no instance, and there are finitely many of them.
+   *
+   * @param context The context.
+   * @return {@code true} iff the context is {@link Everywhere#EVERYWHERE} or a {@link
+   *     CallStringContext}, possibly with shadowed attributes.
+   */
+  private static boolean keyedOnCallString(Context context) {
+    if (context instanceof ShadowedAttributesContext shadowed) context = shadowed.base;
+    return context == Everywhere.EVERYWHERE || context.getClass() == CallStringContext.class;
+  }
+
+  /**
+   * Adds the nodes a context leads up to: the allocating node of its receiver, its anchor, and its
+   * calling node.
    *
    * @param context The context.
    * @param pending The nodes to visit, which this extends.
@@ -802,6 +822,8 @@ public class TrampolineReceiverContextSelector implements ContextSelector {
     }
 
     if (context instanceof AnchoredCallerSiteContext anchored) pending.add(anchored.getAnchor());
+
+    if (context.get(ContextKey.CALLER) instanceof CGNode node) pending.add(node);
   }
 
   /**
