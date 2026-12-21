@@ -153,6 +153,36 @@ public class TestKerasPredict extends AbstractTensorTest {
   }
 
   /**
+   * Given {@code steps} and a {@code batch_size} no constant holds, {@code predict} returns as many
+   * rows as those batches hold, a number the call does not show.
+   */
+  @Test
+  public void testPredictUnreadBatchSize()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_keras_predict_unread_batch_size.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_3_FLOAT32)));
+  }
+
+  /**
+   * Given {@code steps} batches of {@code batch_size} over rows no constant holds, {@code predict}
+   * returns at most those batches' rows, a number the call does not show.
+   */
+  @Test
+  public void testPredictUnreadRowsSteps()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_keras_predict_unread_rows_steps.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_3_FLOAT32)));
+  }
+
+  /**
    * Given either an array or a generator of batches, {@code predict} returns the array's rows or as
    * many as the generator yields. The forward pass over a generator's batches is untyped, so its
    * array's shape is unknown rather than of unresolved rows.
@@ -215,6 +245,21 @@ public class TestKerasPredict extends AbstractTensorTest {
         1,
         1,
         Map.of(2, Set.of(TensorType.of(FLOAT_32, 30, 3, 5))));
+  }
+
+  /**
+   * A functional model built with a list of one output returns, from {@code predict}, that output's
+   * array itself, so an element is a row of it.
+   */
+  @Test
+  public void testPredictOneOutputList()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_keras_predict_one_output_list.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_3_5_FLOAT32)));
   }
 
   /** An element of the array {@code predict} returns is a row of it. */
