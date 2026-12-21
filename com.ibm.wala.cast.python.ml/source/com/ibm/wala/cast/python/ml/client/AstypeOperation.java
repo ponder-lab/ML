@@ -2,7 +2,9 @@ package com.ibm.wala.cast.python.ml.client;
 
 import static com.ibm.wala.cast.python.ml.client.Loggables.describe;
 import static com.ibm.wala.cast.python.util.Util.excludeClientOnlyKeys;
+import static com.ibm.wala.cast.python.util.Util.isClientOnlyKey;
 
+import com.ibm.wala.cast.python.ml.types.TensorFlowTypes;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorOrigin;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
@@ -125,35 +127,78 @@ public class AstypeOperation extends TensorGenerator {
 
   /**
    * The objects of a receiver that may carry an {@code astype} method, where it holds others too
-   * (<a href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>). Only such an object
-   * reaches this body through {@code x.astype}; at run time the read raises for the others. A
-   * merged receiver, such as a helper's parameter that an array and a matrix both reach, holds them
-   * too. An object of a type of {@link #WITHOUT_ASTYPE} carries no such method: its model gives its
-   * instances every method they have, and {@code astype} is not one.
+   * (<a href="https://github.com/wala/ML/issues/1418">wala/ML#1418</a>, <a
+   * href="https://github.com/wala/ML/issues/1533">wala/ML#1533</a>). Only such an object reaches
+   * this body through {@code x.astype}; at run time the read raises for the others. A merged
+   * receiver, such as a helper's parameter that an array and a tensor both reach, holds them too.
+   * An object of a type of {@link #WITHOUT_ASTYPE} carries no such method, and a {@code tf.Tensor}
+   * carries it only where the program may run with NumPy behavior enabled ({@link NumpyBehavior}).
    *
-   * @param receiver The receiver's objects.
+   * <p>A key for points-to clients only is no value, with or without the method: the filter keeps
+   * it as the unfiltered receiver holds it, and it decides nothing.
+   *
    * @param builder The builder.
-   * @return The objects that may carry the method, or {@code null} when every object may or none
-   *     does, which tells nothing.
+   * @param receiver The receiver's objects.
+   * @return The objects that may carry the method, with the receiver's keys for points-to clients
+   *     only, or {@code null} when every other object may carry it or none does, which tells
+   *     nothing.
    */
-  private static OrdinalSet<InstanceKey> carryingAstype(
+  private OrdinalSet<InstanceKey> carryingAstype(
       PropagationCallGraphBuilder builder, OrdinalSet<InstanceKey> receiver) {
     if (receiver == null || receiver.isEmpty()) return null;
-    List<InstanceKey> carrying = new ArrayList<>();
+    List<InstanceKey> kept = new ArrayList<>();
+    boolean carries = false;
     boolean lacking = false;
-    for (InstanceKey object : excludeClientOnlyKeys(receiver))
-      if (WITHOUT_ASTYPE.contains(object.concreteType().getReference())) lacking = true;
-      else carrying.add(object);
 
-    if (!lacking || carrying.isEmpty()) return null;
-    return OrdinalSet.toOrdinalSet(carrying, builder.getPointerAnalysis().getInstanceKeyMapping());
+    for (InstanceKey object : receiver) {
+      if (isClientOnlyKey(object)) {
+        kept.add(object);
+        continue;
+      }
+
+      if (this.mayCarryAstype(builder, object)) {
+        kept.add(object);
+        carries = true;
+      } else lacking = true;
+    }
+
+    if (!lacking || !carries) return null;
+    return OrdinalSet.toOrdinalSet(kept, builder.getPointerAnalysis().getInstanceKeyMapping());
   }
 
   /**
-   * The types whose instances have no {@code astype} method: a {@code tf_sparse} {@code
-   * SparseMatrix}, which converts its values with {@code cast_value} instead.
+   * Whether an object may carry an {@code astype} method: not one of a type of {@link
+   * #WITHOUT_ASTYPE}, and a {@code tf.Tensor} only where the program may run with NumPy behavior
+   * enabled ({@link NumpyBehavior}).
+   *
+   * @param builder The builder.
+   * @param object The object.
+   * @return {@code true} iff the object may carry the method.
    */
-  private static final Set<TypeReference> WITHOUT_ASTYPE = Set.of(TfSparseTypes.SPARSE_MATRIX_TYPE);
+  private boolean mayCarryAstype(PropagationCallGraphBuilder builder, InstanceKey object) {
+    if (object.concreteType() == null) return true;
+    TypeReference type = object.concreteType().getReference();
+
+    if (WITHOUT_ASTYPE.contains(type)) return false;
+
+    // The anchor's node runs where the call does: the caller's frame for a source anchor, and the
+    // operation's body, which the same processes reach, for a manual one.
+    if (type.equals(TensorFlowTypes.TENSOR_TYPE))
+      return NumpyBehavior.mayBeEnabled(builder, this.getNode());
+    return true;
+  }
+
+  /**
+   * The types whose instances have no {@code astype} method, whether or not the program enables
+   * NumPy behavior: a {@code tf_sparse} {@code SparseMatrix}, which converts its values with {@code
+   * cast_value} instead, and a {@code tf.Variable} and a {@code tf.SparseTensor}, which NumPy
+   * behavior leaves without NumPy's methods.
+   */
+  private static final Set<TypeReference> WITHOUT_ASTYPE =
+      Set.of(
+          TfSparseTypes.SPARSE_MATRIX_TYPE,
+          TensorFlowTypes.VARIABLES_VARIABLE,
+          TensorFlowTypes.SPARSE_TENSOR_TYPE);
 
   private int getReceiverVn() {
     com.ibm.wala.cast.python.ssa.PythonInvokeInstruction call = getInvokeInstruction();
@@ -239,14 +284,45 @@ public class AstypeOperation extends TensorGenerator {
   }
 
   /**
-   * Returns the producing library of the modeled value: an }ndarray.astype(...)` call, so the value
-   * is an ndarray (wala/ML#724).
+   * Returns the producing library of the modeled value, which follows the receiver (wala/ML#724,
+   * wala/ML#983): an ndarray's {@code astype} returns an ndarray, and a {@code tf.Tensor}'s, which
+   * exists only under NumPy behavior, returns a {@code Tensor}. Only the receiver's objects that
+   * may carry the method count, and an object of the tensor type counts as a tensor only where the
+   * program may run with NumPy behavior enabled. A receiver that does not resolve reads as an
+   * ndarray, the method's owner in every case but that opt-in.
    *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
-   * @return {@link TensorOrigin#NUMPY}, singleton.
+   * @return {@link TensorOrigin#TENSORFLOW} for a tensor among the receiver's objects where NumPy
+   *     behavior may be enabled and {@link TensorOrigin#NUMPY} for any other, or {@link
+   *     TensorOrigin#NUMPY}, singleton, when none resolves.
    */
   @Override
   protected Set<TensorOrigin> getOrigins(PropagationCallGraphBuilder builder) {
-    return EnumSet.of(TensorOrigin.NUMPY);
+    // A source anchor holds the call, and with it the receiver, in its own frame; a manual anchor
+    // finds the receiver at the calls dispatching to its body.
+    int receiverVn = this.getInvokeInstruction() != null ? this.getReceiverVn() : -1;
+    OrdinalSet<InstanceKey> receiver =
+        receiverVn > 0
+            ? builder
+                .getPointerAnalysis()
+                .getPointsToSet(builder.getPointerKeyForLocal(this.getNode(), receiverVn))
+            : this.getArgumentPointsToSet(builder, RECEIVER_PARAMETER_POSITION, null);
+    OrdinalSet<InstanceKey> carrying = this.carryingAstype(builder, receiver);
+    if (carrying != null) receiver = carrying;
+
+    Set<TensorOrigin> ret = EnumSet.noneOf(TensorOrigin.class);
+    if (receiver != null)
+      for (InstanceKey object : excludeClientOnlyKeys(receiver))
+        // A tensor carries the method only under NumPy behavior. An object of the tensor type that
+        // reaches the call elsewhere is no tensor at run time, as a Keras `predict` output was
+        // before wala/ML#1535, and the method's owner is an ndarray.
+        ret.add(
+            object.concreteType() != null
+                    && object.concreteType().getReference().equals(TensorFlowTypes.TENSOR_TYPE)
+                    && this.mayCarryAstype(builder, object)
+                ? TensorOrigin.TENSORFLOW
+                : TensorOrigin.NUMPY);
+    LOGGER.fine(() -> "AstypeOperation.getOrigins: " + describe(source) + " -> " + ret + ".");
+    return ret.isEmpty() ? EnumSet.of(TensorOrigin.NUMPY) : ret;
   }
 }
