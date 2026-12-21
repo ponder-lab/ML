@@ -428,23 +428,18 @@ public abstract class PassThroughUnaryTensorGenerator extends TensorGenerator {
   }
 
   /**
-   * Whether this operation cannot execute because its input is exactly the None constant
-   * (wala/ML#962): the wala/ML#961 predicate, read from this generator's own frame (a manual anchor
-   * resolves the argument through its callers, so a producer node shared by a None-passing caller
-   * and a tensor-passing caller sees both and answers {@code false}, the conservative verdict).
-   * {@code false} for an operation whose input may legitimately be None.
+   * {@inheritDoc}
    *
-   * @param builder The {@link PropagationCallGraphBuilder} used for the argument read.
-   * @return {@code true} iff the input's points-to set is non-empty and holds only the None
-   *     constant and this operation raises on None.
+   * <p>The input, when this operation {@linkplain #inputRaisesOnNone() raises on a None input}
+   * (wala/ML#961). A subclass that reads further tensor arguments adds them, so the rule holds
+   * however the subclass reads its arguments.
    */
-  public boolean inputIsNoneOnly(PropagationCallGraphBuilder builder) {
-    if (!inputRaisesOnNone() || getInputParameterPosition() == UNDEFINED_PARAMETER_POSITION)
-      return false;
-    OrdinalSet<InstanceKey> pts =
-        this.getArgumentPointsToSet(builder, getInputParameterPosition(), getInputParameterName());
-    LOGGER.fine(() -> "wala/ML#962 inputIsNoneOnly node=" + this.getNode() + " pts=" + pts);
-    return pts != null && !pts.isEmpty() && allNullConstants(pts);
+  @Override
+  protected List<TensorArgument> argumentsRaisingOnNone() {
+    if (!this.inputRaisesOnNone()
+        || this.getInputParameterPosition() == UNDEFINED_PARAMETER_POSITION) return List.of();
+    return List.of(
+        new TensorArgument(this.getInputParameterPosition(), this.getInputParameterName()));
   }
 
   /**

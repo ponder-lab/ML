@@ -141,4 +141,14 @@ public class Shape extends TensorGenerator {
   protected String getDTypeParameterName() {
     return Parameters.OUT_TYPE.getName();
   }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The input, which TensorFlow converts to a tensor (wala/ML#961).
+   */
+  @Override
+  protected List<TensorArgument> argumentsRaisingOnNone() {
+    return List.of(new TensorArgument(Parameters.INPUT.getIndex(), Parameters.INPUT.getName()));
+  }
 }

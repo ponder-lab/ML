@@ -26,11 +26,9 @@ import com.ibm.wala.ipa.callgraph.propagation.PointerAnalysis;
 import com.ibm.wala.ipa.callgraph.propagation.PointerKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointsToSetVariable;
 import com.ibm.wala.ipa.callgraph.propagation.PropagationCallGraphBuilder;
-import com.ibm.wala.ssa.SSAAbstractInvokeInstruction;
 import com.ibm.wala.types.FieldReference;
 import com.ibm.wala.types.TypeReference;
 import com.ibm.wala.util.collections.HashSetFactory;
-import com.ibm.wala.util.collections.Pair;
 import com.ibm.wala.util.intset.OrdinalSet;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -829,115 +827,6 @@ public class Concat extends TensorGenerator {
     return ret == null ? this.getDefaultAxis() : ret;
   }
 
-  /**
-   * Whether this concat cannot execute: every caller passes it lists or tuples only, all visible,
-   * and each has an element that is the {@code None} constant (wala/ML#961) or a value every
-   * producer of which cannot run on its {@code None}-only input (wala/ML#962). Such a concat
-   * raises, so its result is no tensor. A caller whose argument has no allocation the points-to
-   * analysis sees could pass a list that executes, so it makes the answer {@code false} rather than
-   * being left out (the silent-skip class of wala/ML#900).
-   *
-   * @param builder The {@link PropagationCallGraphBuilder} resolving elements and producers.
-   * @return {@code true} iff every caller's every list has such an element.
-   */
-  private boolean cannotExecute(PropagationCallGraphBuilder builder) {
-    int valuesVn = getArgumentValueNumber(this.getValuesParameterIndex());
-    if (valuesVn <= 0) return false;
-    CGNode node = this.getNode();
-    // Anchored on the call's result, the generator reads the argument at that one call site, in
-    // the calling frame; anchored on the concat's own body, every caller passes it.
-    if (this.getInvokeInstruction() != null) return listsCannotExecute(builder, node, valuesVn);
-    int paramPos = parameterPosition(node, valuesVn);
-    if (paramPos < 0) return false;
-    boolean anyCaller = false;
-    for (Pair<CGNode, SSAAbstractInvokeInstruction> callerInvoke :
-        getCallerInvokes(builder, node)) {
-      anyCaller = true;
-      int argVn = callerArgumentValueNumber(callerInvoke.snd, paramPos);
-      if (argVn <= 0 || !listsCannotExecute(builder, callerInvoke.fst, argVn)) return false;
-    }
-    return anyCaller;
-  }
-
-  /**
-   * Whether a value is visible, only lists or tuples, and each has an element that cannot execute.
-   *
-   * @param builder The {@link PropagationCallGraphBuilder} resolving elements and producers.
-   * @param node The node whose frame holds the value.
-   * @param vn The value's number.
-   * @return {@code true} iff the value's points-to set is non-empty and every member is a list or
-   *     tuple with an element that cannot execute.
-   */
-  private boolean listsCannotExecute(PropagationCallGraphBuilder builder, CGNode node, int vn) {
-    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
-    // A literal list's key is implicitly represented; the pointer analysis computes its contents.
-    OrdinalSet<InstanceKey> pts =
-        excludeClientOnlyKeys(pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, vn)));
-    if (pts == null || pts.isEmpty()) return false;
-    for (InstanceKey valIk : pts) {
-      AllocationSiteInNode asin = getAllocationSiteInNode(valIk);
-      if (asin == null) return false;
-      TypeReference ref = asin.concreteType().getReference();
-      if (!(ref.equals(list) || ref.equals(tuple))) return false;
-      OrdinalSet<InstanceKey> catalog =
-          excludeClientOnlyCatalogKeys(
-              pa.getPointsToSet(
-                  ((AstPointerKeyFactory) builder.getPointerKeyFactory())
-                      .getPointerKeyForObjectCatalog(asin)));
-      if (!cannotExecute(builder, asin, catalog)) return false;
-    }
-    return true;
-  }
-
-  /**
-   * Whether a list or tuple this concat receives has an element that cannot execute; see {@link
-   * #cannotExecute(PropagationCallGraphBuilder)}.
-   *
-   * @param builder The {@link PropagationCallGraphBuilder} resolving elements and producers.
-   * @param listAsin The list or tuple.
-   * @param catalog The list's object catalog.
-   * @return {@code true} iff some element cannot execute.
-   */
-  private boolean cannotExecute(
-      PropagationCallGraphBuilder builder,
-      AllocationSiteInNode listAsin,
-      OrdinalSet<InstanceKey> catalog) {
-    for (InstanceKey catalogIK : catalog) {
-      if (!(catalogIK instanceof ConstantKey)) continue;
-      Integer fieldIndex = getFieldIndex((ConstantKey<?>) catalogIK);
-      if (fieldIndex == null) continue;
-      OrdinalSet<InstanceKey> elemPts = getElementPts(builder, listAsin, catalog, fieldIndex);
-      if (elemPts != null && (allNullConstants(elemPts) || allInfeasible(builder, elemPts)))
-        return true;
-    }
-    return false;
-  }
-
-  /**
-   * Resolves the points-to set of the element at {@code fieldIndex} on the given list/tuple alloc,
-   * or {@code null} if the field can't be resolved.
-   */
-  protected OrdinalSet<InstanceKey> getElementPts(
-      PropagationCallGraphBuilder builder,
-      AllocationSiteInNode listAsin,
-      OrdinalSet<InstanceKey> catalog,
-      int fieldIndex) {
-    for (InstanceKey catalogIK : catalog) {
-      if (!(catalogIK instanceof ConstantKey)) continue;
-      Integer idx = getFieldIndex((ConstantKey<?>) catalogIK);
-      if (idx == null || idx != fieldIndex) continue;
-      FieldReference subscript =
-          FieldReference.findOrCreate(
-              Root, findOrCreateAsciiAtom(Integer.toString(fieldIndex)), Root);
-      IField f = builder.getClassHierarchy().resolveField(subscript);
-      if (f == null) continue;
-      PointerKey pk = builder.getPointerKeyForInstanceField(listAsin, f);
-      if (pk == null) continue; // No key for the None constant's fields (wala/ML#964).
-      return excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
-    }
-    return null;
-  }
-
   @Override
   protected int getShapeParameterPosition() {
     return UNDEFINED_PARAMETER_POSITION;
@@ -988,36 +877,6 @@ public class Concat extends TensorGenerator {
   }
 
   /**
-   * Whether an element is infeasible (wala/ML#962): its points-to set is non-empty and every member
-   * is produced by an operation that cannot execute on its None-only input, or by a concat with
-   * such an element. The quantifier is universal, as {@link #allNullConstants}'s is: a set mixing
-   * an infeasible piece with a live tensor (a merged arm, or a producer shared by a None-passing
-   * and a tensor-passing caller) says the element may be live, so the concat may execute and stays
-   * typed.
-   *
-   * @param builder The {@link PropagationCallGraphBuilder} resolving producers.
-   * @param elemPts The element's points-to set.
-   * @return {@code true} iff the set is non-empty and every member is provably infeasible.
-   */
-  private static boolean allInfeasible(
-      PropagationCallGraphBuilder builder, OrdinalSet<InstanceKey> elemPts) {
-    return allInfeasible(builder, elemPts, HashSetFactory.make());
-  }
-
-  private static boolean allInfeasible(
-      PropagationCallGraphBuilder builder,
-      OrdinalSet<InstanceKey> elemPts,
-      Set<InstanceKey> visited) {
-    if (elemPts == null || elemPts.isEmpty()) return false;
-    for (InstanceKey ik : elemPts) {
-      boolean infeasible = isInfeasibleByNoneInput(builder, ik, visited);
-      LOGGER.fine(() -> "wala/ML#962 element " + ik + " infeasible=" + infeasible);
-      if (!infeasible) return false;
-    }
-    return true;
-  }
-
-  /**
    * Whether this concat has an infeasible element (wala/ML#962), read from this generator's own
    * frame; used when this concat is itself the producer of another concat's element.
    *
@@ -1051,5 +910,16 @@ public class Concat extends TensorGenerator {
       }
     }
     return false;
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A concat cannot execute when its {@code values} list cannot become a tensor; see {@link
+   * #listArgumentCannotExecute(PropagationCallGraphBuilder, int)}.
+   */
+  @Override
+  public boolean cannotExecute(PropagationCallGraphBuilder builder) {
+    return this.listArgumentCannotExecute(builder, this.getValuesParameterIndex());
   }
 }

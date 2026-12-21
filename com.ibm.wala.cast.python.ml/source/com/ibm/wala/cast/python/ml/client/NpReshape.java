@@ -133,4 +133,15 @@ public class NpReshape extends Reshape {
   protected Set<TensorOrigin> getOrigins(PropagationCallGraphBuilder builder) {
     return EnumSet.of(TensorOrigin.NUMPY);
   }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>None: NumPy reshapes a {@code None} as an array of objects, so {@code np.reshape(None, -1)}
+   * executes, unlike {@code tf.reshape} (wala/ML#961).
+   */
+  @Override
+  protected List<TensorArgument> argumentsRaisingOnNone() {
+    return List.of();
+  }
 }

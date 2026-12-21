@@ -103,4 +103,14 @@ public class GatherNd extends PassThroughUnaryTensorGenerator {
   protected TypeFeed getTypeFeed(PropagationCallGraphBuilder builder) {
     return this.getTypeFeed(builder, TypeFeedKind.DTYPE_ONLY);
   }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The {@code indices} too, which TensorFlow converts to a tensor as it does {@code params}.
+   */
+  @Override
+  protected List<TensorArgument> argumentsRaisingOnNone() {
+    return plus(super.argumentsRaisingOnNone(), new TensorArgument(1, "indices"));
+  }
 }

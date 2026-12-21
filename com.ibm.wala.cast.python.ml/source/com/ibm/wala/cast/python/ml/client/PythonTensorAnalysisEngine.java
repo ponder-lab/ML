@@ -5920,6 +5920,9 @@ public class PythonTensorAnalysisEngine extends PythonAnalysisEngine<TensorTypeA
         } catch (IllegalArgumentException e) {
           continue;
         }
+        // An operation that cannot execute is no tensor, so nothing feeds its result: a ⊥ seed's
+        // feed would otherwise refill it from the operands (wala/ML#961, wala/ML#1009).
+        if (generator.cannotExecute(builder)) continue;
         // A feed is declared here, outside the worklist resolver, which takes what a generator's
         // reads throw as no reading. A feed whose reads throw declares none, so the seed stays as
         // read rather than the analysis failing (wala/ML#1357).

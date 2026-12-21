@@ -62,4 +62,15 @@ public class NpStack extends Stack {
   protected Set<TensorOrigin> getOrigins(PropagationCallGraphBuilder builder) {
     return EnumSet.of(TensorOrigin.NUMPY);
   }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>Never: NumPy stacks a {@code None} as an object, so {@code np.stack([None, None])} executes,
+   * unlike {@code tf.stack} (wala/ML#961).
+   */
+  @Override
+  public boolean cannotExecute(PropagationCallGraphBuilder builder) {
+    return false;
+  }
 }
