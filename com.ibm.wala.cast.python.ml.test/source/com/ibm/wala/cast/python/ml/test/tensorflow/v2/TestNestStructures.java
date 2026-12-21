@@ -227,4 +227,35 @@ public class TestNestStructures extends AbstractTensorTest {
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
     test(FILE, "flat_iteration", 1, 1, Map.of(2, Set.of(TENSOR_3_5_FLOAT32, TENSOR_4_5_FLOAT32)));
   }
+
+  /**
+   * A subscript of what {@code map_structure} returns over a tensor reads a row of the function's
+   * result, which takes the tensor's place.
+   */
+  @Test
+  public void testMapStructureLeafSubscript()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_nest_map_structure_leaf_subscript.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
+
+  /**
+   * A subscript of what {@code map_structure} returns over a list reads the function's results for
+   * the list's elements, not rows of them, as no edge fills a rebuilt list's place. The summary
+   * holds every result at every position, so the subscript reads each element's.
+   */
+  @Test
+  public void testMapStructureListSubscript()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_nest_map_structure_list_subscript.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_FLOAT32, TENSOR_4_3_FLOAT32)));
+  }
 }

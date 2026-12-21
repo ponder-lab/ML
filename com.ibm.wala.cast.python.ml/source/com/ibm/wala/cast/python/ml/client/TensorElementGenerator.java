@@ -111,6 +111,10 @@ public class TensorElementGenerator extends TensorGenerator implements Delegatin
       List<ModelCall.OutputDisplay> positions = call.getSequenceOutputGenerators(builder);
       if (positions != null) return call.getOutputElementShapes(builder, positions, this.index());
     }
+    // A Keras `predict` of such a model returns a list of arrays, one per output (wala/ML#1535).
+    if (this.containerGenerator instanceof KerasPredictOutput predict
+        && predict.hasSequenceOutputs(builder))
+      return predict.getOutputElementShapes(builder, this.index());
     Set<List<Dimension<?>>> containerShapes = this.containerGenerator.getShapes(builder);
     if (containerShapes == null) return null;
     Set<List<Dimension<?>>> ret = HashSetFactory.make();
@@ -136,6 +140,9 @@ public class TensorElementGenerator extends TensorGenerator implements Delegatin
       List<ModelCall.OutputDisplay> positions = call.getSequenceOutputGenerators(builder);
       if (positions != null) return call.getOutputElementDTypes(builder, positions, this.index());
     }
+    if (this.containerGenerator instanceof KerasPredictOutput predict
+        && predict.hasSequenceOutputs(builder))
+      return predict.getOutputElementDTypes(builder, this.index());
     return this.containerGenerator.getDTypes(builder);
   }
 
