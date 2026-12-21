@@ -17,12 +17,11 @@ public class TestNumpyBehavior extends AbstractTensorTest {
 
   /**
    * Without NumPy behavior, the tensor a helper's parameter holds beside an array has no {@code
-   * astype}, so it reaches the consumer as itself only. The float64 array is the unconverted array
-   * of the guard's untaken arm, <a
-   * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>'s.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1053; once the guard's untaken arm no longer joins
-   * the unconverted array, drop the float64 array.
+   * astype}, so it reaches the consumer as itself only. Each construction reaches the helper in its
+   * own node (<a href="https://github.com/wala/ML/issues/1052">wala/ML#1052</a>), so the helper's
+   * {@code isinstance} test is decided for each value (<a
+   * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>) and the array reaches the
+   * consumer converted only.
    */
   @Test
   public void testWithout() throws ClassHierarchyException, CancelException, IOException {
@@ -31,12 +30,7 @@ public class TestNumpyBehavior extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(
-            2,
-            Set.of(
-                TensorType.of(FLOAT_64, 5, 5),
-                TensorType.of(FLOAT_32, 5, 20),
-                TensorType.of(FLOAT_64, 5, 20))));
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 5, 5), TensorType.of(FLOAT_32, 5, 20))));
   }
 
   /**
@@ -57,11 +51,11 @@ public class TestNumpyBehavior extends AbstractTensorTest {
 
   /**
    * NumPy behavior gives a {@code tf.Variable} no {@code astype}, so the variable reaches the
-   * consumer as itself only. The float64 array is <a
-   * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>'s.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1053; once the guard's untaken arm no longer joins
-   * the unconverted array, drop the float64 array.
+   * consumer as itself only. Each construction reaches the helper in its own node (<a
+   * href="https://github.com/wala/ML/issues/1052">wala/ML#1052</a>), so the helper's {@code
+   * isinstance} test is decided for each value (<a
+   * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>) and the array reaches the
+   * consumer converted only.
    */
   @Test
   public void testVariable() throws ClassHierarchyException, CancelException, IOException {
@@ -70,21 +64,16 @@ public class TestNumpyBehavior extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(
-            2,
-            Set.of(
-                TensorType.of(FLOAT_64, 5, 5),
-                TensorType.of(FLOAT_32, 5, 20),
-                TensorType.of(FLOAT_64, 5, 20))));
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 5, 5), TensorType.of(FLOAT_32, 5, 20))));
   }
 
   /**
    * NumPy behavior gives a {@code tf.SparseTensor} no {@code astype}, so the sparse tensor reaches
-   * the consumer as itself only. The float64 array is <a
-   * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>'s.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1053; once the guard's untaken arm no longer joins
-   * the unconverted array, drop the float64 array.
+   * the consumer as itself only. Each construction reaches the helper in its own node (<a
+   * href="https://github.com/wala/ML/issues/1052">wala/ML#1052</a>), so the helper's {@code
+   * isinstance} test is decided for each value (<a
+   * href="https://github.com/wala/ML/issues/1053">wala/ML#1053</a>) and the array reaches the
+   * consumer converted only.
    */
   @Test
   public void testSparseTensor() throws ClassHierarchyException, CancelException, IOException {
@@ -94,11 +83,7 @@ public class TestNumpyBehavior extends AbstractTensorTest {
         1,
         1,
         Map.of(
-            2,
-            Set.of(
-                TensorType.of(FLOAT_64, 5, 5).asSparse(),
-                TensorType.of(FLOAT_32, 5, 20),
-                TensorType.of(FLOAT_64, 5, 20))));
+            2, Set.of(TensorType.of(FLOAT_64, 5, 5).asSparse(), TensorType.of(FLOAT_32, 5, 20))));
   }
 
   /** Under NumPy behavior, the helper converts the tensor too. */

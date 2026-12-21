@@ -554,8 +554,13 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
 
   /**
    * An object of a class the program defines, which carries a float64 dtype but is no array, is not
-   * one a call of a tensor makes, so it may pass the helper's test unconverted and the float64
-   * array beside it keeps its dtype (wala/ML#1053).
+   * one a call of a tensor makes, so it may pass the helper's test unconverted (wala/ML#1053). The
+   * helper is analyzed for each construction (wala/ML#1052), so the array is converted, and for the
+   * object, whose test is left undecided, the {@code astype} call it never reaches reads as a
+   * float32 tensor of unknown shape.
+   *
+   * <p>TODO: https://github.com/wala/ML/issues/1542; once the test is decided false for an instance
+   * of a program class, the consumer reads the converted array alone.
    */
   @Test
   public void testObject() throws ClassHierarchyException, CancelException, IOException {
@@ -564,13 +569,14 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
         "consume",
         1,
         1,
-        Map.of(2, Set.of(TensorType.of(FLOAT_32, 4, 3), TensorType.of(FLOAT_64, 4, 3))));
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 4, 3), TENSOR_UNKNOWN_SHAPE_FLOAT32)));
   }
 
   /**
    * Arithmetic on NumPy scalars makes a scalar, of rank 0, which may be no array, so the helper's
-   * array test is left undecided for it and the float64 array beside it keeps its dtype as well
-   * (wala/ML#1053). The float32 scalar is the conversion the scalar never takes.
+   * array test is left undecided for it (wala/ML#1053). The helper is analyzed for each
+   * construction (wala/ML#1052), so the float64 array beside it is converted. The float32 scalar is
+   * the conversion the scalar never takes.
    */
   @Test
   public void testScalarArithmetic() throws ClassHierarchyException, CancelException, IOException {
@@ -581,11 +587,7 @@ public class TestDTypeGuardRefinement extends AbstractTensorTest {
         1,
         Map.of(
             2,
-            Set.of(
-                TensorType.of(FLOAT_32, 3),
-                TensorType.of(FLOAT_64, 3),
-                TensorType.of(FLOAT_32),
-                TensorType.of(FLOAT_64))));
+            Set.of(TensorType.of(FLOAT_32, 3), TensorType.of(FLOAT_32), TensorType.of(FLOAT_64))));
   }
 
   /**
