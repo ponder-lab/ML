@@ -1,8 +1,10 @@
 package com.ibm.wala.cast.python.ml.client;
 
 import com.ibm.wala.cast.ir.ssa.AstGlobalRead;
+import com.ibm.wala.cast.loader.AstMethod;
 import com.ibm.wala.cast.python.ipa.callgraph.PytesttEntrypoint;
 import com.ibm.wala.cast.python.ssa.PythonPropertyRead;
+import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.classLoader.IMethod;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.CallGraph;
@@ -24,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
@@ -50,7 +53,7 @@ import java.util.logging.Logger;
  * alias of the call, and a call the analysis does not model; a stray name costs only precision. A
  * process that imports a module by a name computed at run time may import an enabling module the
  * analysis cannot see, so such a process counts as enabling whenever any code of the program reads
- * an enabler.
+ * an enabler, whether or not the call graph reaches that code.
  */
 public final class NumpyBehavior {
 
@@ -138,18 +141,13 @@ public final class NumpyBehavior {
         bodies.computeIfAbsent(type, k -> HashSetFactory.make()).add(node);
     }
 
-    Map<CGNode, Facts> facts = HashMapFactory.make();
-    boolean anyEnabler = false;
-    for (CGNode node : cg)
-      if (isProgramCode(node.getMethod()) && facts(node, facts).enabler()) {
-        anyEnabler = true;
-        break;
-      }
+    boolean anyEnabler = anyEnabler(builder);
 
     Set<CGNode> enabled = HashSetFactory.make();
     Set<CGNode> reached = HashSetFactory.make();
 
     if (anyEnabler) {
+      Map<CGNode, Facts> facts = HashMapFactory.make();
       for (Collection<CGNode> roots : processes(builder, cg, bodies)) {
         Set<CGNode> reach = reach(cg, bodies, roots, facts);
         reached.addAll(reach);
@@ -265,6 +263,36 @@ public final class NumpyBehavior {
           return new Facts(
               imports, program && reads(ir, ENABLERS), program && reads(ir, DYNAMIC_IMPORTERS));
         });
+  }
+
+  /**
+   * Whether any program code reads an enabler, whether or not the call graph reaches it. Code the
+   * call graph does not reach can still run: a function of a module imported by a name computed at
+   * run time, which the analysis cannot resolve, is exactly that code, and the processes that may
+   * import it enable NumPy behavior only if this answers {@code true}.
+   *
+   * @param builder The builder whose class hierarchy holds the program.
+   * @return {@code true} iff a method of a program script reads an enabler, or one's IR cannot be
+   *     read.
+   */
+  private static boolean anyEnabler(PropagationCallGraphBuilder builder) {
+    for (IClass type : builder.getClassHierarchy()) {
+      Collection<? extends IMethod> methods = type.getDeclaredMethods();
+      if (methods == null) continue;
+      for (IMethod method : methods) {
+        if (!(method instanceof AstMethod) || method.isWalaSynthetic() || !isProgramCode(method))
+          continue;
+        IR ir;
+        try {
+          ir = builder.getAnalysisCache().getIR(method);
+        } catch (RuntimeException e) {
+          LOGGER.log(Level.FINE, e, () -> "Cannot read the IR of " + method + ".");
+          return true;
+        }
+        if (ir != null && reads(ir, ENABLERS)) return true;
+      }
+    }
+    return false;
   }
 
   /**
