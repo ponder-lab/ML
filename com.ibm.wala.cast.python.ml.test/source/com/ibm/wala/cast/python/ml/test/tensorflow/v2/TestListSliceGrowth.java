@@ -55,9 +55,6 @@ public class TestListSliceGrowth extends AbstractTensorTest {
   /**
    * A list grown by {@code +=}. Its slice is a list of its own holding the elements the list held
    * (wala/ML#1487), which give the dtype.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1069; the result of {@code +=} holds none of the
-   * elements it adds.
    */
   @Test
   public void testAugmented() throws ClassHierarchyException, CancelException, IOException {
