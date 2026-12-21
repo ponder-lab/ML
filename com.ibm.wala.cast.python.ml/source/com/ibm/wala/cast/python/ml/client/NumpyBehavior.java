@@ -324,13 +324,15 @@ public final class NumpyBehavior {
     SymbolTable st = ir.getSymbolTable();
     for (SSAInstruction instruction : ir.getInstructions()) {
       String name = null;
-      if (instruction instanceof SSAGetInstruction get)
+      // A global read is a field read whose field name carries a "global " prefix, so it is tested
+      // first, for its bare name.
+      if (instruction instanceof AstGlobalRead read)
+        name = read.getGlobalName().substring(read.getGlobalName().lastIndexOf(' ') + 1);
+      else if (instruction instanceof SSAGetInstruction get)
         name = get.getDeclaredField().getName().toString();
       else if (instruction instanceof PythonPropertyRead read
           && st.isStringConstant(read.getMemberRef()))
         name = st.getStringValue(read.getMemberRef());
-      else if (instruction instanceof AstGlobalRead read)
-        name = read.getGlobalName().substring(read.getGlobalName().lastIndexOf(' ') + 1);
       if (name != null && names.contains(name)) return true;
     }
     return false;
