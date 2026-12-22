@@ -158,6 +158,18 @@ public class TestNpWhere extends AbstractTensorTest {
         Map.of(2, Set.of(TensorType.of(FLOAT_64, 3))));
   }
 
+  /** A Python float whose value the analysis does not know selects into {@code float64}. */
+  @Test
+  public void testNpWhereSelectUnknownFloat()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_np_where_select_unknown_float.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 3))));
+  }
+
   /** An array keeps its dtype beside a Python int that comes first. */
   @Test
   public void testNpWhereSelectScalarArray()
