@@ -9295,23 +9295,35 @@ public abstract class TensorGenerator implements Cloneable {
    * several calls, so every caller must pass exactly None, and a caller whose argument cannot be
    * read makes the answer {@code false}, the silent-skip class of wala/ML#900.
    *
+   * <p>Both read points-to sets directly, and neither asks which callers' guards are decided
+   * feasible ({@link #getCallerInvokes}): deciding a rank guard reads a shape, which asks this
+   * again, so a chain of guarded operations nests one such round per link and overflows a reading
+   * thread's stack before the read depth limit cuts it. Leaving the guards undecided only adds the
+   * values of call sites they would prove dead, so it can only turn a {@code true} to {@code
+   * false}.
+   *
    * @param builder The {@link PropagationCallGraphBuilder} used for the argument reads.
    * @param argument The argument.
    * @return {@code true} iff the argument is exactly the None constant in every frame.
    */
   private boolean isNoneOnly(PropagationCallGraphBuilder builder, TensorArgument argument) {
-    if (this.getSource() != null)
-      return allNullConstants(
-          this.getArgumentPointsToSet(builder, argument.position(), argument.name()));
-
     CGNode node = this.getNode();
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+
+    if (this.getSource() != null) {
+      int vn = this.argumentValueNumberIfAny(builder, argument.position(), argument.name());
+      return vn > 0
+          && allNullConstants(
+              excludeClientOnlyKeys(
+                  pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, vn))));
+    }
+
     int vn = this.getArgumentValueNumber(argument.position());
 
     if (vn <= 0) return false;
     int paramPos = parameterPosition(node, vn);
 
     if (paramPos < 0) return false;
-    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
     return this.inEveryCaller(
         builder,
         node,
@@ -9337,12 +9349,20 @@ public abstract class TensorGenerator implements Cloneable {
       CGNode node,
       int paramPos,
       BiPredicate<CGNode, Integer> test) {
+    // Every call site the call graph has, not only those {@link #getCallerInvokes} keeps: deciding
+    // a caller's guards reads shapes, which re-enters this (see {@link #isNoneOnly}).
+    CallGraph callGraph = builder.getCallGraph();
     boolean anyCaller = false;
-    for (Pair<CGNode, SSAAbstractInvokeInstruction> callerInvoke :
-        getCallerInvokes(builder, node)) {
-      anyCaller = true;
-      int argVn = callerArgumentValueNumber(callerInvoke.snd, paramPos);
-      if (argVn <= 0 || !test.test(callerInvoke.fst, argVn)) return false;
+    for (CGNode caller : Iterator2Iterable.make(callGraph.getPredNodes(node))) {
+      if (caller.getIR() == null) return false;
+
+      for (CallSiteReference site :
+          Iterator2Iterable.make(callGraph.getPossibleSites(caller, node)))
+        for (SSAAbstractInvokeInstruction call : caller.getIR().getCalls(site)) {
+          anyCaller = true;
+          int argVn = callerArgumentValueNumber(call, paramPos);
+          if (argVn <= 0 || !test.test(caller, argVn)) return false;
+        }
     }
     return anyCaller;
   }
