@@ -4961,6 +4961,13 @@ public class TensorGeneratorFactory {
                     ? parameterGenerator(objSrc, builder, visited)
                     : tryGetGenerator(objSrc, builder, visited);
 
+        // `np.where(condition)` returns a tuple of index arrays, so a subscript of it is one of
+        // them, not an element of the call's result, which is no tensor (wala/ML#1550). The
+        // summary's result also points to the array of the selecting form, a subscript of which
+        // allocates a row, so the read is typed from the call rather than from its points-to set.
+        if (containerGenerator instanceof NpWhere where && where.returnsIndices(builder))
+          return new NpWhereIndices(source, true);
+
         TensorGenerator effectiveGenerator = effectiveContainer(containerGenerator, builder);
 
         Integer propertyIndex = null;
@@ -5345,6 +5352,10 @@ public class TensorGeneratorFactory {
       return new NpUniqueValues(source);
     else if (isType(calledFunction, NumpyTypes.UNIQUE_INDICES.getDeclaringClass()))
       return new NpUniqueIndices(source);
+    else if (isType(calledFunction, NumpyTypes.WHERE.getDeclaringClass()))
+      return new NpWhere(source);
+    else if (isType(calledFunction, NumpyTypes.WHERE_INDICES.getDeclaringClass()))
+      return new NpWhereIndices(source);
     else if (isType(calledFunction, NumpyTypes.RESHAPE.getDeclaringClass()))
       return new NpReshape(source);
     else if (isType(calledFunction, DATASET_FROM_TENSOR_SLICES_TYPE))

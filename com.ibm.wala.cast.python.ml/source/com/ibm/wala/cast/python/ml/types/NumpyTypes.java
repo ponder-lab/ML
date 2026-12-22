@@ -287,6 +287,26 @@ public class NumpyTypes extends PythonTypes {
 
   private static final String UNIQUE_INDICES_SIGNATURE = "numpy.unique() indices";
 
+  /** https://numpy.org/doc/stable/reference/generated/numpy.where.html (wala/ML#1550). */
+  public static final MethodReference WHERE =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader, TypeName.string2TypeName("Lnumpy/where")),
+          AstMethodReference.fnSelector);
+
+  private static final String WHERE_SIGNATURE = "numpy.where()";
+
+  /**
+   * A slot of {@link #WHERE}'s condition-only form: indices along one axis, int64 (wala/ML#1550).
+   */
+  public static final MethodReference WHERE_INDICES =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader, TypeName.string2TypeName("Lnumpy/where_indices")),
+          AstMethodReference.fnSelector);
+
+  private static final String WHERE_INDICES_SIGNATURE = "numpy.where() indices";
+
   /** https://numpy.org/doc/stable/reference/generated/numpy.arange.html (wala/ML#909). */
   public static final MethodReference ARANGE =
       MethodReference.findOrCreate(
@@ -615,6 +635,8 @@ public class NumpyTypes extends PythonTypes {
           Map.entry(UNIQUE.getDeclaringClass(), UNIQUE_SIGNATURE),
           Map.entry(UNIQUE_VALUES.getDeclaringClass(), UNIQUE_VALUES_SIGNATURE),
           Map.entry(UNIQUE_INDICES.getDeclaringClass(), UNIQUE_INDICES_SIGNATURE),
+          Map.entry(WHERE.getDeclaringClass(), WHERE_SIGNATURE),
+          Map.entry(WHERE_INDICES.getDeclaringClass(), WHERE_INDICES_SIGNATURE),
           Map.entry(RESHAPE.getDeclaringClass(), RESHAPE_SIGNATURE),
           Map.entry(ARANGE.getDeclaringClass(), ARANGE_SIGNATURE),
           Map.entry(CUMSUM.getDeclaringClass(), CUMSUM_SIGNATURE),
