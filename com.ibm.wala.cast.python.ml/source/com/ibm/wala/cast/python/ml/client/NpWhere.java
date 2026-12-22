@@ -4,11 +4,14 @@ import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorOrigin;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
 import com.ibm.wala.cast.python.ssa.PythonInvokeInstruction;
+import com.ibm.wala.classLoader.CallSiteReference;
 import com.ibm.wala.ipa.callgraph.CGNode;
+import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.ibm.wala.ipa.callgraph.propagation.PointsToSetVariable;
 import com.ibm.wala.ipa.callgraph.propagation.PropagationCallGraphBuilder;
+import com.ibm.wala.ssa.IR;
 import com.ibm.wala.ssa.SSAAbstractInvokeInstruction;
-import com.ibm.wala.util.collections.Pair;
+import com.ibm.wala.util.collections.Iterator2Iterable;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
@@ -82,26 +85,34 @@ public class NpWhere extends Where {
 
   /**
    * Whether every call to the given {@code np.where} node selects values rather than returning
-   * indices, read per call site.
+   * indices, read per call site. The sites are read from the call graph alone, without deciding any
+   * caller's guards: a dead site can only make the answer {@code false}, which keeps a slot typed.
    *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
    * @param where The node of {@code np.where}'s summary.
    * @return {@code true} only when there is a call and each one supplies {@code x} or {@code y}.
    */
   static boolean everyCallSelectsValues(PropagationCallGraphBuilder builder, CGNode where) {
-    List<Pair<CGNode, SSAAbstractInvokeInstruction>> calls = getCallerInvokes(builder, where);
+    CallGraph cg = builder.getCallGraph();
+    boolean sawCall = false;
 
-    if (calls.isEmpty()) return false;
-    for (Pair<CGNode, SSAAbstractInvokeInstruction> call : calls) {
-      if (!(call.snd instanceof PythonInvokeInstruction invoke)) return false;
-      Boolean selects =
-          either(
-              invokeSuppliesArgument(invoke, Parameters.X.getIndex(), Parameters.X.getName()),
-              invokeSuppliesArgument(invoke, Parameters.Y.getIndex(), Parameters.Y.getName()));
+    for (CGNode caller : Iterator2Iterable.make(cg.getPredNodes(where))) {
+      IR ir = caller.getIR();
 
-      if (!Boolean.TRUE.equals(selects)) return false;
+      if (ir == null) return false;
+      for (CallSiteReference site : Iterator2Iterable.make(cg.getPossibleSites(caller, where)))
+        for (SSAAbstractInvokeInstruction call : ir.getCalls(site)) {
+          if (!(call instanceof PythonInvokeInstruction invoke)) return false;
+          Boolean selects =
+              either(
+                  invokeSuppliesArgument(invoke, Parameters.X.getIndex(), Parameters.X.getName()),
+                  invokeSuppliesArgument(invoke, Parameters.Y.getIndex(), Parameters.Y.getName()));
+
+          if (!Boolean.TRUE.equals(selects)) return false;
+          sawCall = true;
+        }
     }
-    return true;
+    return sawCall;
   }
 
   /**

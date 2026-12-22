@@ -62,4 +62,28 @@ public class TestNpWhere extends AbstractTensorTest {
   public void testNpWhereSelectRow() throws ClassHierarchyException, CancelException, IOException {
     test("tf2_test_np_where_select_row.py", "consume", 1, 1, Map.of(2, Set.of(TENSOR_4_FLOAT32)));
   }
+
+  /** A test of whether the selecting form's result is an array holds, so the guarded call runs. */
+  @Test
+  public void testNpWhereSelectIsInstance()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_np_where_select_isinstance.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_3_4_FLOAT32)));
+  }
+
+  /** A method of the selecting form's result is an array's. */
+  @Test
+  public void testNpWhereSelectTranspose()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_np_where_select_transpose.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 4, 3))));
+  }
 }

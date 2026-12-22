@@ -24,12 +24,33 @@ import java.util.Set;
  */
 public class NpWhereIndices extends NpUniqueIndices {
 
+  /**
+   * Whether this generator types a program's read of a slot, from a call already known to return
+   * indices, rather than the slot the summary makes.
+   */
+  private final boolean slotRead;
+
   protected NpWhereIndices(PointsToSetVariable source) {
+    this(source, false);
+  }
+
+  /**
+   * Creates a generator for a program's read of a slot when {@code slotRead} holds, as the factory
+   * does for a subscript of a call that supplies neither {@code x} nor {@code y}. The read's own
+   * points-to set also holds what a subscript of the summary's array makes, so it is typed from the
+   * call rather than from that set.
+   *
+   * @param source The read's {@link PointsToSetVariable}, or the slot's in the summary.
+   * @param slotRead Whether {@code source} is a program's read of a slot.
+   */
+  protected NpWhereIndices(PointsToSetVariable source, boolean slotRead) {
     super(source);
+    this.slotRead = slotRead;
   }
 
   protected NpWhereIndices(CGNode node) {
     super(node);
+    this.slotRead = false;
   }
 
   @Override
@@ -53,6 +74,7 @@ public class NpWhereIndices extends NpUniqueIndices {
    * @return {@code true} only when every call that made the slot supplies {@code x} or {@code y}.
    */
   private boolean selectsValues(PropagationCallGraphBuilder builder) {
+    if (this.slotRead) return false;
     CGNode node = this.getNode();
 
     if (!node.getMethod()

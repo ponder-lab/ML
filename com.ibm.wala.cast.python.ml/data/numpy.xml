@@ -671,7 +671,7 @@
         </method>
       </class>
       <!-- https://numpy.org/doc/stable/reference/generated/numpy.where.html -->
-      <!-- `np.where(condition, x, y)`. Called with the condition alone it is `np.nonzero(condition)`: a tuple of index arrays, one per axis of the condition, each `int64` and rank 1 with a statically unresolvable length. The tuple holds slots 0-3, one per axis of a condition of rank up to 4; a read past the condition's rank raises at run time, so the extra slots are never read by a program that runs. Each slot is produced by its own helper call, as `np.unique`'s are, so a read of a slot is typed by `NpWhereIndices` and an array indexed by it keeps a leading axis (wala/ML#1550). Called with `x` and `y`, it selects per element and returns an array, which `NpWhere` types as `tf.where`'s three-argument form is typed; the call's result is then still this tuple in the points-to set, an approximation that `NpWhere` and `NpWhereIndices` correct for in the tensor types by reading which arguments the call supplies. -->
+      <!-- `np.where(condition, x, y)`. Called with the condition alone it is `np.nonzero(condition)`: a tuple of index arrays, one per axis of the condition, each `int64` and rank 1 with a statically unresolvable length. The tuple holds slots 0-3, one per axis of a condition of rank up to 4; a read past the condition's rank raises at run time, so the extra slots are never read by a program that runs. Each slot is produced by its own helper call, as `np.unique`'s are, so a read of a slot is typed by `NpWhereIndices` and an array indexed by it keeps a leading axis (wala/ML#1550). Called with `x` and `y`, it selects per element and returns an array, which `NpWhere` types as `tf.where`'s three-argument form is typed. The summary cannot tell the forms apart, so its result points to both the tuple and an array, joined through a holder, and a type test of the result reads both; `NpWhere` and `NpWhereIndices` pick the form in the tensor types by reading which arguments the call supplies. -->
       <class name="where" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self condition x y">
           <new def="index0_fn" class="Lnumpy/where_indices"/>
@@ -682,14 +682,29 @@
           <call class="Lnumpy/where_indices" name="do" type="virtual" def="index2" descriptor="()LRoot;" arg0="index2_fn" numArgs="1"/>
           <new def="index3_fn" class="Lnumpy/where_indices"/>
           <call class="Lnumpy/where_indices" name="do" type="virtual" def="index3" descriptor="()LRoot;" arg0="index3_fn" numArgs="1"/>
-          <new def="ret" class="Ltuple"/>
-          <putfield class="LRoot" field="0" fieldType="LRoot" ref="ret" value="index0"/>
-          <putfield class="LRoot" field="1" fieldType="LRoot" ref="ret" value="index1"/>
-          <putfield class="LRoot" field="2" fieldType="LRoot" ref="ret" value="index2"/>
-          <putfield class="LRoot" field="3" fieldType="LRoot" ref="ret" value="index3"/>
+          <new def="indices" class="Ltuple"/>
+          <putfield class="LRoot" field="0" fieldType="LRoot" ref="indices" value="index0"/>
+          <putfield class="LRoot" field="1" fieldType="LRoot" ref="indices" value="index1"/>
+          <putfield class="LRoot" field="2" fieldType="LRoot" ref="indices" value="index2"/>
+          <putfield class="LRoot" field="3" fieldType="LRoot" ref="indices" value="index3"/>
+          <new def="selected" class="Lnumpy/ndarray"/>
+          <new def="astype_fn" class="Lnumpy/ndarray/astype"/>
+          <putfield class="LRoot" field="astype" fieldType="LRoot" ref="selected" value="astype_fn"/>
+          <new def="tolist_fn" class="Lnumpy/ndarray/tolist"/>
+          <putfield class="LRoot" field="tolist" fieldType="LRoot" ref="selected" value="tolist_fn"/>
+          <new def="reshape_fn" class="Lnumpy/ndarray/reshape"/>
+          <putfield class="LRoot" field="reshape" fieldType="LRoot" ref="selected" value="reshape_fn"/>
+          <new def="transpose_fn" class="Lnumpy/ndarray/transpose"/>
+          <putfield class="LRoot" field="transpose" fieldType="LRoot" ref="selected" value="transpose_fn"/>
+          <new def="holder" class="Lnumpy/where_result"/>
+          <putfield class="LRoot" field="result" fieldType="LRoot" ref="holder" value="indices"/>
+          <putfield class="LRoot" field="result" fieldType="LRoot" ref="holder" value="selected"/>
+          <getfield class="LRoot" field="result" fieldType="LRoot" ref="holder" def="ret"/>
           <return value="ret"/>
         </method>
       </class>
+      <!-- A holder through which `np.where`'s result points to both the tuple of the condition-only form and the array of the selecting form, since the summary cannot tell which form a call takes (wala/ML#1550). -->
+      <class name="where_result" allocatable="true"/>
       <!-- A slot of `np.where`'s condition-only form: the indices along one axis where the condition holds, `int64` and rank 1 with a statically unresolvable length (wala/ML#1550). -->
       <class name="where_indices" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="1" paramNames="self">

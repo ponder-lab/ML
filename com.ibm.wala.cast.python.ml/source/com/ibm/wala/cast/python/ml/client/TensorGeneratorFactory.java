@@ -4961,11 +4961,12 @@ public class TensorGeneratorFactory {
                     ? parameterGenerator(objSrc, builder, visited)
                     : tryGetGenerator(objSrc, builder, visited);
 
-        // `np.where(condition)` returns a tuple of index arrays, whose slots its summary makes by
-        // their own calls, so a slot is read as what the slot holds rather than as an element of
-        // the call's result, which is no tensor (wala/ML#1550).
+        // `np.where(condition)` returns a tuple of index arrays, so a subscript of it is one of
+        // them, not an element of the call's result, which is no tensor (wala/ML#1550). The
+        // summary's result also points to the array of the selecting form, a subscript of which
+        // allocates a row, so the read is typed from the call rather than from its points-to set.
         if (containerGenerator instanceof NpWhere where && where.returnsIndices(builder))
-          containerGenerator = null;
+          return new NpWhereIndices(source, true);
 
         TensorGenerator effectiveGenerator = effectiveContainer(containerGenerator, builder);
 
