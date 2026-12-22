@@ -1,5 +1,7 @@
 package com.ibm.wala.cast.python.ml.client;
 
+import com.ibm.wala.cast.python.ml.client.PythonScalarDTypes.Kind;
+import com.ibm.wala.cast.python.ml.client.PythonScalarDTypes.ScalarDType;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorOrigin;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
@@ -7,11 +9,13 @@ import com.ibm.wala.cast.python.ssa.PythonInvokeInstruction;
 import com.ibm.wala.classLoader.CallSiteReference;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.CallGraph;
+import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointsToSetVariable;
 import com.ibm.wala.ipa.callgraph.propagation.PropagationCallGraphBuilder;
 import com.ibm.wala.ssa.IR;
 import com.ibm.wala.ssa.SSAAbstractInvokeInstruction;
 import com.ibm.wala.util.collections.Iterator2Iterable;
+import com.ibm.wala.util.intset.OrdinalSet;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
@@ -44,11 +48,105 @@ public class NpWhere extends Where {
     return super.getDefaultShapes(builder);
   }
 
-  /** The condition-only form returns a tuple, which is no tensor. */
+  /**
+   * The condition-only form returns a tuple, which is no tensor. The select form converts a Python
+   * scalar {@code x} or {@code y} as NumPy does, not as TensorFlow does: an {@code int} to {@code
+   * int64} and a {@code float} to {@code float64} (<a
+   * href="https://github.com/wala/ML/issues/1552">wala/ML#1552</a>). Beside an array, it keeps the
+   * array's dtype unless the scalar is of a higher kind, as NumPy 1.x's value-based casting does.
+   */
   @Override
   protected Set<DType> getDefaultDTypes(PropagationCallGraphBuilder builder) {
     if (this.returnsIndices(builder)) return Collections.emptySet();
-    return super.getDefaultDTypes(builder);
+    Set<DType> xScalar = this.numpyScalarDTypes(builder, Parameters.X);
+    Set<DType> yScalar = this.numpyScalarDTypes(builder, Parameters.Y);
+
+    if (xScalar == null && yScalar == null) return super.getDefaultDTypes(builder);
+    Set<DType> x = xScalar != null ? xScalar : this.dtypesOfArg(builder, Parameters.X);
+    Set<DType> y = yScalar != null ? yScalar : this.dtypesOfArg(builder, Parameters.Y);
+
+    // As in `Where`, a side of unknown dtypes (⊤) makes the result ⊤.
+    if (x == null || y == null) return EnumSet.of(DType.UNKNOWN);
+
+    // A side that is no tensor, such as one the call omits, decides nothing.
+    if (x.isEmpty()) return y;
+
+    if (y.isEmpty()) return x;
+    Set<DType> ret = EnumSet.noneOf(DType.class);
+    for (DType first : x)
+      for (DType second : y)
+        if (xScalar != null && yScalar != null) ret.add(promote(first, second));
+        else if (xScalar != null) ret.add(againstArray(second, first));
+        else ret.add(againstArray(first, second));
+    return ret;
+  }
+
+  /**
+   * The dtypes NumPy gives an argument that may only be Python numbers or bools: {@code int64} for
+   * an {@code int}, {@code float64} for a {@code float}, and {@code bool} for a {@code bool}.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param param The argument.
+   * @return The dtypes, or {@code null} when the argument may be anything else or cannot be read.
+   */
+  private Set<DType> numpyScalarDTypes(PropagationCallGraphBuilder builder, Parameters param) {
+    OrdinalSet<InstanceKey> pts =
+        this.getArgumentPointsToSet(builder, param.getIndex(), param.getName());
+
+    if (pts == null || pts.isEmpty()) {
+      DType scalar = this.getArgumentScalarDType(builder, param.getIndex(), param.getName());
+      return scalar == null ? null : EnumSet.of(numpyDTypeOfPythonScalar(scalar));
+    }
+    Set<DType> ret = EnumSet.noneOf(DType.class);
+    for (InstanceKey key : pts) {
+      ScalarDType member = PythonScalarDTypes.of(key);
+
+      if (member.kind() == Kind.INT_OF_UNKNOWN_VALUE) ret.add(DType.INT64);
+      else if (member.kind() == Kind.SCALAR)
+        for (DType dtype : member.dtypes()) ret.add(numpyDTypeOfPythonScalar(dtype));
+      else return null;
+    }
+    return ret;
+  }
+
+  /**
+   * NumPy's kind of a dtype, in promotion order: bool, integer, floating point, complex.
+   *
+   * @param dtype The dtype.
+   * @return The kind's rank, or {@code -1} for a dtype that does not promote numerically.
+   */
+  private static int kind(DType dtype) {
+    if (dtype == DType.BOOL) return 0;
+
+    if (dtype.isIntegral()) return 1;
+
+    if (dtype.isFloatingPoint()) return 2;
+    return dtype.isNumeric() ? 3 : -1;
+  }
+
+  /**
+   * The dtype NumPy selects into from two Python scalars, each given as NumPy converts it.
+   *
+   * @param first The first scalar's dtype.
+   * @param second The second scalar's dtype.
+   * @return The dtype of the higher kind.
+   */
+  private static DType promote(DType first, DType second) {
+    return kind(first) >= kind(second) ? first : second;
+  }
+
+  /**
+   * The dtype NumPy 1.x selects into from an array and a Python scalar: the array's, unless the
+   * scalar is of a higher kind, whose NumPy dtype it then is.
+   *
+   * @param array The array's dtype.
+   * @param scalar The scalar's dtype, as NumPy converts it.
+   * @return The selected dtype, or {@link DType#UNKNOWN} when the array's does not promote
+   *     numerically.
+   */
+  private static DType againstArray(DType array, DType scalar) {
+    if (kind(array) < 0) return DType.UNKNOWN;
+    return kind(scalar) > kind(array) ? scalar : array;
   }
 
   /**

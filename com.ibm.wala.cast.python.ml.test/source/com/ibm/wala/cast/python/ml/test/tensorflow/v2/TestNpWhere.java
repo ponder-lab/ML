@@ -86,4 +86,87 @@ public class TestNpWhere extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TensorType.of(FLOAT_32, 4, 3))));
   }
+
+  /** Python ints select into {@code int64}, as NumPy converts them, not {@code int32}. */
+  @Test
+  public void testNpWhereSelectInts() throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_np_where_select_ints.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(INT_64, 3))));
+  }
+
+  /** Python floats select into {@code float64}, as NumPy converts them, not {@code float32}. */
+  @Test
+  public void testNpWhereSelectFloats()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_np_where_select_floats.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 3))));
+  }
+
+  /** Python bools select into {@code bool}. */
+  @Test
+  public void testNpWhereSelectBools()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_np_where_select_bools.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(BOOL, 3))));
+  }
+
+  /** A Python int and a Python float select into {@code float64}, the higher kind. */
+  @Test
+  public void testNpWhereSelectIntFloat()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_np_where_select_int_float.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 3))));
+  }
+
+  /** An array keeps its dtype beside a Python int of a lower kind. */
+  @Test
+  public void testNpWhereSelectArrayInt()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_np_where_select_array_int.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3))));
+  }
+
+  /** An integer array beside a Python float selects into {@code float64}, the float's kind. */
+  @Test
+  public void testNpWhereSelectIntArrayFloat()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_np_where_select_int_array_float.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 3))));
+  }
+
+  /** An array keeps its dtype beside a Python int that comes first. */
+  @Test
+  public void testNpWhereSelectScalarArray()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_np_where_select_scalar_array.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3))));
+  }
 }
