@@ -65,6 +65,11 @@ public class NpWhereIndices extends NpUniqueIndices {
     return super.getDefaultDTypes(builder);
   }
 
+  @Override
+  protected NpWhereIndices clone() throws CloneNotSupportedException {
+    return (NpWhereIndices) super.clone();
+  }
+
   /**
    * Whether every call to the {@code np.where} that made this slot selects values, so that the slot
    * is no value the program reads. The slot is made in the summary's node by a source-based anchor,
