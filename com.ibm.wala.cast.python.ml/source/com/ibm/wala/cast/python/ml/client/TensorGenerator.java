@@ -9312,7 +9312,9 @@ public abstract class TensorGenerator implements Cloneable {
 
     if (this.getSource() != null) {
       int vn = this.argumentValueNumberIfAny(builder, argument.position(), argument.name());
+      // A `read_data` node's arguments answer `Integer.MAX_VALUE`, which is not a value number.
       return vn > 0
+          && vn != Integer.MAX_VALUE
           && allNullConstants(
               excludeClientOnlyKeys(
                   pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, vn))));
