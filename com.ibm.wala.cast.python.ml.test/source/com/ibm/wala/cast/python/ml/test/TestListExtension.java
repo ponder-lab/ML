@@ -62,21 +62,19 @@ public class TestListExtension extends TestPythonMLCallGraphShape {
   }
 
   /**
-   * A list extended with {@code +=} holds the tuple under the operation-contents field, but its
-   * catalog does not name that field, so a walk over the catalog finds no element.
-   *
-   * <p>TODO: https://github.com/wala/ML/issues/1069; expect the catalog to name {@link
-   * PythonSSAPropagationCallGraphBuilder#LIST_OPERATION_CONTENTS_FIELD} once it is fixed.
+   * A list extended with {@code +=} holds the tuple under the operation-contents field and enters
+   * that field in its catalog, as {@code append} does, so a walk over the catalog finds the element
+   * (<a href="https://github.com/wala/ML/issues/1069">wala/ML#1069</a>).
    *
    * @throws Exception On analysis failure.
    */
   @Test
-  public void testAddedListDoesNotCatalogItsContents() throws Exception {
+  public void testAddedListCatalogsItsContents() throws Exception {
     Map<String, Set<String>> list = returnedList("added");
     assertEquals(
         Map.of(
             "catalog",
-            Set.of(),
+            Set.of(LIST_OPERATION_CONTENTS_FIELD),
             LIST_APPEND_CONTENTS_FIELD,
             Set.of(),
             LIST_OPERATION_CONTENTS_FIELD,
