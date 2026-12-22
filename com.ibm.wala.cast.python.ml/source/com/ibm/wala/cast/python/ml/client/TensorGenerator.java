@@ -16504,6 +16504,10 @@ public abstract class TensorGenerator implements Cloneable {
       return new NpUniqueValues(node);
     } else if (type.equals(NumpyTypes.UNIQUE_INDICES.getDeclaringClass())) {
       return new NpUniqueIndices(node);
+    } else if (type.equals(NumpyTypes.WHERE.getDeclaringClass())) {
+      return new NpWhere(node);
+    } else if (type.equals(NumpyTypes.WHERE_INDICES.getDeclaringClass())) {
+      return new NpWhereIndices(node);
     } else if (type.equals(NumpyTypes.TOLIST.getDeclaringClass())) {
       // Producer delegation for `tolist_result` allocations: dtype and shape recover from the
       // receiver (wala/ML#796).
