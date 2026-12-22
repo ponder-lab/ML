@@ -334,4 +334,26 @@ public class Stack extends TensorGenerator {
   protected String getDTypeParameterName() {
     return null;
   }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The {@code values} list, which TensorFlow converts to a tensor (wala/ML#961).
+   */
+  @Override
+  protected List<TensorArgument> argumentsRaisingOnNone() {
+    return List.of(new TensorArgument(Parameters.VALUES.getIndex(), this.getValuesParameterName()));
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>A stack also cannot execute when its {@code values} list cannot become a tensor; see {@link
+   * #listArgumentCannotExecute(PropagationCallGraphBuilder, int)}.
+   */
+  @Override
+  public boolean cannotExecute(PropagationCallGraphBuilder builder) {
+    return super.cannotExecute(builder)
+        || this.listArgumentCannotExecute(builder, Parameters.VALUES.getIndex());
+  }
 }

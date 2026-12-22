@@ -380,4 +380,15 @@ public class Reshape extends TensorGenerator {
   protected String getValueParameterName() {
     return Parameters.TENSOR.getName();
   }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The tensor to reshape, which TensorFlow converts to a tensor (wala/ML#961).
+   */
+  @Override
+  protected List<TensorArgument> argumentsRaisingOnNone() {
+    return List.of(
+        new TensorArgument(this.getValueParameterPosition(), this.getValueParameterName()));
+  }
 }

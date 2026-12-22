@@ -353,4 +353,18 @@ public class MatMul extends TensorGenerator {
   protected String getDTypeParameterName() {
     return null;
   }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>Both operands, which TensorFlow converts to tensors (wala/ML#961).
+   */
+  @Override
+  protected List<TensorArgument> argumentsRaisingOnNone() {
+    return List.of(
+        new TensorArgument(
+            this.getParameterPosition(Parameters.A), this.getParameterName(Parameters.A)),
+        new TensorArgument(
+            this.getParameterPosition(Parameters.B), this.getParameterName(Parameters.B)));
+  }
 }

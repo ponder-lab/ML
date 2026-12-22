@@ -146,6 +146,7 @@ import java.util.TreeMap;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -499,11 +500,15 @@ public abstract class TensorGenerator implements Cloneable {
    */
   private static Set<List<Dimension<?>>> legacyDelegatedShapes(
       PropagationCallGraphBuilder builder, TensorGenerator generator) {
-    if (WorklistTypeResolver.active(builder) != null) return generator.getShapes(builder);
+    if (WorklistTypeResolver.active(builder) != null)
+      return generator.cannotExecute(builder)
+          ? HashSetFactory.make()
+          : generator.getShapes(builder);
     return nullEngineRead(
         builder,
         generator.boundKey(HashedPair.of("shape-legacy", evaluationKey(generator))),
-        () -> generator.getShapes(builder),
+        () ->
+            generator.cannotExecute(builder) ? HashSetFactory.make() : generator.getShapes(builder),
         null);
   }
 
@@ -524,8 +529,22 @@ public abstract class TensorGenerator implements Cloneable {
     Object key = generator.boundKey(HashedPair.of("shape-eval", evaluationKey(generator)));
     if (engine == null)
       return nullEngineRead(
-          builder, key, () -> generator.getShapeResult(builder), ShapeResult.unknown());
-    java.util.function.Supplier<Object> transfer = () -> generator.getShapeResult(builder);
+          builder,
+          key,
+          () ->
+              generator.cannotExecute(builder)
+                  ? ShapeResult.bottom()
+                  : generator.getShapeResult(builder),
+          ShapeResult.unknown());
+    // An operation that cannot execute reads no tensor (wala/ML#961). The check sits in the
+    // transfer itself, as in the other memoized reads, rather than in a helper: a chain of reads
+    // nests one transfer per link, and a helper's frame on each would overflow a default stack
+    // before `nullEngineReadDepthLimit` cuts the chain.
+    java.util.function.Supplier<Object> transfer =
+        () ->
+            generator.cannotExecute(builder)
+                ? ShapeResult.bottom()
+                : generator.getShapeResult(builder);
     return (ShapeResult)
         (engine.isEvaluating()
             ? engine.read(key, transfer, true)
@@ -545,8 +564,19 @@ public abstract class TensorGenerator implements Cloneable {
     // See memoizedShapeResult on the null-engine (outside-an-analysis) fallback.
     Object key = generator.boundKey(HashedPair.of("dtype-eval", evaluationKey(generator)));
     if (engine == null)
-      return nullEngineRead(builder, key, () -> generator.getDTypes(builder), EnumSet.of(UNKNOWN));
-    java.util.function.Supplier<Object> transfer = () -> generator.getDTypes(builder);
+      return nullEngineRead(
+          builder,
+          key,
+          () ->
+              generator.cannotExecute(builder)
+                  ? EnumSet.noneOf(DType.class)
+                  : generator.getDTypes(builder),
+          EnumSet.of(UNKNOWN));
+    java.util.function.Supplier<Object> transfer =
+        () ->
+            generator.cannotExecute(builder)
+                ? EnumSet.noneOf(DType.class)
+                : generator.getDTypes(builder);
     @SuppressWarnings("unchecked")
     Set<DType> diverted =
         (Set<DType>)
@@ -1842,6 +1872,31 @@ public abstract class TensorGenerator implements Cloneable {
         type.equals(PythonSSAPropagationCallGraphBuilder.NAMED_TUPLE_INSTANCE) ? Root : type,
         findOrCreateAsciiAtom(Integer.toString(index)),
         Root);
+  }
+
+  /**
+   * Resolves the points-to set of the element at {@code fieldIndex} on the given list/tuple alloc,
+   * or {@code null} if the field can't be resolved.
+   */
+  protected OrdinalSet<InstanceKey> getElementPts(
+      PropagationCallGraphBuilder builder,
+      AllocationSiteInNode listAsin,
+      OrdinalSet<InstanceKey> catalog,
+      int fieldIndex) {
+    for (InstanceKey catalogIK : catalog) {
+      if (!(catalogIK instanceof ConstantKey)) continue;
+      Integer idx = getFieldIndex((ConstantKey<?>) catalogIK);
+      if (idx == null || idx != fieldIndex) continue;
+      FieldReference subscript =
+          FieldReference.findOrCreate(
+              Root, findOrCreateAsciiAtom(Integer.toString(fieldIndex)), Root);
+      IField f = builder.getClassHierarchy().resolveField(subscript);
+      if (f == null) continue;
+      PointerKey pk = builder.getPointerKeyForInstanceField(listAsin, f);
+      if (pk == null) continue; // No key for the None constant's fields (wala/ML#964).
+      return excludeClientOnlyKeys(builder.getPointerAnalysis().getPointsToSet(pk));
+    }
+    return null;
   }
 
   /**
@@ -9159,9 +9214,285 @@ public abstract class TensorGenerator implements Cloneable {
   }
 
   /**
+   * A tensor argument of an operation, by its position and its keyword name.
+   *
+   * @param position The argument's position, after any {@code self} receiver, or {@link
+   *     #UNDEFINED_PARAMETER_POSITION} when the operation has none.
+   * @param name The argument's keyword name.
+   */
+  protected record TensorArgument(int position, String name) {}
+
+  /**
+   * The tensor arguments this operation raises on when one of them is {@code None}, as TensorFlow
+   * does for an argument it converts to a tensor (<a
+   * href="https://github.com/wala/ML/issues/961">wala/ML#961</a>). None by default. An operation
+   * that lists an argument here reads no tensor in a frame where that argument is exactly the None
+   * constant; see {@link #cannotExecute(PropagationCallGraphBuilder)}.
+   *
+   * @return The arguments, in any order.
+   */
+  protected List<TensorArgument> argumentsRaisingOnNone() {
+    return emptyList();
+  }
+
+  /**
+   * The given arguments followed by more, for an operation that adds tensor arguments to those its
+   * superclass {@linkplain #argumentsRaisingOnNone() raises on when None}.
+   *
+   * @param arguments The superclass's arguments.
+   * @param more The arguments to add.
+   * @return A list of both.
+   */
+  protected static List<TensorArgument> plus(
+      List<TensorArgument> arguments, TensorArgument... more) {
+    List<TensorArgument> ret = new ArrayList<>(arguments);
+    ret.addAll(Arrays.asList(more));
+    return ret;
+  }
+
+  /**
+   * Whether this operation cannot execute in this generator's frame: an argument of {@link
+   * #argumentsRaisingOnNone()} is exactly the None constant, which is positive evidence that the
+   * call raises, so its result is no tensor on both axes (<a
+   * href="https://github.com/wala/ML/issues/961">wala/ML#961</a>). This is infeasible-arm pruning
+   * in the sense of wala/ML#746, decided per context: an arm the guard {@code if x is not None:}
+   * keeps reads no tensor where {@code x} is None, even when the analysis cannot decide the guard.
+   * An empty points-to set is no evidence, and a set holding anything beside the None constant may
+   * execute. A manual anchor's node may serve several calls, so every caller must pass exactly
+   * None: a node that a None-passing caller and a tensor-passing caller share answers {@code
+   * false}, and so does one with a caller whose argument cannot be read.
+   *
+   * <p>The memoized reads ({@link #memoizedShapeResult}, {@link #memoizedDTypes} and the legacy
+   * delegated read) ask this before the generator's own read, so a generator need not repeat it.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for the argument reads.
+   * @return {@code true} iff an argument this operation raises on when {@code None} is exactly the
+   *     None constant.
+   */
+  public boolean cannotExecute(PropagationCallGraphBuilder builder) {
+    for (TensorArgument argument : this.argumentsRaisingOnNone()) {
+      if (argument.position() == UNDEFINED_PARAMETER_POSITION) continue;
+
+      if (this.isNoneOnly(builder, argument)) {
+        LOGGER.fine(
+            () ->
+                "wala/ML#961 "
+                    + this.getClass().getSimpleName()
+                    + " cannot execute: "
+                    + argument.name()
+                    + " is None in "
+                    + this.getNode()
+                    + ".");
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether an argument is exactly the None constant in this generator's frame. A source-anchored
+   * generator reads it at its own call, by position or keyword. A manual anchor's node may serve
+   * several calls, so every caller must pass exactly None, and a caller whose argument cannot be
+   * read makes the answer {@code false}, the silent-skip class of wala/ML#900.
+   *
+   * <p>Both read points-to sets directly, and neither asks which callers' guards are decided
+   * feasible ({@link #getCallerInvokes}): deciding a rank guard reads a shape, which asks this
+   * again, so a chain of guarded operations nests one such round per link and overflows a reading
+   * thread's stack before the read depth limit cuts it. Leaving the guards undecided only adds the
+   * values of call sites they would prove dead, so it can only turn a {@code true} to {@code
+   * false}.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for the argument reads.
+   * @param argument The argument.
+   * @return {@code true} iff the argument is exactly the None constant in every frame.
+   */
+  private boolean isNoneOnly(PropagationCallGraphBuilder builder, TensorArgument argument) {
+    CGNode node = this.getNode();
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+
+    if (this.getSource() != null) {
+      int vn = this.argumentValueNumberIfAny(builder, argument.position(), argument.name());
+      // A `read_data` node's arguments answer `Integer.MAX_VALUE`, which is not a value number.
+      return vn > 0
+          && vn != Integer.MAX_VALUE
+          && allNullConstants(
+              excludeClientOnlyKeys(
+                  pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, vn))));
+    }
+
+    int vn = this.getArgumentValueNumber(argument.position());
+
+    if (vn <= 0) return false;
+    int paramPos = parameterPosition(node, vn);
+
+    if (paramPos < 0) return false;
+    return this.inEveryCaller(
+        builder,
+        node,
+        paramPos,
+        (caller, argVn) ->
+            allNullConstants(
+                excludeClientOnlyKeys(
+                    pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(caller, argVn)))));
+  }
+
+  /**
+   * Whether every caller of a node passes, at a parameter position, a value that passes a test.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose call graph gives the callers.
+   * @param node The called node.
+   * @param paramPos The parameter's position.
+   * @param test The test, given a caller's node and the value number of its argument there.
+   * @return {@code true} iff the node has a caller and every caller's argument is readable and
+   *     passes the test.
+   */
+  private boolean inEveryCaller(
+      PropagationCallGraphBuilder builder,
+      CGNode node,
+      int paramPos,
+      BiPredicate<CGNode, Integer> test) {
+    // Every call site the call graph has, not only those {@link #getCallerInvokes} keeps: deciding
+    // a caller's guards reads shapes, which re-enters this (see {@link #isNoneOnly}).
+    CallGraph callGraph = builder.getCallGraph();
+    boolean anyCaller = false;
+    for (CGNode caller : Iterator2Iterable.make(callGraph.getPredNodes(node))) {
+      if (caller.getIR() == null) return false;
+
+      for (CallSiteReference site :
+          Iterator2Iterable.make(callGraph.getPossibleSites(caller, node)))
+        for (SSAAbstractInvokeInstruction call : caller.getIR().getCalls(site)) {
+          anyCaller = true;
+          int argVn = callerArgumentValueNumber(call, paramPos);
+          if (argVn <= 0 || !test.test(caller, argVn)) return false;
+        }
+    }
+    return anyCaller;
+  }
+
+  /**
+   * Whether a list or tuple argument of this operation cannot become a tensor in this generator's
+   * frame: every frame passes it lists or tuples only, all visible, and each has an element that is
+   * the {@code None} constant (wala/ML#961) or a value every producer of which cannot run on its
+   * {@code None}-only input (wala/ML#962). TensorFlow converts each element to a tensor, so such a
+   * call raises, and its result is no tensor. A caller whose argument has no allocation the
+   * points-to analysis sees could pass a list that executes, so it makes the answer {@code false}
+   * rather than being left out (the silent-skip class of wala/ML#900).
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} resolving elements and producers.
+   * @param position The list argument's position.
+   * @return {@code true} iff every frame's every list has such an element.
+   */
+  protected boolean listArgumentCannotExecute(PropagationCallGraphBuilder builder, int position) {
+    int valuesVn = getArgumentValueNumber(position);
+    if (valuesVn <= 0) return false;
+    CGNode node = this.getNode();
+    // Anchored on the call's result, the generator reads the argument at that one call site, in
+    // the calling frame; anchored on the operation's own body, every caller passes it.
+    if (this.getInvokeInstruction() != null) return listsCannotExecute(builder, node, valuesVn);
+    int paramPos = parameterPosition(node, valuesVn);
+    if (paramPos < 0) return false;
+    return this.inEveryCaller(
+        builder, node, paramPos, (caller, argVn) -> listsCannotExecute(builder, caller, argVn));
+  }
+
+  /**
+   * Whether a value is visible, only lists or tuples, and each has an element that cannot execute.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} resolving elements and producers.
+   * @param node The node whose frame holds the value.
+   * @param vn The value's number.
+   * @return {@code true} iff the value's points-to set is non-empty and every member is a list or
+   *     tuple with an element that cannot execute.
+   */
+  private boolean listsCannotExecute(PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    // A literal list's key is implicitly represented; the pointer analysis computes its contents.
+    OrdinalSet<InstanceKey> pts =
+        excludeClientOnlyKeys(pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(node, vn)));
+    if (pts == null || pts.isEmpty()) return false;
+    for (InstanceKey valIk : pts) {
+      AllocationSiteInNode asin = getAllocationSiteInNode(valIk);
+      if (asin == null) return false;
+      TypeReference ref = asin.concreteType().getReference();
+      if (!(ref.equals(list) || ref.equals(tuple))) return false;
+      OrdinalSet<InstanceKey> catalog =
+          excludeClientOnlyCatalogKeys(
+              pa.getPointsToSet(
+                  ((AstPointerKeyFactory) builder.getPointerKeyFactory())
+                      .getPointerKeyForObjectCatalog(asin)));
+      if (!holdsElementThatCannotExecute(builder, asin, catalog)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Whether a list or tuple has an element that cannot execute; see {@link
+   * #listArgumentCannotExecute(PropagationCallGraphBuilder, int)}.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} resolving elements and producers.
+   * @param listAsin The list or tuple.
+   * @param catalog The list's object catalog.
+   * @return {@code true} iff some element cannot execute.
+   */
+  private boolean holdsElementThatCannotExecute(
+      PropagationCallGraphBuilder builder,
+      AllocationSiteInNode listAsin,
+      OrdinalSet<InstanceKey> catalog) {
+    for (InstanceKey catalogIK : catalog) {
+      if (!(catalogIK instanceof ConstantKey)) continue;
+      Integer fieldIndex = getFieldIndex((ConstantKey<?>) catalogIK);
+      if (fieldIndex == null) continue;
+      OrdinalSet<InstanceKey> elemPts = getElementPts(builder, listAsin, catalog, fieldIndex);
+      if (elemPts != null && (allNullConstants(elemPts) || allInfeasible(builder, elemPts)))
+        return true;
+    }
+    return false;
+  }
+
+  /**
+   * Whether an element is infeasible (wala/ML#962): its points-to set is non-empty and every member
+   * is produced by an operation that cannot execute on its None-only input, or by a concat with
+   * such an element. The quantifier is universal, as {@link #allNullConstants}'s is: a set mixing
+   * an infeasible piece with a live tensor (a merged arm, or a producer shared by a None-passing
+   * and a tensor-passing caller) says the element may be live, so the operation may execute and
+   * stays typed.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} resolving producers.
+   * @param elemPts The element's points-to set.
+   * @return {@code true} iff the set is non-empty and every member is provably infeasible.
+   */
+  protected static boolean allInfeasible(
+      PropagationCallGraphBuilder builder, OrdinalSet<InstanceKey> elemPts) {
+    return allInfeasible(builder, elemPts, HashSetFactory.make());
+  }
+
+  /**
+   * {@link #allInfeasible(PropagationCallGraphBuilder, OrdinalSet)} over a walk that has already
+   * visited some allocations.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} resolving producers.
+   * @param elemPts The element's points-to set.
+   * @param visited The allocation keys already on the walk.
+   * @return {@code true} iff the set is non-empty and every member is provably infeasible.
+   */
+  protected static boolean allInfeasible(
+      PropagationCallGraphBuilder builder,
+      OrdinalSet<InstanceKey> elemPts,
+      Set<InstanceKey> visited) {
+    if (elemPts == null || elemPts.isEmpty()) return false;
+    for (InstanceKey ik : elemPts) {
+      boolean infeasible = isInfeasibleByNoneInput(builder, ik, visited);
+      LOGGER.fine(() -> "wala/ML#962 element " + ik + " infeasible=" + infeasible);
+      if (!infeasible) return false;
+    }
+    return true;
+  }
+
+  /**
    * Whether a value is infeasible because the operation that produced it cannot execute
-   * (wala/ML#962): its allocation's producer, reached by producer delegation, is a pass-through
-   * operation whose input is exactly the None constant (wala/ML#961), or a concat with such an
+   * (wala/ML#962): its allocation's producer, reached by producer delegation, {@linkplain
+   * #cannotExecute(PropagationCallGraphBuilder) cannot execute} because an argument it raises on
+   * when {@code None} is exactly the None constant (wala/ML#961), or is a concat with such an
    * element, recursively. This is #961's predicate applied along def-use, not a new lattice fact: a
    * list or ndarray element, or a value whose read merely resolved nothing, is not infeasible. The
    * walk carries a visited set and answers {@code false} on a revisit (a loop-carried concat that
@@ -9187,11 +9518,9 @@ public abstract class TensorGenerator implements Cloneable {
     if (producer == null) return false;
     LOGGER.fine(
         () -> "wala/ML#962 producer of " + key + " is " + producer.getClass().getSimpleName());
-    if (producer instanceof PassThroughUnaryTensorGenerator)
-      return ((PassThroughUnaryTensorGenerator) producer).inputIsNoneOnly(builder);
     if (producer instanceof Concat)
       return ((Concat) producer).hasInfeasibleElement(builder, visited);
-    return false;
+    return producer.cannotExecute(builder);
   }
 
   /**

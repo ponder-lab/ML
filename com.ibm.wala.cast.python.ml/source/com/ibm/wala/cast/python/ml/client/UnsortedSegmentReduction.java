@@ -279,4 +279,16 @@ public class UnsortedSegmentReduction extends PassThroughUnaryTensorGenerator {
   protected TypeFeed getTypeFeed(PropagationCallGraphBuilder builder) {
     return this.getTypeFeed(builder, TypeFeedKind.DTYPE_ONLY);
   }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The {@code segment_ids} too, which TensorFlow converts to a tensor as it does {@code data}.
+   */
+  @Override
+  protected List<TensorArgument> argumentsRaisingOnNone() {
+    return plus(
+        super.argumentsRaisingOnNone(),
+        new TensorArgument(Parameters.SEGMENT_IDS.getIndex(), Parameters.SEGMENT_IDS.getName()));
+  }
 }

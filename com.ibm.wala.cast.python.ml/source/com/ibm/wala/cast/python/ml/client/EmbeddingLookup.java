@@ -166,4 +166,16 @@ public class EmbeddingLookup extends PassThroughUnaryTensorGenerator {
   protected TypeFeed getTypeFeed(PropagationCallGraphBuilder builder) {
     return this.getTypeFeed(builder, TypeFeedKind.DTYPE_ONLY);
   }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The indices too, which TensorFlow converts to a tensor as it does {@code params}.
+   */
+  @Override
+  protected List<TensorArgument> argumentsRaisingOnNone() {
+    return plus(
+        super.argumentsRaisingOnNone(),
+        new TensorArgument(this.getIndicesParameterPosition(), this.getIndicesParameterName()));
+  }
 }
