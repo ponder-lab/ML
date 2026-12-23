@@ -170,6 +170,21 @@ public class TestNpWhere extends AbstractTensorTest {
         Map.of(2, Set.of(TensorType.of(FLOAT_64, 3))));
   }
 
+  /**
+   * An argument that may be a {@code float32} array or a Python int selects into {@code float32} as
+   * the array and into {@code int64} as the int.
+   */
+  @Test
+  public void testNpWhereSelectScalarOrArray()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_np_where_select_scalar_or_array.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 3), TensorType.of(INT_64, 3))));
+  }
+
   /** An array keeps its dtype beside a Python int that comes first. */
   @Test
   public void testNpWhereSelectScalarArray()
