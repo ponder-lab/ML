@@ -171,7 +171,7 @@ public class Where extends TensorGenerator {
    * @param param The argument to resolve.
    * @return The resolved dtypes, or {@code null} if neither path recovers.
    */
-  private Set<DType> dtypesOfArg(PropagationCallGraphBuilder builder, Parameters param) {
+  protected Set<DType> dtypesOfArg(PropagationCallGraphBuilder builder, Parameters param) {
     OrdinalSet<InstanceKey> pts =
         this.getArgumentPointsToSet(builder, param.getIndex(), param.getName());
     if (pts != null && !pts.isEmpty()) {
