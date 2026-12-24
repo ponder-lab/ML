@@ -14,6 +14,7 @@ import com.ibm.wala.util.collections.HashSetFactory;
 import com.ibm.wala.util.intset.OrdinalSet;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -24,7 +25,9 @@ import java.util.logging.Logger;
  * Base for axis-reduction generators ({@code tf.reduce_*}, {@code tf.argmax}/{@code tf.argmin}):
  * the shared {@code axis}/{@code keepdims} shape collapse. By default the output dtype
  * <em>preserves</em> the input dtype (as {@code tf.reduce_sum}/{@code max}/{@code min}/{@code mean}
- * do); subclasses with different dtype semantics override {@link
+ * do), except that a {@code bool} input, on which they raise, gives no tensor; {@link
+ * #convert(PropagationCallGraphBuilder, Set)} maps the input's dtypes to the result's. Subclasses
+ * with different dtype semantics override it, or override {@link
  * #getDTypes(PropagationCallGraphBuilder)} (e.g. {@link Argmax} emits index types). Replaces {@code
  * extends ReduceMean} code-reuse-not-is-a inheritance (<a
  * href="https://github.com/wala/ML/issues/514">wala/ML#514</a>).
@@ -165,8 +168,17 @@ public abstract class Reduction extends TensorGenerator {
     return true;
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>No tensor when every input dtype is one the operation raises on, so the shape axis agrees
+   * with the dtype axis.
+   */
   @Override
   protected Set<List<Dimension<?>>> getDefaultShapes(PropagationCallGraphBuilder builder) {
+    Set<DType> dtypes = this.getDefaultDTypes(builder);
+    if (dtypes != null && dtypes.isEmpty()) return Collections.emptySet();
+
     // If no axis is specified, it reduces all dimensions to a scalar (unless keepdims=True).
     // Default keepdims is False.
 
@@ -318,7 +330,27 @@ public abstract class Reduction extends TensorGenerator {
             this.getInputTensorParameterPosition(),
             this.getInputTensorParameterName(),
             false);
-    return this.getDTypes(builder, inputValNum);
+    return this.convert(builder, this.getDTypes(builder, inputValNum));
+  }
+
+  /**
+   * Returns the result's dtypes given the input's. By default a {@code bool} input member is
+   * dropped, since the {@code tf.reduce_*} operations other than {@code reduce_all} and {@code
+   * reduce_any} raise on it, and every other dtype is kept (<a
+   * href="https://github.com/wala/ML/issues/1557">wala/ML#1557</a>). An input whose every member is
+   * {@code bool} therefore gives no tensor.
+   *
+   * @param builder The propagation call graph builder.
+   * @param dtypes The input's dtypes, or {@code null}.
+   * @return The result's dtypes, or {@code null} when the input's are.
+   */
+  protected Set<DType> convert(PropagationCallGraphBuilder builder, Set<DType> dtypes) {
+    if (dtypes == null || !dtypes.contains(DType.BOOL)) return dtypes;
+
+    Set<DType> ret = EnumSet.noneOf(DType.class);
+    ret.addAll(dtypes);
+    ret.remove(DType.BOOL);
+    return ret;
   }
 
   @Override
@@ -335,7 +367,7 @@ public abstract class Reduction extends TensorGenerator {
   protected int getDTypeParameterPosition() {
     // tf.reduce_mean does not have a 'dtype' parameter that allows specifying the output type
     // directly.
-    // The output type is derived from the input type (integers are cast to float32/float64).
+    // The output type is derived from the input type.
     return UNDEFINED_PARAMETER_POSITION;
   }
 
@@ -346,14 +378,15 @@ public abstract class Reduction extends TensorGenerator {
 
   @Override
   protected Set<DType> getDTypes(PropagationCallGraphBuilder builder) {
-    // A reduction preserves the input tensor's dtype by default (e.g. tf.reduce_sum/max/min/mean);
-    // ops with different semantics override this (e.g. Argmax emits index types).
+    // A reduction preserves the input tensor's dtype by default (e.g. tf.reduce_sum/max/min/mean),
+    // through `convert`; ops with different semantics override this (e.g. Argmax emits index
+    // types).
     int inputValNum =
         this.getArgumentValueNumber(
             builder,
             this.getInputTensorParameterPosition(),
             this.getInputTensorParameterName(),
             false);
-    return this.getDTypes(builder, inputValNum);
+    return this.convert(builder, this.getDTypes(builder, inputValNum));
   }
 }

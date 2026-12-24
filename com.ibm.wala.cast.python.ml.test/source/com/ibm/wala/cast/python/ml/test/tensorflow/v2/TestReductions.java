@@ -156,6 +156,116 @@ public class TestReductions extends AbstractTensorTest {
     test("tf2_test_reduce_mean_int64.py", "f", 1, 1, Map.of(2, Set.of(TENSOR_4_INT64)));
   }
 
+  /**
+   * Tests that {@code tf.reduce_mean} of a {@code bool} input, on which it raises, is no tensor
+   * (wala/ML#1557).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceMeanBool()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_reduce_mean_bool.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * Tests that {@code tf.reduce_sum} of a {@code bool} input, on which it raises, is no tensor
+   * (wala/ML#1557).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceSumBool()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_reduce_sum_bool.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * Tests that {@code tf.reduce_max} of a {@code bool} input, on which it raises, is no tensor
+   * (wala/ML#1557).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceMaxBool()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_reduce_max_bool.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * Tests that {@code tf.reduce_min} of a {@code bool} input, on which it raises, is no tensor
+   * (wala/ML#1557).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceMinBool()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_reduce_min_bool.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * Tests that {@code tf.reduce_prod} of a {@code bool} input, on which it raises, is no tensor
+   * (wala/ML#1557).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceProdBool()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_reduce_prod_bool.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * Tests that {@code tf.reduce_logsumexp} of a {@code bool} input, on which it raises, is no
+   * tensor (wala/ML#1557).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceLogSumExpBool()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_reduce_logsumexp_bool.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * Tests that of an input that may be {@code float32} or {@code bool}, only the {@code float32}
+   * member gives a {@code tf.reduce_sum} result (wala/ML#1557).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceSumBoolOrFloat()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_sum_bool_or_float.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
   @Test
   public void testReduceSum()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {

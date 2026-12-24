@@ -31,24 +31,13 @@ public class KerasBackendMean extends KerasBackendReduction {
     super(node);
   }
 
-  @Override
-  protected Set<DType> getDefaultDTypes(PropagationCallGraphBuilder builder) {
-    return this.convert(builder, super.getDefaultDTypes(builder));
-  }
-
-  @Override
-  protected Set<DType> getDTypes(PropagationCallGraphBuilder builder) {
-    return this.convert(builder, super.getDTypes(builder));
-  }
-
   /**
-   * Returns the result's dtypes given the input's: {@code bool} is replaced with {@code floatx()}'s
-   * dtype, and every other dtype is kept.
+   * {@inheritDoc}
    *
-   * @param builder The propagation call graph builder.
-   * @param dtypes The input's dtypes, or {@code null}.
-   * @return The result's dtypes, or {@code null} when the input's are.
+   * <p>Here {@code bool} is replaced with {@code floatx()}'s dtype rather than dropped, and every
+   * other dtype is kept.
    */
+  @Override
   protected Set<DType> convert(PropagationCallGraphBuilder builder, Set<DType> dtypes) {
     if (dtypes == null || !dtypes.contains(DType.BOOL)) return dtypes;
 
