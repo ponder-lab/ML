@@ -152,4 +152,25 @@ public class TestKerasBackendReductions extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TensorType.of(FLOAT_32, 2))));
   }
+
+  /** {@code mean}'s result is typed where another operation reads it as an operand. */
+  @Test
+  public void testKerasBackendMeanOperand()
+      throws ClassHierarchyException, CancelException, IOException {
+    test("tf2_test_keras_backend_mean_operand.py", "consume", 1, 1, Map.of(2, Set.of(FLOAT32_2_3)));
+  }
+
+  /** {@code var}'s result is typed where another operation reads it as an operand. */
+  @Test
+  public void testKerasBackendVarOperand()
+      throws ClassHierarchyException, CancelException, IOException {
+    test("tf2_test_keras_backend_var_operand.py", "consume", 1, 1, Map.of(2, Set.of(FLOAT32_2_3)));
+  }
+
+  /** {@code sum}'s result is typed where another operation reads it as an operand. */
+  @Test
+  public void testKerasBackendSumOperand()
+      throws ClassHierarchyException, CancelException, IOException {
+    test("tf2_test_keras_backend_sum_operand.py", "consume", 1, 1, Map.of(2, Set.of(INT32_2_3)));
+  }
 }
