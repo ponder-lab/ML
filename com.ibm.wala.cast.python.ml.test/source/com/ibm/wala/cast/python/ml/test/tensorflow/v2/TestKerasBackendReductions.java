@@ -127,6 +127,13 @@ public class TestKerasBackendReductions extends AbstractTensorTest {
         Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
   }
 
+  /** {@code sum} raises on a {@code bool} input, so its result is no tensor (wala/ML#1557). */
+  @Test
+  public void testKerasBackendSumBool()
+      throws ClassHierarchyException, CancelException, IOException {
+    test("tf2_test_keras_backend_sum_bool.py", "consume", 0, 0, Map.of());
+  }
+
   /** {@code var} raises on an integer input, so its result is no tensor. */
   @Test
   public void testKerasBackendVarInt()
