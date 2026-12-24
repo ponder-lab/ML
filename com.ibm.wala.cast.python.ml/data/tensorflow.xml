@@ -1333,6 +1333,21 @@
         <new def="gradients" class="Ltensorflow/functions/gradients"/>
         <putfield class="LRoot" field="gradients" fieldType="LRoot" ref="x" value="gradients"/>
         <putfield class="LRoot" field="gradients" fieldType="LRoot" ref="backend" value="gradients"/>
+        <!-- The backend's reductions, `tf.reduce_*` with the input named `x` (wala/ML#1554). See the `backend_mean` class and those after it. -->
+        <new def="backend_mean" class="Ltensorflow/functions/backend_mean"/>
+        <putfield class="LRoot" field="mean" fieldType="LRoot" ref="backend" value="backend_mean"/>
+        <new def="backend_var" class="Ltensorflow/functions/backend_var"/>
+        <putfield class="LRoot" field="var" fieldType="LRoot" ref="backend" value="backend_var"/>
+        <new def="backend_std" class="Ltensorflow/functions/backend_std"/>
+        <putfield class="LRoot" field="std" fieldType="LRoot" ref="backend" value="backend_std"/>
+        <new def="backend_sum" class="Ltensorflow/functions/backend_sum"/>
+        <putfield class="LRoot" field="sum" fieldType="LRoot" ref="backend" value="backend_sum"/>
+        <new def="backend_max" class="Ltensorflow/functions/backend_max"/>
+        <putfield class="LRoot" field="max" fieldType="LRoot" ref="backend" value="backend_max"/>
+        <new def="backend_min" class="Ltensorflow/functions/backend_min"/>
+        <putfield class="LRoot" field="min" fieldType="LRoot" ref="backend" value="backend_min"/>
+        <new def="backend_prod" class="Ltensorflow/functions/backend_prod"/>
+        <putfield class="LRoot" field="prod" fieldType="LRoot" ref="backend" value="backend_prod"/>
         <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/ctc_decode; see the `ctc_decode` class (wala/ML#1468). -->
         <new def="ctc_decode" class="Ltensorflow/functions/ctc_decode"/>
         <putfield class="LRoot" field="ctc_decode" fieldType="LRoot" ref="backend" value="ctc_decode"/>
@@ -2790,6 +2805,55 @@
       <class name="constant" allocatable="true"></class>
     </package>
     <package name="tensorflow/functions">
+      <class name="backend_mean" allocatable="true">
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/mean. Computes the mean of `x` over `axis`, as `tf.reduce_*` does with its input named `input_tensor` (wala/ML#1554). -->
+        <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self x axis keepdims">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <class name="backend_var" allocatable="true">
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/var. Computes the variance of `x` over `axis`, as `tf.reduce_*` does with its input named `input_tensor` (wala/ML#1554). -->
+        <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self x axis keepdims">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <class name="backend_std" allocatable="true">
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/std. Computes the standard deviation of `x` over `axis`, as `tf.reduce_*` does with its input named `input_tensor` (wala/ML#1554). -->
+        <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self x axis keepdims">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <class name="backend_sum" allocatable="true">
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/sum. Computes the sum of `x` over `axis`, as `tf.reduce_*` does with its input named `input_tensor` (wala/ML#1554). -->
+        <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self x axis keepdims">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <class name="backend_max" allocatable="true">
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/max. Computes the maximum of `x` over `axis`, as `tf.reduce_*` does with its input named `input_tensor` (wala/ML#1554). -->
+        <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self x axis keepdims">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <class name="backend_min" allocatable="true">
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/min. Computes the minimum of `x` over `axis`, as `tf.reduce_*` does with its input named `input_tensor` (wala/ML#1554). -->
+        <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self x axis keepdims">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <class name="backend_prod" allocatable="true">
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/prod. Computes the product of `x` over `axis`, as `tf.reduce_*` does with its input named `input_tensor` (wala/ML#1554). -->
+        <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self x axis keepdims">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
       <class name="is_tensor" allocatable="true">
         <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/is_tensor. Whether `x` is a tensor. The result is a Python `bool`, so the call allocates no tensor; the branch fold reads `if tf.is_tensor(x):` from the objects `x` may be (wala/ML#1415). -->
         <method name="do" descriptor="()LRoot;" numArgs="2" paramNames="self x">

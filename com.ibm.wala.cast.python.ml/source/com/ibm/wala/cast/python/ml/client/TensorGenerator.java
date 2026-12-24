@@ -2588,6 +2588,27 @@ public abstract class TensorGenerator implements Cloneable {
   }
 
   /**
+   * Returns the dtype {@code tf.keras.backend.floatx()} gives in the analyzed program: its
+   * documented default, {@code float32}, where {@code tf.keras.backend.set_floatx} is unreachable,
+   * and the unknown dtype where it is reachable, since that call changes the default program-wide
+   * (<a href="https://github.com/wala/ML/issues/871">wala/ML#871</a>). The gate is whole-program
+   * reachability, not flow sensitivity, which is the sound direction: it never assumes the default
+   * where an override could be present.
+   *
+   * @param builder The propagation call graph builder.
+   * @return {@link DType#FLOAT32}, or {@link DType#UNKNOWN} when {@code set_floatx} is reachable.
+   */
+  protected static DType getFloatxDType(PropagationCallGraphBuilder builder) {
+    if (!builder.getCallGraph().getNodes(TensorFlowTypes.SET_FLOATX).isEmpty()) {
+      LOGGER.fine(
+          "tf.keras.backend.set_floatx is reachable, so floatx() is not statically knowable"
+              + " (wala/ML#871).");
+      return DType.UNKNOWN;
+    }
+    return FLOAT32;
+  }
+
+  /**
    * Decides whether an emptiness the calling arm just observed is provably final, registering the
    * evaluating query for a settled recomputation when it is not. Under the engine an observed
    * emptiness can be interim (a still-converging read), and a finality-dependent arm firing on it
@@ -10896,28 +10917,17 @@ public abstract class TensorGenerator implements Cloneable {
         // sound
         // direction, since it never assumes the default where an override could be present, at the
         // cost of precision where `set_floatx` is reachable but provably irrelevant to a token.
-        if (!builder.getCallGraph().getNodes(TensorFlowTypes.SET_FLOATX).isEmpty()) {
-          LOGGER.fine(
-              () ->
-                  "tf.keras.backend.set_floatx is reachable, so floatx() is not statically"
-                      + " knowable; degrading "
-                      + describe(instanceKey)
-                      + " to "
-                      + DType.UNKNOWN
-                      + " (wala/ML#871).");
-          ret.add(DType.UNKNOWN);
-        } else {
-          LOGGER.fine(
-              () ->
-                  "Found dtype: "
-                      + FLOAT32
-                      + " for source: "
-                      + describe(this.getSource())
-                      + " from a tf.keras.backend.floatx() result: "
-                      + describe(instanceKey)
-                      + ".");
-          ret.add(FLOAT32);
-        }
+        DType floatx = getFloatxDType(builder);
+        LOGGER.fine(
+            () ->
+                "Found dtype: "
+                    + floatx
+                    + " for source: "
+                    + describe(this.getSource())
+                    + " from a tf.keras.backend.floatx() result: "
+                    + describe(instanceKey)
+                    + ".");
+        ret.add(floatx);
       } else if (typeReference.equals(TensorFlowTypes.D_TYPE)) {
         // An unmodeled dtype: a `tf.DType` instance with no entry in `FIELD_REFERENCE_TO_DTYPE`
         // (e.g. a half-precision or quantized dtype not yet enumerated). Degrade to UNKNOWN (the ⊤
