@@ -126,6 +126,36 @@ public class TestReductions extends AbstractTensorTest {
     test("tf2_test_reduce_mean_kwargs.py", "j", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
   }
 
+  /**
+   * Tests that the mean of an {@code int32} tensor keeps {@code int32}, as TensorFlow truncates
+   * rather than promoting it to a float (wala/ML#1556).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceMeanInt()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_reduce_mean_int.py", "f", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
+  }
+
+  /**
+   * Tests that the mean of an {@code int64} tensor along an axis keeps {@code int64}
+   * (wala/ML#1556).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceMeanInt64()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_reduce_mean_int64.py", "f", 1, 1, Map.of(2, Set.of(TENSOR_4_INT64)));
+  }
+
   @Test
   public void testReduceSum()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
@@ -134,10 +164,10 @@ public class TestReductions extends AbstractTensorTest {
 
   /**
    * Guards that {@code tf.reduce_sum} preserves an integer input's dtype rather than promoting it
-   * to {@code float32}. Unlike {@code tf.reduce_mean}, summing integers yields an integer;
-   * previously the {@code Reduce*} ops inherited {@code ReduceMean}'s mean-specific promotion via
-   * {@code extends ReduceMean}, so {@code reduce_sum} of an {@code int32} was mistyped {@code
-   * float32}. Fixed by the {@code Reduction}-base hierarchy (wala/ML#514).
+   * to {@code float32}. Previously the {@code Reduce*} ops inherited {@code ReduceMean}'s integer
+   * promotion via {@code extends ReduceMean}, so {@code reduce_sum} of an {@code int32} was
+   * mistyped {@code float32}. Fixed by the {@code Reduction}-base hierarchy (wala/ML#514); the
+   * promotion itself was wrong for the mean too (wala/ML#1556).
    */
   @Test
   public void testReduceSumInt()
