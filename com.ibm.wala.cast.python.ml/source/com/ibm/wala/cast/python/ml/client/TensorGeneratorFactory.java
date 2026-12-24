@@ -148,6 +148,13 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.IMDB_Y_TRAIN;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.INPUT;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.IS_NAN;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.KERAS_APPLICATION_CALL;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.KERAS_BACKEND_MAX;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.KERAS_BACKEND_MEAN;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.KERAS_BACKEND_MIN;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.KERAS_BACKEND_PROD;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.KERAS_BACKEND_STD;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.KERAS_BACKEND_SUM;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.KERAS_BACKEND_VAR;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.KERAS_CONCATENATE;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.LEAKY_RELU;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.LESS;
@@ -789,6 +796,20 @@ public class TensorGeneratorFactory {
       return anchor.makeGenerator(LogicalNot::new, LogicalNot::new);
     if (isType(type, REDUCE_SUM.getDeclaringClass()))
       return anchor.makeGenerator(ReduceSum::new, ReduceSum::new);
+    if (isType(type, KERAS_BACKEND_MEAN.getDeclaringClass()))
+      return anchor.makeGenerator(KerasBackendMean::new, KerasBackendMean::new);
+    if (isType(type, KERAS_BACKEND_VAR.getDeclaringClass()))
+      return anchor.makeGenerator(KerasBackendVariance::new, KerasBackendVariance::new);
+    if (isType(type, KERAS_BACKEND_STD.getDeclaringClass()))
+      return anchor.makeGenerator(KerasBackendVariance::new, KerasBackendVariance::new);
+    if (isType(type, KERAS_BACKEND_SUM.getDeclaringClass()))
+      return anchor.makeGenerator(KerasBackendReduction::new, KerasBackendReduction::new);
+    if (isType(type, KERAS_BACKEND_MAX.getDeclaringClass()))
+      return anchor.makeGenerator(KerasBackendReduction::new, KerasBackendReduction::new);
+    if (isType(type, KERAS_BACKEND_MIN.getDeclaringClass()))
+      return anchor.makeGenerator(KerasBackendReduction::new, KerasBackendReduction::new);
+    if (isType(type, KERAS_BACKEND_PROD.getDeclaringClass()))
+      return anchor.makeGenerator(KerasBackendReduction::new, KerasBackendReduction::new);
 
     if (isType(type, EQUAL.getDeclaringClass())
         || isType(type, NOT_EQUAL.getDeclaringClass())

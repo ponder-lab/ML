@@ -37,7 +37,10 @@ public class ReduceMean extends Reduction {
     // keep their dtype. tf.reduce_mean has no dtype argument, so the output is determined by input.
     int inputValNum =
         this.getArgumentValueNumber(
-            builder, Parameters.INPUT_TENSOR.getIndex(), Parameters.INPUT_TENSOR.getName(), false);
+            builder,
+            this.getInputTensorParameterPosition(),
+            this.getInputTensorParameterName(),
+            false);
     Set<DType> inputTypes = this.getDTypes(builder, inputValNum);
     Set<DType> ret = new HashSet<>();
     for (DType t : inputTypes) {

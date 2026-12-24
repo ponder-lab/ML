@@ -3103,6 +3103,97 @@ public class TensorFlowTypes extends PythonTypes {
 
   private static final String LOG_SIGNATURE = "tf.math.log()";
 
+  /**
+   * https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/mean (<a
+   * href="https://github.com/wala/ML/issues/1554">wala/ML#1554</a>).
+   */
+  public static final MethodReference KERAS_BACKEND_MEAN =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader,
+              TypeName.string2TypeName("Ltensorflow/functions/backend_mean")),
+          AstMethodReference.fnSelector);
+
+  private static final String KERAS_BACKEND_MEAN_SIGNATURE = "tf.keras.backend.mean()";
+
+  /**
+   * https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/var (<a
+   * href="https://github.com/wala/ML/issues/1554">wala/ML#1554</a>).
+   */
+  public static final MethodReference KERAS_BACKEND_VAR =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader,
+              TypeName.string2TypeName("Ltensorflow/functions/backend_var")),
+          AstMethodReference.fnSelector);
+
+  private static final String KERAS_BACKEND_VAR_SIGNATURE = "tf.keras.backend.var()";
+
+  /**
+   * https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/std (<a
+   * href="https://github.com/wala/ML/issues/1554">wala/ML#1554</a>).
+   */
+  public static final MethodReference KERAS_BACKEND_STD =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader,
+              TypeName.string2TypeName("Ltensorflow/functions/backend_std")),
+          AstMethodReference.fnSelector);
+
+  private static final String KERAS_BACKEND_STD_SIGNATURE = "tf.keras.backend.std()";
+
+  /**
+   * https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/sum (<a
+   * href="https://github.com/wala/ML/issues/1554">wala/ML#1554</a>).
+   */
+  public static final MethodReference KERAS_BACKEND_SUM =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader,
+              TypeName.string2TypeName("Ltensorflow/functions/backend_sum")),
+          AstMethodReference.fnSelector);
+
+  private static final String KERAS_BACKEND_SUM_SIGNATURE = "tf.keras.backend.sum()";
+
+  /**
+   * https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/max (<a
+   * href="https://github.com/wala/ML/issues/1554">wala/ML#1554</a>).
+   */
+  public static final MethodReference KERAS_BACKEND_MAX =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader,
+              TypeName.string2TypeName("Ltensorflow/functions/backend_max")),
+          AstMethodReference.fnSelector);
+
+  private static final String KERAS_BACKEND_MAX_SIGNATURE = "tf.keras.backend.max()";
+
+  /**
+   * https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/min (<a
+   * href="https://github.com/wala/ML/issues/1554">wala/ML#1554</a>).
+   */
+  public static final MethodReference KERAS_BACKEND_MIN =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader,
+              TypeName.string2TypeName("Ltensorflow/functions/backend_min")),
+          AstMethodReference.fnSelector);
+
+  private static final String KERAS_BACKEND_MIN_SIGNATURE = "tf.keras.backend.min()";
+
+  /**
+   * https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/prod (<a
+   * href="https://github.com/wala/ML/issues/1554">wala/ML#1554</a>).
+   */
+  public static final MethodReference KERAS_BACKEND_PROD =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader,
+              TypeName.string2TypeName("Ltensorflow/functions/backend_prod")),
+          AstMethodReference.fnSelector);
+
+  private static final String KERAS_BACKEND_PROD_SIGNATURE = "tf.keras.backend.prod()";
+
   /** https://www.tensorflow.org/api_docs/python/tf/math/reduce_sum. */
   public static final MethodReference REDUCE_SUM =
       MethodReference.findOrCreate(
@@ -4022,6 +4113,13 @@ public class TensorFlowTypes extends PythonTypes {
           Map.entry(BINARY_CROSSENTROPY.getDeclaringClass(), BINARY_CROSSENTROPY_SIGNATURE),
           Map.entry(LOG.getDeclaringClass(), LOG_SIGNATURE),
           Map.entry(REDUCE_SUM.getDeclaringClass(), REDUCE_SUM_SIGNATURE),
+          Map.entry(KERAS_BACKEND_MEAN.getDeclaringClass(), KERAS_BACKEND_MEAN_SIGNATURE),
+          Map.entry(KERAS_BACKEND_VAR.getDeclaringClass(), KERAS_BACKEND_VAR_SIGNATURE),
+          Map.entry(KERAS_BACKEND_STD.getDeclaringClass(), KERAS_BACKEND_STD_SIGNATURE),
+          Map.entry(KERAS_BACKEND_SUM.getDeclaringClass(), KERAS_BACKEND_SUM_SIGNATURE),
+          Map.entry(KERAS_BACKEND_MAX.getDeclaringClass(), KERAS_BACKEND_MAX_SIGNATURE),
+          Map.entry(KERAS_BACKEND_MIN.getDeclaringClass(), KERAS_BACKEND_MIN_SIGNATURE),
+          Map.entry(KERAS_BACKEND_PROD.getDeclaringClass(), KERAS_BACKEND_PROD_SIGNATURE),
           Map.entry(MATMUL.getDeclaringClass(), MATMUL_SIGNATURE),
           Map.entry(SIGMOID.getDeclaringClass(), SIGMOID_SIGNATURE),
           Map.entry(EXP.getDeclaringClass(), EXP_SIGNATURE),
