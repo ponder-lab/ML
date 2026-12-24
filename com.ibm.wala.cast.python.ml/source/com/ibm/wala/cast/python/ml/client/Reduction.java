@@ -23,11 +23,10 @@ import java.util.logging.Logger;
 /**
  * Base for axis-reduction generators ({@code tf.reduce_*}, {@code tf.argmax}/{@code tf.argmin}):
  * the shared {@code axis}/{@code keepdims} shape collapse. By default the output dtype
- * <em>preserves</em> the input dtype (as {@code tf.reduce_sum}/{@code max}/{@code min} do);
- * subclasses with different dtype semantics override {@link
- * #getDTypes(PropagationCallGraphBuilder)} (e.g. {@link ReduceMean} promotes integers to {@code
- * float32}, {@link Argmax} emits index types). Replaces {@code extends ReduceMean}
- * code-reuse-not-is-a inheritance (<a
+ * <em>preserves</em> the input dtype (as {@code tf.reduce_sum}/{@code max}/{@code min}/{@code mean}
+ * do); subclasses with different dtype semantics override {@link
+ * #getDTypes(PropagationCallGraphBuilder)} (e.g. {@link Argmax} emits index types). Replaces {@code
+ * extends ReduceMean} code-reuse-not-is-a inheritance (<a
  * href="https://github.com/wala/ML/issues/514">wala/ML#514</a>).
  */
 public abstract class Reduction extends TensorGenerator {
@@ -347,8 +346,8 @@ public abstract class Reduction extends TensorGenerator {
 
   @Override
   protected Set<DType> getDTypes(PropagationCallGraphBuilder builder) {
-    // A reduction preserves the input tensor's dtype by default (e.g. tf.reduce_sum/max/min/prod);
-    // ops with different semantics override this (e.g. ReduceMean promotes integers to float32).
+    // A reduction preserves the input tensor's dtype by default (e.g. tf.reduce_sum/max/min/mean);
+    // ops with different semantics override this (e.g. Argmax emits index types).
     int inputValNum =
         this.getArgumentValueNumber(
             builder,
