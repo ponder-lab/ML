@@ -799,9 +799,9 @@ public class TensorGeneratorFactory {
     if (isType(type, KERAS_BACKEND_MEAN.getDeclaringClass()))
       return anchor.makeGenerator(KerasBackendMean::new, KerasBackendMean::new);
     if (isType(type, KERAS_BACKEND_VAR.getDeclaringClass()))
-      return anchor.makeGenerator(KerasBackendMean::new, KerasBackendMean::new);
+      return anchor.makeGenerator(KerasBackendVariance::new, KerasBackendVariance::new);
     if (isType(type, KERAS_BACKEND_STD.getDeclaringClass()))
-      return anchor.makeGenerator(KerasBackendMean::new, KerasBackendMean::new);
+      return anchor.makeGenerator(KerasBackendVariance::new, KerasBackendVariance::new);
     if (isType(type, KERAS_BACKEND_SUM.getDeclaringClass()))
       return anchor.makeGenerator(KerasBackendReduction::new, KerasBackendReduction::new);
     if (isType(type, KERAS_BACKEND_MAX.getDeclaringClass()))

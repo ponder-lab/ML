@@ -126,4 +126,30 @@ public class TestKerasBackendReductions extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(SCALAR_TENSOR_OF_INT32)));
   }
+
+  /** {@code var} raises on an integer input, so its result is no tensor. */
+  @Test
+  public void testKerasBackendVarInt()
+      throws ClassHierarchyException, CancelException, IOException {
+    test("tf2_test_keras_backend_var_int.py", "consume", 0, 0, Map.of());
+  }
+
+  /** {@code std} raises on an integer input, so its result is no tensor. */
+  @Test
+  public void testKerasBackendStdInt()
+      throws ClassHierarchyException, CancelException, IOException {
+    test("tf2_test_keras_backend_std_int.py", "consume", 0, 0, Map.of());
+  }
+
+  /** {@code var} of a {@code complex64} input is {@code float32}. */
+  @Test
+  public void testKerasBackendVarComplex()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_keras_backend_var_complex.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_32, 2))));
+  }
 }
