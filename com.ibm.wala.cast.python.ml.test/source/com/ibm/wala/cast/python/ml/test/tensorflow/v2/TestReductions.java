@@ -84,6 +84,148 @@ public class TestReductions extends AbstractTensorTest {
     test("tf2_test_reduce_all.py", "f", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_BOOL)));
   }
 
+  /**
+   * Tests that {@code tf.reduce_all} of a {@code float32} input, passed by position, on which it
+   * raises, is no tensor (wala/ML#1560).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceAllFloat()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_reduce_all_float.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * Tests that {@code tf.reduce_any} of an {@code int32} input, passed by position, on which it
+   * raises, is no tensor (wala/ML#1560).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceAnyInt()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_reduce_any_int.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * Tests that {@code tf.math.reduce_all} of an {@code int64} input, passed by keyword, on which it
+   * raises, is no tensor (wala/ML#1560).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceAllInt64Keyword()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_reduce_all_int64_keyword.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * Tests that {@code tf.math.reduce_any} of a {@code float32} input, passed by position with
+   * {@code axis} by keyword, on which it raises, is no tensor (wala/ML#1560).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceAnyFloatMixed()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_reduce_any_float_mixed.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * Tests that of an input that may be {@code bool} or {@code float32}, only the {@code bool}
+   * member gives a {@code tf.reduce_all} result (wala/ML#1560).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceAllBoolOrFloat()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_all_bool_or_float.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_BOOL)));
+  }
+
+  /**
+   * Tests that {@code tf.reduce_any} of a Python list of {@code bool} values is a {@code bool}
+   * scalar (wala/ML#1560).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceAnyList()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_reduce_any_list.py", "consume", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_BOOL)));
+  }
+
+  /**
+   * Tests that {@code tf.reduce_all} of a comparison's {@code bool} result reduces it along {@code
+   * axis} (wala/ML#1560).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceAllComparison()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_all_comparison.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(BOOL, 3))));
+  }
+
+  /**
+   * A {@code tf.reduce_all} over an input the analysis can't read is a {@code bool} tensor, as any
+   * input the operation accepts is {@code bool} (wala/ML#1560).
+   */
+  @Test
+  public void testReduceAllUnreadInput()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_all_unread_input.py",
+        "consume_all",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_BOOL)));
+  }
+
+  /** The same for {@code tf.math.reduce_any}, with its input passed by keyword (wala/ML#1560). */
+  @Test
+  public void testReduceAnyUnreadInputKeyword()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_all_unread_input.py",
+        "consume_any",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_BOOL)));
+  }
+
   @Test
   public void testReduceMean2()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {

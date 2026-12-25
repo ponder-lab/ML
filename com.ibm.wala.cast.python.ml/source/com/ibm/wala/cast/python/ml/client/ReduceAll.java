@@ -9,8 +9,10 @@ import java.util.Set;
 
 /**
  * Generator for {@code tf.math.reduce_all}. Reuses {@link Reduction}'s axis-collapse / keepdims
- * shape inference; output dtype is always {@link DType#BOOL} (the runtime API requires a bool input
- * and returns bool). See wala/ML#449 (Tier 3).
+ * shape inference. The operation requires a {@code bool} input, returns {@code bool}, and raises on
+ * any other input, so only an input's {@code bool} members, or members whose dtype is unknown, give
+ * a result, and an input with neither gives no tensor (<a
+ * href="https://github.com/wala/ML/issues/1560">wala/ML#1560</a>). See wala/ML#449 (Tier 3).
  *
  * @see <a
  *     href="https://www.tensorflow.org/api_docs/python/tf/math/reduce_all">tf.math.reduce_all</a>
@@ -31,13 +33,22 @@ public class ReduceAll extends Reduction {
     super(node);
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>The result is {@code bool} for a {@code bool} input and for an input whose dtype is unknown,
+   * since any input the operation accepts is {@code bool}, and for an input the analysis can't
+   * read, whose dtypes are empty: they say the input was not read, not that it is no {@code bool},
+   * and a Python list of {@code bool}s is accepted too. Every other dtype is dropped, since the
+   * operation raises on it.
+   */
   @Override
-  protected Set<DType> getDTypes(PropagationCallGraphBuilder builder) {
-    return EnumSet.of(DType.BOOL);
-  }
+  protected Set<DType> convert(PropagationCallGraphBuilder builder, Set<DType> dtypes) {
+    if (dtypes == null
+        || dtypes.isEmpty()
+        || dtypes.contains(DType.BOOL)
+        || dtypes.contains(DType.UNKNOWN)) return EnumSet.of(DType.BOOL);
 
-  @Override
-  protected Set<DType> getDefaultDTypes(PropagationCallGraphBuilder builder) {
-    return EnumSet.of(DType.BOOL);
+    return EnumSet.noneOf(DType.class);
   }
 }
