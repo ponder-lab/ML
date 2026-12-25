@@ -1632,7 +1632,9 @@ public class TestNetworkFixtures extends AbstractTensorTest {
    * K.equal(inputs, 0)} is a third function-local tensor, typed {@code (2, 5)} bool. With {@code
    * add_weight} consuming its arguments (wala/ML#667), {@code embeddings =
    * K.gather(self.embeddings, inputs)} is a fourth: the embedding table types {@code (?, 8)}
-   * float32 and the {@code gather} pass-through carries it.
+   * float32 and the {@code gather} pass-through carries it. With {@code K.softmax} modeled (<a
+   * href="https://github.com/wala/ML/issues/1558">wala/ML#1558</a>), the decoder's result {@code
+   * encoder_outputs} is a fifth, of unknown shape and dtype.
    *
    * @throws ClassHierarchyException On WALA class-hierarchy error.
    * @throws IllegalArgumentException On illegal argument.
@@ -1656,7 +1658,7 @@ public class TestNetworkFixtures extends AbstractTensorTest {
         "Transformer.call",
         "tr_proj",
         2,
-        4,
+        5,
         Map.of(3, Set.of(TENSOR_2_5_INT32), 4, Set.of(TENSOR_2_5_INT32)));
   }
 
