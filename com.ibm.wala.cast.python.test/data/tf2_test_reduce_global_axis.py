@@ -40,6 +40,21 @@ def consume_none(x):
     assert x.dtype == tf.float32
 
 
+def consume_maybe_none(x):
+    assert x.shape in ((1, 1), (2, 1))
+    assert x.dtype == tf.float32
+
+
+def consume_maybe_none_expression(x):
+    assert x.shape in ((1, 1), (2, 1))
+    assert x.dtype == tf.float32
+
+
+def consume_maybe_none_unread(x):
+    assert x.shape in ((1, 1), (2, 1))
+    assert x.dtype == tf.float32
+
+
 def f(t):
     consume_unread(tf.reduce_sum(t, ax, keepdims=True))
 
@@ -68,10 +83,31 @@ def r(t):
     consume_none(tf.reduce_sum(t, nothing, keepdims=True))
 
 
+def q(t):
+    consume_maybe_none(tf.reduce_sum(t, z, keepdims=True))
+
+
+def u(t):
+    consume_maybe_none_expression(tf.reduce_sum(t, w, keepdims=True))
+
+
+def v(t):
+    consume_maybe_none_unread(tf.reduce_sum(t, y, keepdims=True))
+
+
 ax = int(os.environ.get("REDUCE_AXIS", "1"))
 n = len("a")
 one = 1
 nothing = None
+if os.environ.get("REDUCE_NONE"):
+    z = None
+else:
+    z = 1
+if os.environ.get("REDUCE_NONE"):
+    y = None
+else:
+    y = int(os.environ.get("REDUCE_AXIS", "1"))
+w = None if os.environ.get("REDUCE_NONE") else 1
 f(tf.ones((2, 3)))
 g(tf.ones((2, 3)))
 p(tf.ones((2, 3)))
@@ -79,3 +115,6 @@ h(tf.ones((2, 3)))
 k(tf.ones((2, 3)))
 m(tf.ones((2, 3)))
 r(tf.ones((2, 3)))
+q(tf.ones((2, 3)))
+u(tf.ones((2, 3)))
+v(tf.ones((2, 3)))

@@ -1613,4 +1613,56 @@ public class TestReductions extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(new TensorType(FLOAT_32, asList(new NumericDim(1), new NumericDim(1))))));
   }
+
+  /**
+   * A module global axis the module binds to {@code None} on one branch and to {@code 1} on the
+   * other (wala/ML#1565). The function's read of the global is the constant {@code 1} in the IR.
+   */
+  @Test
+  public void testReduceSumGlobalMaybeNoneAxis()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    // TODO: Expect `(1, 1)` too once https://github.com/wala/ML/issues/1568 is fixed.
+    test(
+        "tf2_test_reduce_global_axis.py",
+        "consume_maybe_none",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(FLOAT_32, asList(new NumericDim(2), new NumericDim(1))))));
+  }
+
+  /**
+   * A module global axis the module binds to {@code None} on one branch and to a value the analysis
+   * can't read on the other keeps the {@code None} the module binds (wala/ML#1565).
+   */
+  @Test
+  public void testReduceSumGlobalMaybeNoneUnreadAxis()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    // TODO: Expect `(Unresolved, Unresolved)` too once https://github.com/wala/ML/issues/1569 is
+    // fixed.
+    test(
+        "tf2_test_reduce_global_axis.py",
+        "consume_maybe_none_unread",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(FLOAT_32, asList(new NumericDim(1), new NumericDim(1))))));
+  }
+
+  /**
+   * A module global axis the module binds by a conditional expression to {@code None} or {@code 1}
+   * reads both (wala/ML#1565).
+   */
+  @Test
+  public void testReduceSumGlobalMaybeNoneExpressionAxis()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_global_axis.py",
+        "consume_maybe_none_expression",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_32, asList(new NumericDim(1), new NumericDim(1))),
+                new TensorType(FLOAT_32, asList(new NumericDim(2), new NumericDim(1))))));
+  }
 }
