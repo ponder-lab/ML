@@ -3211,4 +3211,26 @@ public class TestElementwiseOps extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_INT64)));
   }
+
+  /**
+   * A Python string accumulating the characters of a string the analysis can't read is no tensor,
+   * although each step's operand beside it is unknown and the accumulator reads as rank 0 (<a
+   * href="https://github.com/wala/ML/issues/1564">wala/ML#1564</a>).
+   */
+  @Test
+  public void testPythonStringAccumulation()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_python_scalar_beside_opaque.py", "consume_letters", 0, 0, Map.of());
+  }
+
+  /**
+   * A Python {@code int} accumulating the lengths of strings the analysis can't read is no tensor,
+   * although each step's operand beside it is unknown and the accumulator reads as rank 0 (<a
+   * href="https://github.com/wala/ML/issues/1564">wala/ML#1564</a>).
+   */
+  @Test
+  public void testPythonNumberAccumulation()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_python_scalar_beside_opaque.py", "consume_total", 0, 0, Map.of());
+  }
 }
