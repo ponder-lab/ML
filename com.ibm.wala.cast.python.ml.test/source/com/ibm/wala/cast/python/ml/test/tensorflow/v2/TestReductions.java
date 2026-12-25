@@ -199,6 +199,33 @@ public class TestReductions extends AbstractTensorTest {
         Map.of(2, Set.of(TensorType.of(BOOL, 3))));
   }
 
+  /**
+   * A {@code tf.reduce_all} over an input the analysis can't read is a {@code bool} tensor, as any
+   * input the operation accepts is {@code bool} (wala/ML#1560).
+   */
+  @Test
+  public void testReduceAllUnreadInput()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_all_unread_input.py",
+        "consume_all",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_BOOL)));
+  }
+
+  /** The same for {@code tf.math.reduce_any}, with its input passed by keyword (wala/ML#1560). */
+  @Test
+  public void testReduceAnyUnreadInputKeyword()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_all_unread_input.py",
+        "consume_any",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_BOOL)));
+  }
+
   @Test
   public void testReduceMean2()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {

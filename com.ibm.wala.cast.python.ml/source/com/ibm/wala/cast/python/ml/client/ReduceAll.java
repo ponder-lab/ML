@@ -37,13 +37,17 @@ public class ReduceAll extends Reduction {
    * {@inheritDoc}
    *
    * <p>The result is {@code bool} for a {@code bool} input and for an input whose dtype is unknown,
-   * since any input the operation accepts is {@code bool}. Every other dtype is dropped, since the
+   * since any input the operation accepts is {@code bool}, and for an input the analysis can't
+   * read, whose dtypes are empty: they say the input was not read, not that it is no {@code bool},
+   * and a Python list of {@code bool}s is accepted too. Every other dtype is dropped, since the
    * operation raises on it.
    */
   @Override
   protected Set<DType> convert(PropagationCallGraphBuilder builder, Set<DType> dtypes) {
-    if (dtypes == null || dtypes.contains(DType.BOOL) || dtypes.contains(DType.UNKNOWN))
-      return EnumSet.of(DType.BOOL);
+    if (dtypes == null
+        || dtypes.isEmpty()
+        || dtypes.contains(DType.BOOL)
+        || dtypes.contains(DType.UNKNOWN)) return EnumSet.of(DType.BOOL);
 
     return EnumSet.noneOf(DType.class);
   }
