@@ -2,8 +2,10 @@ package com.ibm.wala.cast.python.ml.client;
 
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
+import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.SymbolicDim;
+import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
 import com.ibm.wala.ipa.callgraph.propagation.PointerKey;
@@ -163,9 +165,10 @@ public class Reshape extends TensorGenerator {
 
   /**
    * Refines each raw target shape against the input's shapes: a single {@code -1} placeholder is
-   * inferred by dividing the input's total size by the product of the known target dimensions, and
-   * stays the symbolic {@code ?} when the input is not fully known, the division is not exact, or
-   * the target carries more than one placeholder. A target without a placeholder is kept as is.
+   * inferred by dividing the input's total size by the product of the known target dimensions. When
+   * the input is not fully known, it takes the dimension {@link #getPlaceholderDimension} gives. It
+   * stays the symbolic {@code ?} when the division is not exact, the input is unknown, or the
+   * target carries more than one placeholder. A target without a placeholder is kept as is.
    *
    * @param rawShapes The target shapes as the {@code shape} argument determines them.
    * @param inputShapes The input's shapes, read only when a placeholder needs them.
@@ -226,6 +229,8 @@ public class Reshape extends TensorGenerator {
                     : -1;
             if (inferredDim >= 0 && inferredDim <= Integer.MAX_VALUE) {
               refinedShape.set(unknownIndex, new NumericDim((int) inferredDim));
+            } else if (!inputKnown && productKnown != 0) {
+              refinedShape.set(unknownIndex, getPlaceholderDimension(inputShape));
             } else {
               refinedShape.set(unknownIndex, new SymbolicDim("?"));
             }
@@ -247,6 +252,28 @@ public class Reshape extends TensorGenerator {
       }
     }
     return refinedShapes;
+  }
+
+  /**
+   * Returns the dimension a {@code -1} placeholder takes over an input with an axis whose size
+   * isn't known. The placeholder is the input's size divided by the target's known size, so it
+   * carries the input's evidence (<a href="https://github.com/wala/ML/issues/721">wala/ML#721</a>):
+   * it is {@link DynamicDim} when an input axis is, since TensorFlow's static shape then reports
+   * {@code None} there, and {@link UnresolvedDim} when every axis whose size isn't known is
+   * unresolved, a fixed size the analysis can't compute. Otherwise it stays the symbolic {@code ?}
+   * (<a href="https://github.com/wala/ML/issues/1563">wala/ML#1563</a>).
+   *
+   * @param inputShape The input's shape, with at least one axis whose size isn't known.
+   * @return The placeholder's dimension.
+   */
+  public static Dimension<?> getPlaceholderDimension(List<Dimension<?>> inputShape) {
+    boolean unresolved = true;
+
+    for (Dimension<?> dim : inputShape)
+      if (dim instanceof DynamicDim) return DynamicDim.INSTANCE;
+      else if (!(dim instanceof NumericDim) && !(dim instanceof UnresolvedDim)) unresolved = false;
+
+    return unresolved ? UnresolvedDim.INSTANCE : new SymbolicDim("?");
   }
 
   /**
