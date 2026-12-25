@@ -611,7 +611,14 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
     if (this.getSource() != null && xShapes.isEmpty() != yShapes.isEmpty()) {
       Set<List<Dimension<?>>> resolved = xShapes.isEmpty() ? yShapes : xShapes;
       int opaqueVn = xShapes.isEmpty() ? xVn : yVn;
-      if (resolved.stream().anyMatch(dims -> !dims.isEmpty())) {
+      int resolvedVn = xShapes.isEmpty() ? yVn : xVn;
+      // A resolved side that is only scalars is a tensor too, unless it is a Python number: an
+      // element of an array, such as the `numpy.int64` that iterating an `int64` vector gives, is
+      // rank 0, and reading its result beside an opaque operand as the empty cross product typed
+      // the result as no tensor at all, where an element of unknown shape had read as a tensor.
+      if (resolved.stream().anyMatch(dims -> !dims.isEmpty())
+          || !this.isPythonNumber(builder, resolvedVn)
+              && !this.isScalarLiteral(builder, resolvedVn)) {
         if (this.isScalarExpression(builder, opaqueVn)) return resolved;
         // An operand the analysis knows nothing of, beside a tensor, such as a value read off an
         // unmodeled configuration object: the result is a tensor of unknown shape, since the
