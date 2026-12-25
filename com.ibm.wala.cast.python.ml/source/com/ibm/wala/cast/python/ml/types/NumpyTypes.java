@@ -598,6 +598,27 @@ public class NumpyTypes extends PythonTypes {
 
   private static final String RANDOM_UNIFORM_SIGNATURE = "numpy.random.uniform()";
 
+  /**
+   * {@code np.random.random(size)}: uniform draws over [0, 1) whose only parameter is {@code size}
+   * (<a href="https://github.com/wala/ML/issues/1561">wala/ML#1561</a>). See {@link #RANDOM_RANDN}.
+   */
+  public static final MethodReference RANDOM_RANDOM =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader, TypeName.string2TypeName("Lnumpy/random/random")),
+          AstMethodReference.fnSelector);
+
+  private static final String RANDOM_RANDOM_SIGNATURE = "numpy.random.random()";
+
+  /** {@code np.random.random_sample(size)}, the older name of {@link #RANDOM_RANDOM}. */
+  public static final MethodReference RANDOM_RANDOM_SAMPLE =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader, TypeName.string2TypeName("Lnumpy/random/random_sample")),
+          AstMethodReference.fnSelector);
+
+  private static final String RANDOM_RANDOM_SAMPLE_SIGNATURE = "numpy.random.random_sample()";
+
   /** {@code np.random.permutation(x)} and the {@code RandomState} method of the same name. */
   public static final MethodReference RANDOM_PERMUTATION =
       MethodReference.findOrCreate(
@@ -620,6 +641,8 @@ public class NumpyTypes extends PythonTypes {
           Map.entry(RANDOM_RAND.getDeclaringClass(), RANDOM_RAND_SIGNATURE),
           Map.entry(RANDOM_NORMAL.getDeclaringClass(), RANDOM_NORMAL_SIGNATURE),
           Map.entry(RANDOM_UNIFORM.getDeclaringClass(), RANDOM_UNIFORM_SIGNATURE),
+          Map.entry(RANDOM_RANDOM.getDeclaringClass(), RANDOM_RANDOM_SIGNATURE),
+          Map.entry(RANDOM_RANDOM_SAMPLE.getDeclaringClass(), RANDOM_RANDOM_SAMPLE_SIGNATURE),
           Map.entry(RANDOM_PERMUTATION.getDeclaringClass(), RANDOM_PERMUTATION_SIGNATURE),
           Map.entry(ARRAY.getDeclaringClass(), ARRAY_SIGNATURE),
           Map.entry(COPY.getDeclaringClass(), COPY_SIGNATURE),

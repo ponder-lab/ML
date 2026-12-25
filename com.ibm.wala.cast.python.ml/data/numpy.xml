@@ -77,6 +77,11 @@
         <putfield class="LRoot" field="normal" fieldType="LRoot" ref="random" value="np_normal_fn"/>
         <new def="np_uniform_fn" class="Lnumpy/random/uniform"/>
         <putfield class="LRoot" field="uniform" fieldType="LRoot" ref="random" value="np_uniform_fn"/>
+        <!-- `np.random.random` and its alias `random_sample`, the `size`-only uniform draw over [0, 1). wala/ML#1561. -->
+        <new def="np_random_fn" class="Lnumpy/random/random"/>
+        <putfield class="LRoot" field="random" fieldType="LRoot" ref="random" value="np_random_fn"/>
+        <new def="np_random_sample_fn" class="Lnumpy/random/random_sample"/>
+        <putfield class="LRoot" field="random_sample" fieldType="LRoot" ref="random" value="np_random_sample_fn"/>
         <new def="np_randint_fn" class="Lnumpy/random/randint"/>
         <putfield class="LRoot" field="randint" fieldType="LRoot" ref="random" value="np_randint_fn"/>
         <new def="np_permutation_fn" class="Lnumpy/random/permutation"/>
@@ -857,6 +862,10 @@
           <new def="rs" class="Lobject"/>
           <new def="rs_uniform" class="Lnumpy/random/uniform"/>
           <putfield class="LRoot" field="uniform" fieldType="LRoot" ref="rs" value="rs_uniform"/>
+          <new def="rs_random" class="Lnumpy/random/random"/>
+          <putfield class="LRoot" field="random" fieldType="LRoot" ref="rs" value="rs_random"/>
+          <new def="rs_random_sample" class="Lnumpy/random/random_sample"/>
+          <putfield class="LRoot" field="random_sample" fieldType="LRoot" ref="rs" value="rs_random_sample"/>
           <new def="rs_randint" class="Lnumpy/random/randint"/>
           <putfield class="LRoot" field="randint" fieldType="LRoot" ref="rs" value="rs_randint"/>
           <new def="rs_normal" class="Lnumpy/random/normal"/>
@@ -896,6 +905,38 @@
       <!-- `np.random.uniform(low, high, size)`: the `normal` signature with different distribution parameters. -->
       <class name="uniform" allocatable="true">
         <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self low high size">
+          <new def="ret" class="Lnumpy/ndarray"/>
+          <new def="astype_fn" class="Lnumpy/ndarray/astype"/>
+          <putfield class="LRoot" field="astype" fieldType="LRoot" ref="ret" value="astype_fn"/>
+          <new def="tolist_fn" class="Lnumpy/ndarray/tolist"/>
+          <putfield class="LRoot" field="tolist" fieldType="LRoot" ref="ret" value="tolist_fn"/>
+          <new def="reshape_fn" class="Lnumpy/ndarray/reshape"/>
+          <putfield class="LRoot" field="reshape" fieldType="LRoot" ref="ret" value="reshape_fn"/>
+          <new def="transpose_fn" class="Lnumpy/ndarray/transpose"/>
+          <putfield class="LRoot" field="transpose" fieldType="LRoot" ref="ret" value="transpose_fn"/>
+          <return value="ret"/>
+        </method>
+      </class>
+      <!-- https://numpy.org/doc/stable/reference/random/generated/numpy.random.random.html -->
+      <!-- `np.random.random(size)`: a uniform draw over [0, 1) whose only parameter is `size`, so `NpRandomSampleDraw` reads the shape at position 0 (wala/ML#1561). -->
+      <class name="random" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="2" paramNames="self size">
+          <new def="ret" class="Lnumpy/ndarray"/>
+          <new def="astype_fn" class="Lnumpy/ndarray/astype"/>
+          <putfield class="LRoot" field="astype" fieldType="LRoot" ref="ret" value="astype_fn"/>
+          <new def="tolist_fn" class="Lnumpy/ndarray/tolist"/>
+          <putfield class="LRoot" field="tolist" fieldType="LRoot" ref="ret" value="tolist_fn"/>
+          <new def="reshape_fn" class="Lnumpy/ndarray/reshape"/>
+          <putfield class="LRoot" field="reshape" fieldType="LRoot" ref="ret" value="reshape_fn"/>
+          <new def="transpose_fn" class="Lnumpy/ndarray/transpose"/>
+          <putfield class="LRoot" field="transpose" fieldType="LRoot" ref="ret" value="transpose_fn"/>
+          <return value="ret"/>
+        </method>
+      </class>
+      <!-- https://numpy.org/doc/stable/reference/random/generated/numpy.random.random_sample.html -->
+      <!-- `np.random.random_sample(size)`: the same draw as `random`, under its older name (wala/ML#1561). -->
+      <class name="random_sample" allocatable="true">
+        <method name="do" descriptor="()LRoot;" numArgs="2" paramNames="self size">
           <new def="ret" class="Lnumpy/ndarray"/>
           <new def="astype_fn" class="Lnumpy/ndarray/astype"/>
           <putfield class="LRoot" field="astype" fieldType="LRoot" ref="ret" value="astype_fn"/>
