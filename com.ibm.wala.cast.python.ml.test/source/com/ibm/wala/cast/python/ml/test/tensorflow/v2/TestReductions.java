@@ -1221,6 +1221,122 @@ public class TestReductions extends AbstractTensorTest {
   }
 
   /**
+   * A reduction with {@code keepdims} over an axis the analysis can't read keeps its input's rank,
+   * with an axis of size {@code 1} kept and any other unresolved (wala/ML#1562).
+   */
+  @Test
+  public void testReduceSumUnreadAxisKeepDims()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_unread_axis_keepdims.py",
+        "consume_keep",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(new TensorType(FLOAT_32, asList(new NumericDim(1), UnresolvedDim.INSTANCE)))));
+  }
+
+  /**
+   * The same with the input, {@code axis} and {@code keepdims} passed by keyword (wala/ML#1562).
+   */
+  @Test
+  public void testReduceMeanUnreadAxisKeepDimsKeyword()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_unread_axis_keepdims.py",
+        "consume_keep_keyword",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNRESOLVED_UNRESOLVED_FLOAT32)));
+  }
+
+  /**
+   * A list of axes with an entry the analysis can't read reduces the axes it surely names to {@code
+   * 1} and leaves the rest unresolved (wala/ML#1562).
+   */
+  @Test
+  public void testReduceSumUnreadAxisListKeepDims()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_unread_axis_keepdims.py",
+        "consume_list",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(new TensorType(FLOAT_32, asList(new NumericDim(1), UnresolvedDim.INSTANCE)))));
+  }
+
+  /**
+   * Without {@code keepdims}, a list of axes with an entry the analysis can't read gives an unknown
+   * rank, not the reduction of the entries it reads (wala/ML#1562).
+   */
+  @Test
+  public void testReduceSumUnreadAxisList()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_unread_axis_keepdims.py",
+        "consume_list_no_keep",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * A dynamic input axis stays dynamic under {@code keepdims} over an axis the analysis can't read
+   * (wala/ML#1562).
+   */
+  @Test
+  public void testReduceSumUnreadAxisKeepDimsDynamic()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_unread_axis_keepdims.py",
+        "consume_dynamic",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_NONE_UNRESOLVED_FLOAT32)));
+  }
+
+  /**
+   * The same over a module global the analysis can't read, read inside a function, which reduces
+   * every axis as if the axis were {@code None}.
+   */
+  @Test
+  public void testReduceSumUnreadGlobalAxisKeepDims()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    // TODO: Expect `(1, Unresolved)` once https://github.com/wala/ML/issues/1565 is fixed.
+    test(
+        "tf2_test_reduce_unread_axis_keepdims.py",
+        "consume_global",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(FLOAT_32, asList(new NumericDim(1), new NumericDim(1))))));
+  }
+
+  /**
+   * A reduction with {@code keepdims} over an axis list the analysis can't read keeps its rank, so
+   * a subtraction that broadcasts it keeps its rank too (wala/ML#1562). Its unresolved axes meet
+   * {@code 3} and {@code 5} in the broadcast, which reads them as unresolved.
+   */
+  @Test
+  public void testReduceMeanUnreadAxisKeepDimsOperand()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    // TODO: Expect `(1, 3, 5)` once https://github.com/wala/ML/issues/1548 is fixed.
+    test(
+        "tf2_test_reduce_unread_axis_keepdims_operand.py",
+        "consume",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(
+                    FLOAT_32,
+                    asList(new NumericDim(1), UnresolvedDim.INSTANCE, UnresolvedDim.INSTANCE)))));
+  }
+
+  /**
    * A supplied {@code keepdims} the analysis cannot read may be true, so the reduction of an input
    * of unknown shape stays unknown rather than a scalar (wala/ML#1380).
    */

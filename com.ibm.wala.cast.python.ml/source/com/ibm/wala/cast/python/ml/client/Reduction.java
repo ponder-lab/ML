@@ -1,10 +1,13 @@
 package com.ibm.wala.cast.python.ml.client;
 
 import static com.ibm.wala.cast.python.ml.client.Loggables.describe;
+import static java.util.Collections.emptySet;
 
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
+import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
+import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.propagation.ConstantKey;
 import com.ibm.wala.ipa.callgraph.propagation.InstanceKey;
@@ -219,9 +222,8 @@ public abstract class Reduction extends TensorGenerator {
       if (!Boolean.FALSE.equals(
           this.isArgumentSyntacticallySupplied(
               builder, Parameters.AXIS.getIndex(), Parameters.AXIS.getName()))) {
-        LOGGER.fine(
-            () -> "Unreadable supplied axis for " + describe(this.getSource()) + "; returning ⊤.");
-        return null;
+        LOGGER.fine(() -> "Unreadable supplied axis for " + describe(this.getSource()) + ".");
+        return this.getShapesForUnreadableAxis(builder, inputShapes, emptySet());
       }
       axisIsNone = true;
     } else {
@@ -245,16 +247,24 @@ public abstract class Reduction extends TensorGenerator {
           // sub-parse failures during recursive descent (empty `tf.constant` value PTS, empty
           // `TensorSpec`/`RaggedTensorSpec` shape PTS, recursive null). Either can fire here
           // when the axis arg is e.g. `tf.constant([...])` whose value-field PTS is empty, so
-          // the null guard below is live, not defensive — translate `null` to ⊤ for this
-          // generator.
-          if (axesLists == null) return null;
+          // the null guard below is live, not defensive — read `null` as an axis the analysis
+          // can't read.
+          if (axesLists == null)
+            return this.getShapesForUnreadableAxis(builder, inputShapes, emptySet());
           for (List<Dimension<?>> axesList : axesLists) {
             Set<Integer> s = new HashSet<>();
-            for (Dimension<?> d : axesList) {
-              if (d instanceof NumericDim) {
-                s.add(((NumericDim) d).value());
-              }
-            }
+            boolean unreadable = false;
+            for (Dimension<?> d : axesList)
+              if (d instanceof NumericDim) s.add(((NumericDim) d).value());
+              else unreadable = true;
+            // An entry the analysis can't read may be any axis, so skipping it would leave the
+            // axis it names unreduced (wala/ML#1562). The entries it reads are surely reduced only
+            // when this list is the only value the axis may be.
+            if (unreadable)
+              return this.getShapesForUnreadableAxis(
+                  builder,
+                  inputShapes,
+                  axisPts.size() == 1 && axesLists.size() == 1 ? s : emptySet());
             axisValues.add(s);
           }
         }
@@ -315,6 +325,48 @@ public abstract class Reduction extends TensorGenerator {
           ret.add(newShape);
         }
       }
+    }
+
+    return ret.isEmpty() ? null : ret;
+  }
+
+  /**
+   * Returns the result's shapes for a supplied axis the analysis can't read, which may be any axis
+   * or list of axes. Without {@code keepdims}, the reduced rank is unknown (<a
+   * href="https://github.com/wala/ML/issues/896">wala/ML#896</a>). With every {@code keepdims}
+   * value {@code true}, the result keeps each input shape's rank, and each axis is either {@code 1}
+   * or the input's size there: an axis of size {@code 1} stays {@code 1}, a {@link DynamicDim}
+   * stays dynamic, and any other axis is {@link UnresolvedDim}, a fixed size the analysis can't
+   * tell. An axis that a list of axes surely names, beside the entries the analysis can't read, is
+   * {@code 1} (<a href="https://github.com/wala/ML/issues/1562">wala/ML#1562</a>).
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param inputShapes The input's shapes.
+   * @param reduced The axes surely reduced, possibly negative.
+   * @return The result's shapes, or {@code null} when its rank is unknown.
+   */
+  private Set<List<Dimension<?>>> getShapesForUnreadableAxis(
+      PropagationCallGraphBuilder builder,
+      Set<List<Dimension<?>>> inputShapes,
+      Set<Integer> reduced) {
+    if (this.getKeepDimsValues(builder).contains(false)) return null;
+
+    Set<List<Dimension<?>>> ret = HashSetFactory.make();
+
+    for (List<Dimension<?>> inputShape : inputShapes) {
+      int rank = inputShape.size();
+      List<Dimension<?>> shape = new ArrayList<>();
+
+      for (int i = 0; i < rank; i++) {
+        Dimension<?> dim = inputShape.get(i);
+
+        if (reduced.contains(i) || reduced.contains(i - rank)) shape.add(new NumericDim(1));
+        else if (dim instanceof NumericDim && ((NumericDim) dim).value() == 1) shape.add(dim);
+        else if (dim instanceof DynamicDim) shape.add(dim);
+        else shape.add(UnresolvedDim.INSTANCE);
+      }
+
+      ret.add(shape);
     }
 
     return ret.isEmpty() ? null : ret;
