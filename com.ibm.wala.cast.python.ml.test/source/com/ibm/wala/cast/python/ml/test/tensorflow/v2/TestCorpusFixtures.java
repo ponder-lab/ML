@@ -1399,12 +1399,17 @@ public class TestCorpusFixtures extends AbstractTensorTest {
    * axis instead of emptying, so {@code tf.shape(x)[0]} reaches the stack; before, the axis was
    * unresolved.
    *
-   * <p>The parameter {@code x} also gains {@code (2, ?, 8)}: the training loop's components, typed
-   * now (wala/ML#1010), reach the attention layer in the contexts the sampling calls share with it,
-   * and the reshape placeholder that cannot divide a dynamic extent reads {@code ?}. A member with
-   * an unresolved batch extent that arrived with them was the attention matmul's pairing of the
-   * batched element's concrete extent with its partial-batch sibling; the pair reads as the sibling
-   * (wala/ML#878).
+   * <p>The parameter {@code x} also gains {@code (2, Unresolved, 8)}: the training loop's
+   * components, typed now (wala/ML#1010), reach the attention layer in the contexts the sampling
+   * calls share with it, and the reshape placeholder that cannot divide their extent takes its
+   * input's evidence (wala/ML#1563), an unresolved axis, where it read {@code ?} before. A member
+   * with an unresolved batch extent that arrived with them was the attention matmul's pairing of
+   * the batched element's concrete extent with its partial-batch sibling; the pair reads as the
+   * sibling (wala/ML#878).
+   *
+   * <p>{@code past_layer} no longer has a {@code (2, 2, 2, ?, 4)} member beside its unresolved one:
+   * the reshape placeholder behind it takes its input's evidence (wala/ML#1563), so it reads
+   * unresolved too, and the two members are one.
    */
   @Test
   public void testGpt2SamplingLoopPastLayer()
@@ -1435,7 +1440,7 @@ public class TestCorpusFixtures extends AbstractTensorTest {
                 new TensorType(
                     FLOAT_32,
                     Arrays.<Dimension<?>>asList(
-                        new NumericDim(2), new SymbolicDim("?"), new NumericDim(8)))),
+                        new NumericDim(2), UnresolvedDim.INSTANCE, new NumericDim(8)))),
             4,
             Set.of(
                 new TensorType(
@@ -1461,14 +1466,6 @@ public class TestCorpusFixtures extends AbstractTensorTest {
                         DynamicDim.INSTANCE))),
             5,
             Set.of(
-                new TensorType(
-                    FLOAT_32,
-                    asList(
-                        new NumericDim(2),
-                        new NumericDim(2),
-                        new NumericDim(2),
-                        new SymbolicDim("?"),
-                        new NumericDim(4))),
                 // `past_layer` in the sampling contexts, where `key` concatenates the unstacked
                 // past with the fresh key: the concatenation keeps the rank (wala/ML#985), and its
                 // extent is the sum of the two elements' extents, which grows with each sampling

@@ -126,13 +126,13 @@ public class TestMNISTExamples extends TestPythonMLCallGraphShape {
 
           String in = "[{[D:Dynamic, D:Constant,784] of " + FLOAT32.name().toLowerCase() + "}]";
           String out =
-              "[{[D:Symbolic,?, D:Constant,28, D:Constant,28, D:Constant,1] of "
+              "[{[D:Dynamic, D:Constant,28, D:Constant,28, D:Constant,1] of "
                   + FLOAT32.name().toLowerCase()
                   + "}]";
           checkTensorOp(cgBuilder, CG, result, "reshape", in, out);
 
           in =
-              "[{[D:Symbolic,?, D:Constant,28, D:Constant,28, D:Constant,1] of "
+              "[{[D:Dynamic, D:Constant,28, D:Constant,28, D:Constant,1] of "
                   + FLOAT32.name().toLowerCase()
                   + "}]";
           checkTensorOp(cgBuilder, CG, result, "conv2d", in, null);
@@ -266,7 +266,7 @@ public class TestMNISTExamples extends TestPythonMLCallGraphShape {
         (PropagationCallGraphBuilder cgBuilder, CallGraph CG, TensorTypeAnalysis result) -> {
           String in = "[{[D:Dynamic, D:Constant,784] of " + FLOAT32.name().toLowerCase() + "}]";
           String out =
-              "[{[D:Symbolic,?, D:Constant,28, D:Constant,28, D:Constant,1] of "
+              "[{[D:Dynamic, D:Constant,28, D:Constant,28, D:Constant,1] of "
                   + FLOAT32.name().toLowerCase()
                   + "}]";
           checkTensorOp(cgBuilder, CG, result, "reshape", in, out);

@@ -12,6 +12,7 @@ package com.ibm.wala.cast.python.ml.analysis;
 
 import com.ibm.wala.cast.loader.AstMethod;
 import com.ibm.wala.cast.lsp.AnalysisError;
+import com.ibm.wala.cast.python.ml.client.Reshape;
 import com.ibm.wala.cast.python.ml.client.TensorGenerator;
 import com.ibm.wala.cast.python.ml.types.TensorFlowTypes.DType;
 import com.ibm.wala.cast.python.ml.types.TensorOrigin;
@@ -1875,6 +1876,15 @@ public class TensorTypeAnalysis extends DataflowSolver<PointsToSetVariable, Tens
                       } else {
                         newType = new TensorType(t.getCellType(), reshapeTo.getDims());
                       }
+                    } else if (ssz == 1 && t.getDims() != null) {
+                      // An input whose size isn't known gives the placeholder its evidence, as the
+                      // generator's own fold does (wala/ML#1563).
+                      List<Dimension<?>> newDims = new ArrayList<>();
+                      for (Dimension<?> d : reshapeTo.getDims())
+                        if (d instanceof SymbolicDim)
+                          newDims.add(Reshape.getPlaceholderDimension(t.getDims()));
+                        else newDims.add(d);
+                      newType = new TensorType(t.getCellType(), newDims);
                     } else {
                       newType = new TensorType(t.getCellType(), reshapeTo.getDims());
                     }

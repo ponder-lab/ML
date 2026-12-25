@@ -4864,4 +4864,62 @@ public class TestShapeOps extends AbstractTensorTest {
         1,
         Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32, TensorType.of(FLOAT_32))));
   }
+
+  /** A {@code -1} placeholder over an input with a dynamic axis is dynamic (wala/ML#1563). */
+  @Test
+  public void testReshapePlaceholderDynamic()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_reshape_placeholder_dynamic.py",
+        "consume_flat",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(FLOAT_32, asList(DynamicDim.INSTANCE)))));
+  }
+
+  /**
+   * A {@code -1} placeholder beside a known target axis, over an input with a dynamic axis, is
+   * dynamic (wala/ML#1563).
+   */
+  @Test
+  public void testReshapePlaceholderDynamicPair()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_reshape_placeholder_dynamic.py",
+        "consume_pair",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_NONE_2_FLOAT32)));
+  }
+
+  /**
+   * The same with the input and {@code shape} passed by keyword and the placeholder last
+   * (wala/ML#1563).
+   */
+  @Test
+  public void testReshapePlaceholderDynamicKeyword()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_reshape_placeholder_dynamic.py",
+        "consume_keyword",
+        1,
+        1,
+        Map.of(
+            2, Set.of(new TensorType(FLOAT_32, asList(new NumericDim(2), DynamicDim.INSTANCE)))));
+  }
+
+  /**
+   * A {@code -1} placeholder over an input whose unknown axes are all unresolved is unresolved
+   * (wala/ML#1563).
+   */
+  @Test
+  public void testReshapePlaceholderUnresolved()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        "tf2_test_reshape_placeholder_dynamic.py",
+        "consume_unresolved",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(FLOAT_32, asList(UnresolvedDim.INSTANCE)))));
+  }
 }

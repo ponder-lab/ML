@@ -4,7 +4,6 @@ import com.ibm.wala.cast.python.ml.types.TensorType;
 import com.ibm.wala.cast.python.ml.types.TensorType.Dimension;
 import com.ibm.wala.cast.python.ml.types.TensorType.DynamicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
-import com.ibm.wala.cast.python.ml.types.TensorType.SymbolicDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
 import com.ibm.wala.util.CancelException;
@@ -61,7 +60,10 @@ public class TestDecodeRaw extends AbstractTensorTest {
     test(FILE, "consume_keyword", 1, 1, Map.of(2, Set.of(of(UINT_8, DynamicDim.INSTANCE))));
   }
 
-  /** A reshape of the decoded values keeps their dtype. */
+  /**
+   * A reshape of the decoded values keeps their dtype, and its placeholder axis is dynamic, as the
+   * decoded axis it divides is (wala/ML#1563).
+   */
   @Test
   public void testReshaped() throws ClassHierarchyException, CancelException, IOException {
     test(
@@ -69,7 +71,7 @@ public class TestDecodeRaw extends AbstractTensorTest {
         "consume_reshaped",
         1,
         1,
-        Map.of(2, Set.of(of(FLOAT_32, new SymbolicDim("?"), new NumericDim(3)))));
+        Map.of(2, Set.of(of(FLOAT_32, DynamicDim.INSTANCE, new NumericDim(3)))));
   }
 
   /** Decoded and reshaped records in a {@code Dataset.map}, batched. */
@@ -80,6 +82,6 @@ public class TestDecodeRaw extends AbstractTensorTest {
         "consume_batched",
         1,
         1,
-        Map.of(2, Set.of(of(FLOAT_32, TWO, new SymbolicDim("?"), new NumericDim(3)))));
+        Map.of(2, Set.of(of(FLOAT_32, TWO, DynamicDim.INSTANCE, new NumericDim(3)))));
   }
 }
