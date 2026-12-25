@@ -247,6 +247,120 @@ public class TestReductions extends AbstractTensorTest {
   }
 
   /**
+   * Tests that {@code tf.reduce_logsumexp} of an {@code int32} input, passed by position, on which
+   * it raises, is no tensor (wala/ML#1559).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceLogSumExpInt()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_reduce_logsumexp_int.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * Tests that {@code tf.reduce_logsumexp} of an {@code int64} input, passed by keyword, on which
+   * it raises, is no tensor (wala/ML#1559).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceLogSumExpInt64Keyword()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_reduce_logsumexp_int64_keyword.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * Tests that {@code tf.reduce_logsumexp} of a {@code uint8} input, passed by position with {@code
+   * axis} by keyword, on which it raises, is no tensor (wala/ML#1559).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceLogSumExpUint8Mixed()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_reduce_logsumexp_uint8_mixed.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * Tests that {@code tf.reduce_logsumexp} of a {@code complex64} input, on which it raises, is no
+   * tensor (wala/ML#1559).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceLogSumExpComplex64()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_reduce_logsumexp_complex64.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * Tests that {@code tf.reduce_logsumexp} of a {@code complex128} input, on which it raises, is no
+   * tensor (wala/ML#1559).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceLogSumExpComplex128()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_reduce_logsumexp_complex128.py", "consume", 0, 0, Map.of());
+  }
+
+  /**
+   * Tests that {@code tf.reduce_logsumexp} keeps a {@code float64} input's dtype (wala/ML#1559).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceLogSumExpFloat64()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_logsumexp_float64.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TensorType.of(FLOAT_64, 2))));
+  }
+
+  /**
+   * Tests that of an input that may be {@code float32} or {@code int32}, only the {@code float32}
+   * member gives a {@code tf.reduce_logsumexp} result (wala/ML#1559).
+   *
+   * @throws ClassHierarchyException if the class hierarchy cannot be built.
+   * @throws IllegalArgumentException if the input fixture is malformed.
+   * @throws CancelException if the analysis is cancelled.
+   * @throws IOException if the input fixture cannot be read.
+   */
+  @Test
+  public void testReduceLogSumExpIntOrFloat()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_logsumexp_int_or_float.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /**
    * Tests that of an input that may be {@code float32} or {@code bool}, only the {@code float32}
    * member gives a {@code tf.reduce_sum} result (wala/ML#1557).
    *
