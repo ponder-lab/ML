@@ -96,6 +96,23 @@ public abstract class NpRandomDraw extends TensorTypeAllocator {
   /**
    * {@inheritDoc}
    *
+   * <p>A scalar draw is recognized before the shape argument is read, since an explicit {@code
+   * None} is a supplied argument that the shape read would otherwise take as no shape at all (<a
+   * href="https://github.com/wala/ML/issues/1561">wala/ML#1561</a>).
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @return The singleton rank-0 shape for a scalar draw, else the shapes the shape argument gives.
+   */
+  @Override
+  protected Set<List<Dimension<?>>> getShapes(PropagationCallGraphBuilder builder) {
+    if (this.isScalarDraw(builder)) return this.getDefaultShapes(builder);
+
+    return super.getShapes(builder);
+  }
+
+  /**
+   * {@inheritDoc}
+   *
    * <p>An array draw is {@code float64}, NumPy's floating-point default. A scalar draw is a Python
    * {@code float}, which this analysis encodes as {@code float32}; see the class comment for why
    * and for where that encoding diverges from NumPy's own promotion.

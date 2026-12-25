@@ -265,6 +265,196 @@ public class TestRandomOps extends AbstractTensorTest {
   }
 
   /**
+   * {@code np.random.random([3, 10, 4])}: the only parameter is {@code size}, so a positional list
+   * at position 0 is the drawn {@code float64} array's shape (<a
+   * href="https://github.com/wala/ML/issues/1561">wala/ML#1561</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpRandomRandom()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_np_random_random.py", "consume", 1, 1, Map.of(2, Set.of(TENSOR_3_10_4_FLOAT64)));
+  }
+
+  /**
+   * {@code np.random.random(size=(2, 3))}: the keyword form of {@link #testNpRandomRandom()}.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpRandomRandomKeyword()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_random_random_keyword.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_FLOAT64)));
+  }
+
+  /**
+   * {@code np.random.random(4)}: an integer {@code size} draws a rank-1 array of that length.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpRandomRandomInt()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_np_random_random_int.py", "consume", 1, 1, Map.of(2, Set.of(TENSOR_4_FLOAT64)));
+  }
+
+  /**
+   * {@code np.random.random()}: without a {@code size}, the draw is a Python {@code float}, which
+   * the analysis encodes as a rank-0 {@code float32} as for the other draws.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpRandomRandomScalar()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_random_random_scalar.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /**
+   * {@code np.random.random(None)}: an explicit {@code None} size is the scalar draw of {@link
+   * #testNpRandomRandomScalar()}.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpRandomRandomNone()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_random_random_none.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /**
+   * {@code np.random.uniform(0.0, 1.0, None)}: an explicit {@code None} size is the scalar draw for
+   * the other sized draws too, since the scalar check precedes the shape read in their shared base
+   * (<a href="https://github.com/wala/ML/issues/1561">wala/ML#1561</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpRandomUniformNone()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_random_uniform_none.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /**
+   * {@code np.random.random_sample((2, 3))}: the older name of {@code np.random.random} draws the
+   * same array.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpRandomRandomSample()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_random_random_sample.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_FLOAT64)));
+  }
+
+  /**
+   * {@code np.random.RandomState(0).random((2, 3))}: a {@code RandomState} instance's {@code
+   * random} draws as the module-level function does.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpRandomStateRandom()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_random_state_random.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_2_3_FLOAT64)));
+  }
+
+  /**
+   * {@code np.random.RandomState(0).random_sample(4)}: a {@code RandomState} instance's {@code
+   * random_sample} draws as the module-level function does.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpRandomStateRandomSample()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_random_state_random_sample.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_4_FLOAT64)));
+  }
+
+  /**
+   * A Keras layer called on {@code np.random.random([3, 10, 4])} receives a {@code float32} tensor
+   * of that shape in {@code call}, since the layer casts a floating input to its compute dtype.
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpRandomRandomLayerInput()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_random_random_layer.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_3_10_4_FLOAT32)));
+  }
+
+  /**
    * A seeded generator object reaches the same draws as the module-level surface, so `size` shapes
    * the result exactly as it does for `np.random.uniform` (wala/ML#827).
    *

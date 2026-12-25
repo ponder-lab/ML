@@ -899,6 +899,10 @@ public class TensorGeneratorFactory {
     if (isType(type, NumpyTypes.RANDOM_NORMAL.getDeclaringClass())
         || isType(type, NumpyTypes.RANDOM_UNIFORM.getDeclaringClass()))
       return anchor.makeGenerator(NpRandomSizedDraw::new, NpRandomSizedDraw::new);
+    // The draws whose only parameter is `size` (wala/ML#1561).
+    if (isType(type, NumpyTypes.RANDOM_RANDOM.getDeclaringClass())
+        || isType(type, NumpyTypes.RANDOM_RANDOM_SAMPLE.getDeclaringClass()))
+      return anchor.makeGenerator(NpRandomSampleDraw::new, NpRandomSampleDraw::new);
     // The integer draw shares the sized-draw generator and differs in dtype only (wala/ML#909).
     if (isType(type, NumpyTypes.RANDOM_RANDINT.getDeclaringClass()))
       return anchor.makeGenerator(NpRandomIntegerDraw::new, NpRandomIntegerDraw::new);
