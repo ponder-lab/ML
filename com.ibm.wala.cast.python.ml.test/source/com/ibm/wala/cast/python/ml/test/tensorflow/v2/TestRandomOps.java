@@ -265,6 +265,27 @@ public class TestRandomOps extends AbstractTensorTest {
   }
 
   /**
+   * {@code np.random.uniform(0.0, 1.0, None)}: an explicit {@code None} size is the scalar draw for
+   * the other sized draws too, since the scalar check precedes the shape read in their shared base
+   * (<a href="https://github.com/wala/ML/issues/1561">wala/ML#1561</a>).
+   *
+   * @throws ClassHierarchyException On WALA class-hierarchy error.
+   * @throws IllegalArgumentException On illegal argument.
+   * @throws CancelException On analysis cancellation.
+   * @throws IOException On I/O error reading the test file.
+   */
+  @Test
+  public void testNpRandomUniformNone()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_np_random_uniform_none.py",
+        "consume",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_FLOAT32)));
+  }
+
+  /**
    * A seeded generator object reaches the same draws as the module-level surface, so `size` shapes
    * the result exactly as it does for `np.random.uniform` (wala/ML#827).
    *
