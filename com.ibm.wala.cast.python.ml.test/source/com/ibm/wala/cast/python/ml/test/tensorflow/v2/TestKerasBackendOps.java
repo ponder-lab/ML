@@ -1,6 +1,10 @@
 package com.ibm.wala.cast.python.ml.test.tensorflow.v2;
 
+import static java.util.Arrays.asList;
+
 import com.ibm.wala.cast.python.ml.types.TensorType;
+import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
+import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
 import com.ibm.wala.util.CancelException;
 import java.io.IOException;
@@ -166,17 +170,23 @@ public class TestKerasBackendOps extends AbstractTensorTest {
 
   /**
    * The result read as an operand of a subtraction, squaring a reduction over an axis list the
-   * analysis can't read, whose rank is unknown though {@code keepdims} is true.
+   * analysis can't read, which keeps the input's rank since {@code keepdims} is true
+   * (wala/ML#1562), with each axis it may reduce unresolved.
    */
   @Test
   public void testKerasBackendSquareUnreadAxis()
       throws ClassHierarchyException, CancelException, IOException {
-    // TODO: Expect `FLOAT32_1_3_5` once https://github.com/wala/ML/issues/1562 is fixed.
+    // TODO: Expect `FLOAT32_1_3_5` once https://github.com/wala/ML/issues/1548 is fixed.
     test(
         "tf2_test_keras_backend_square_unread_axis.py",
         "consume",
         1,
         1,
-        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(
+                    FLOAT_32,
+                    asList(new NumericDim(1), UnresolvedDim.INSTANCE, UnresolvedDim.INSTANCE)))));
   }
 }
