@@ -611,7 +611,17 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
     if (this.getSource() != null && xShapes.isEmpty() != yShapes.isEmpty()) {
       Set<List<Dimension<?>>> resolved = xShapes.isEmpty() ? yShapes : xShapes;
       int opaqueVn = xShapes.isEmpty() ? xVn : yVn;
-      if (resolved.stream().anyMatch(dims -> !dims.isEmpty())) {
+      int resolvedVn = xShapes.isEmpty() ? yVn : xVn;
+      // A resolved side that is only scalars is a tensor too where it holds no Python scalar: an
+      // element of an array, such as the `numpy.int64` that iterating an `int64` vector gives, is
+      // rank 0, and reading its result beside an opaque operand as the empty cross product typed
+      // the result as no tensor at all, where an element of unknown shape had read as a tensor. A
+      // Python number or string reads as rank 0 too, as does an accumulator such as `txt += ch`
+      // that starts from one, so a side holding one is no tensor on this account (wala/ML#1564).
+      if (resolved.stream().anyMatch(dims -> !dims.isEmpty())
+          || !this.isPythonNumber(builder, resolvedVn)
+              && !this.isScalarLiteral(builder, resolvedVn)
+              && !this.holdsPythonScalar(builder, resolvedVn)) {
         if (this.isScalarExpression(builder, opaqueVn)) return resolved;
         // An operand the analysis knows nothing of, beside a tensor, such as a value read off an
         // unmodeled configuration object: the result is a tensor of unknown shape, since the
@@ -1331,6 +1341,22 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
                 + " (def "
                 + def
                 + ")");
+  }
+
+  /**
+   * Whether a value's points-to set holds a Python scalar: a literal, such as the {@code ""} an
+   * accumulator starts from, or the type-level key of a scalar of unknown value (wala/ML#1564).
+   *
+   * @param builder The propagation call graph builder.
+   * @param vn The value number, in this generator's node.
+   * @return {@code true} iff a points-to member of the value is a Python scalar.
+   */
+  private boolean holdsPythonScalar(PropagationCallGraphBuilder builder, int vn) {
+    PointerKey pk =
+        builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(this.getNode(), vn);
+    for (InstanceKey ik : builder.getPointerAnalysis().getPointsToSet(pk))
+      if (ik instanceof ConstantKey || isPythonScalarKey(ik)) return true;
+    return false;
   }
 
   /**

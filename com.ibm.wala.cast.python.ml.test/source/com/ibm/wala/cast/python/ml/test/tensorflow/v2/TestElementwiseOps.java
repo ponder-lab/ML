@@ -3164,4 +3164,73 @@ public class TestElementwiseOps extends AbstractTensorTest {
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
     test("tf2_test_negate_conditional.py", "f", 1, 1, Map.of(2, Set.of(TENSOR_2_3_FLOAT32)));
   }
+
+  /**
+   * A subtraction of an operand the analysis can't read from a rank-0 element of an {@code int64}
+   * array is a tensor of the element's dtype, where it read as no tensor (<a
+   * href="https://github.com/wala/ML/issues/1564">wala/ML#1564</a>).
+   */
+  @Test
+  public void testScalarElementBesideUnreadOperand()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_scalar_element_beside_opaque.py",
+        "consume_left",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_INT64)));
+  }
+
+  /**
+   * An addition of a rank-0 element of an {@code int64} array to an operand the analysis can't read
+   * is a tensor (<a href="https://github.com/wala/ML/issues/1564">wala/ML#1564</a>). Its dtype is
+   * unknown, as the left operand decides it and the analysis can't read that operand.
+   */
+  @Test
+  public void testUnreadOperandBesideScalarElement()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_scalar_element_beside_opaque.py",
+        "consume_right",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_UNKNOWN_DTYPE)));
+  }
+
+  /**
+   * A subtraction of an operand the analysis can't read from a rank-0 {@code int64} tensor is a
+   * tensor of its dtype (<a href="https://github.com/wala/ML/issues/1564">wala/ML#1564</a>).
+   */
+  @Test
+  public void testScalarTensorBesideUnreadOperand()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_scalar_element_beside_opaque.py",
+        "consume_tensor",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_INT64)));
+  }
+
+  /**
+   * A Python string accumulating the characters of a string the analysis can't read is no tensor,
+   * although each step's operand beside it is unknown and the accumulator reads as rank 0 (<a
+   * href="https://github.com/wala/ML/issues/1564">wala/ML#1564</a>).
+   */
+  @Test
+  public void testPythonStringAccumulation()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_python_scalar_beside_opaque.py", "consume_letters", 0, 0, Map.of());
+  }
+
+  /**
+   * A Python {@code int} accumulating the lengths of strings the analysis can't read is no tensor,
+   * although each step's operand beside it is unknown and the accumulator reads as rank 0 (<a
+   * href="https://github.com/wala/ML/issues/1564">wala/ML#1564</a>).
+   */
+  @Test
+  public void testPythonNumberAccumulation()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test("tf2_test_python_scalar_beside_opaque.py", "consume_total", 0, 0, Map.of());
+  }
 }
