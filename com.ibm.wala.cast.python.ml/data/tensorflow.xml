@@ -1348,6 +1348,13 @@
         <putfield class="LRoot" field="min" fieldType="LRoot" ref="backend" value="backend_min"/>
         <new def="backend_prod" class="Ltensorflow/functions/backend_prod"/>
         <putfield class="LRoot" field="prod" fieldType="LRoot" ref="backend" value="backend_prod"/>
+        <!-- The backend's `reshape`, `flatten` and `softmax`, `tf.reshape` and `tf.nn.softmax` with the input named `x` (wala/ML#1558). See the `backend_reshape` class and those after it. -->
+        <new def="backend_reshape" class="Ltensorflow/functions/backend_reshape"/>
+        <putfield class="LRoot" field="reshape" fieldType="LRoot" ref="backend" value="backend_reshape"/>
+        <new def="backend_flatten" class="Ltensorflow/functions/backend_flatten"/>
+        <putfield class="LRoot" field="flatten" fieldType="LRoot" ref="backend" value="backend_flatten"/>
+        <new def="backend_softmax" class="Ltensorflow/functions/backend_softmax"/>
+        <putfield class="LRoot" field="softmax" fieldType="LRoot" ref="backend" value="backend_softmax"/>
         <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/in_train_phase and https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/in_test_phase; see the `in_train_phase` class (wala/ML#1553). The two differ only in which argument the training phase selects, so they share one model. -->
         <new def="in_train_phase" class="Ltensorflow/functions/in_train_phase"/>
         <putfield class="LRoot" field="in_train_phase" fieldType="LRoot" ref="backend" value="in_train_phase"/>
@@ -1402,6 +1409,8 @@
         <putfield class="LRoot" field="sqrt" fieldType="LRoot" ref="math" value="sqrt"/>
         <putfield class="LRoot" field="sqrt" fieldType="LRoot" ref="math_ops" value="sqrt"/>
         <putfield class="LRoot" field="sqrt" fieldType="LRoot" ref="gen_math_ops" value="sqrt"/>
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/sqrt. Calls `tf.sqrt` on `x`, after clipping it to be nonnegative, which keeps its shape and dtype, so it shares the model, whose input is also named `x` (wala/ML#1558). -->
+        <putfield class="LRoot" field="sqrt" fieldType="LRoot" ref="backend" value="sqrt"/>
         <new def="log" class="Ltensorflow/math/log"/>
         <putfield class="LRoot" field="log" fieldType="LRoot" ref="x" value="log"/>
         <putfield class="LRoot" field="log" fieldType="LRoot" ref="math" value="log"/>
@@ -1507,6 +1516,8 @@
         <putfield class="LRoot" field="square" fieldType="LRoot" ref="math" value="square"/>
         <putfield class="LRoot" field="square" fieldType="LRoot" ref="math_ops" value="square"/>
         <putfield class="LRoot" field="square" fieldType="LRoot" ref="gen_math_ops" value="square"/>
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/square. Calls `tf.square` on `x`, so it shares the model, whose input is also named `x` (wala/ML#1558). -->
+        <putfield class="LRoot" field="square" fieldType="LRoot" ref="backend" value="square"/>
         <new def="erf" class="Ltensorflow/math/erf"/>
         <putfield class="LRoot" field="erf" fieldType="LRoot" ref="math" value="erf"/>
         <putfield class="LRoot" field="erf" fieldType="LRoot" ref="gen_math_ops" value="erf"/>
@@ -2854,6 +2865,27 @@
       <class name="backend_prod" allocatable="true">
         <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/prod. Computes the product of `x` over `axis`, as `tf.reduce_*` does with its input named `input_tensor` (wala/ML#1554). -->
         <method name="do" descriptor="()LRoot;" numArgs="4" paramNames="self x axis keepdims">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <class name="backend_reshape" allocatable="true">
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/reshape. Reshapes `x` to `shape`, as `tf.reshape` does with its input named `tensor` (wala/ML#1558). -->
+        <method name="do" descriptor="()LRoot;" numArgs="3" paramNames="self x shape">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <class name="backend_flatten" allocatable="true">
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/flatten. Reshapes `x` to one axis, as `tf.reshape(x, [-1])` does (wala/ML#1558). -->
+        <method name="do" descriptor="()LRoot;" numArgs="2" paramNames="self x">
+          <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
+          <return value="res"/>
+        </method>
+      </class>
+      <class name="backend_softmax" allocatable="true">
+        <!-- https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/softmax. Computes the softmax of `x` along `axis`, as `tf.nn.softmax` does with its input named `logits` (wala/ML#1558). -->
+        <method name="do" descriptor="()LRoot;" numArgs="3" paramNames="self x axis">
           <new def="res" class="Ltensorflow/python/framework/ops/Tensor"/>
           <return value="res"/>
         </method>

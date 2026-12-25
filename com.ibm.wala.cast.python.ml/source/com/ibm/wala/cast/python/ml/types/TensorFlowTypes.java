@@ -3194,6 +3194,45 @@ public class TensorFlowTypes extends PythonTypes {
 
   private static final String KERAS_BACKEND_PROD_SIGNATURE = "tf.keras.backend.prod()";
 
+  /**
+   * https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/reshape (<a
+   * href="https://github.com/wala/ML/issues/1558">wala/ML#1558</a>).
+   */
+  public static final MethodReference KERAS_BACKEND_RESHAPE =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader,
+              TypeName.string2TypeName("Ltensorflow/functions/backend_reshape")),
+          AstMethodReference.fnSelector);
+
+  private static final String KERAS_BACKEND_RESHAPE_SIGNATURE = "tf.keras.backend.reshape()";
+
+  /**
+   * https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/flatten (<a
+   * href="https://github.com/wala/ML/issues/1558">wala/ML#1558</a>).
+   */
+  public static final MethodReference KERAS_BACKEND_FLATTEN =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader,
+              TypeName.string2TypeName("Ltensorflow/functions/backend_flatten")),
+          AstMethodReference.fnSelector);
+
+  private static final String KERAS_BACKEND_FLATTEN_SIGNATURE = "tf.keras.backend.flatten()";
+
+  /**
+   * https://www.tensorflow.org/versions/r2.9/api_docs/python/tf/keras/backend/softmax (<a
+   * href="https://github.com/wala/ML/issues/1558">wala/ML#1558</a>).
+   */
+  public static final MethodReference KERAS_BACKEND_SOFTMAX =
+      MethodReference.findOrCreate(
+          TypeReference.findOrCreate(
+              PythonTypes.pythonLoader,
+              TypeName.string2TypeName("Ltensorflow/functions/backend_softmax")),
+          AstMethodReference.fnSelector);
+
+  private static final String KERAS_BACKEND_SOFTMAX_SIGNATURE = "tf.keras.backend.softmax()";
+
   /** https://www.tensorflow.org/api_docs/python/tf/math/reduce_sum. */
   public static final MethodReference REDUCE_SUM =
       MethodReference.findOrCreate(
@@ -4120,6 +4159,9 @@ public class TensorFlowTypes extends PythonTypes {
           Map.entry(KERAS_BACKEND_MAX.getDeclaringClass(), KERAS_BACKEND_MAX_SIGNATURE),
           Map.entry(KERAS_BACKEND_MIN.getDeclaringClass(), KERAS_BACKEND_MIN_SIGNATURE),
           Map.entry(KERAS_BACKEND_PROD.getDeclaringClass(), KERAS_BACKEND_PROD_SIGNATURE),
+          Map.entry(KERAS_BACKEND_RESHAPE.getDeclaringClass(), KERAS_BACKEND_RESHAPE_SIGNATURE),
+          Map.entry(KERAS_BACKEND_FLATTEN.getDeclaringClass(), KERAS_BACKEND_FLATTEN_SIGNATURE),
+          Map.entry(KERAS_BACKEND_SOFTMAX.getDeclaringClass(), KERAS_BACKEND_SOFTMAX_SIGNATURE),
           Map.entry(MATMUL.getDeclaringClass(), MATMUL_SIGNATURE),
           Map.entry(SIGMOID.getDeclaringClass(), SIGMOID_SIGNATURE),
           Map.entry(EXP.getDeclaringClass(), EXP_SIGNATURE),

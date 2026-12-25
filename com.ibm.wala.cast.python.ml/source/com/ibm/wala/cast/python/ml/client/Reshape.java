@@ -111,7 +111,7 @@ public class Reshape extends TensorGenerator {
    *     the argument is present but determines nothing statically; {@code null} when no shape
    *     argument resolves at all, in which case the caller infers the result from the input.
    */
-  private ShapeResult resolveTargetShapes(PropagationCallGraphBuilder builder) {
+  protected ShapeResult resolveTargetShapes(PropagationCallGraphBuilder builder) {
     // 1. Try to get shape from the 'shape' argument.
     OrdinalSet<InstanceKey> shapePts =
         this.getArgumentPointsToSet(

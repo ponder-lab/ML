@@ -148,10 +148,13 @@ import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.IMDB_Y_TRAIN;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.INPUT;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.IS_NAN;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.KERAS_APPLICATION_CALL;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.KERAS_BACKEND_FLATTEN;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.KERAS_BACKEND_MAX;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.KERAS_BACKEND_MEAN;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.KERAS_BACKEND_MIN;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.KERAS_BACKEND_PROD;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.KERAS_BACKEND_RESHAPE;
+import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.KERAS_BACKEND_SOFTMAX;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.KERAS_BACKEND_STD;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.KERAS_BACKEND_SUM;
 import static com.ibm.wala.cast.python.ml.types.TensorFlowTypes.KERAS_BACKEND_VAR;
@@ -810,6 +813,12 @@ public class TensorGeneratorFactory {
       return anchor.makeGenerator(KerasBackendReduction::new, KerasBackendReduction::new);
     if (isType(type, KERAS_BACKEND_PROD.getDeclaringClass()))
       return anchor.makeGenerator(KerasBackendReduction::new, KerasBackendReduction::new);
+    if (isType(type, KERAS_BACKEND_RESHAPE.getDeclaringClass()))
+      return anchor.makeGenerator(KerasBackendReshape::new, KerasBackendReshape::new);
+    if (isType(type, KERAS_BACKEND_FLATTEN.getDeclaringClass()))
+      return anchor.makeGenerator(KerasBackendFlatten::new, KerasBackendFlatten::new);
+    if (isType(type, KERAS_BACKEND_SOFTMAX.getDeclaringClass()))
+      return anchor.makeGenerator(KerasBackendSoftmax::new, KerasBackendSoftmax::new);
 
     if (isType(type, EQUAL.getDeclaringClass())
         || isType(type, NOT_EQUAL.getDeclaringClass())
