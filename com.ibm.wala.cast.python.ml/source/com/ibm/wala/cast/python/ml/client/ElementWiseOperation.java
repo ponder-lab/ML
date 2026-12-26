@@ -617,11 +617,14 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
       // rank 0, and reading its result beside an opaque operand as the empty cross product typed
       // the result as no tensor at all, where an element of unknown shape had read as a tensor. A
       // Python number or string reads as rank 0 too, as does an accumulator such as `txt += ch`
-      // that starts from one, so a side holding one is no tensor on this account (wala/ML#1564).
+      // that starts from one, so a side holding only those is no tensor on this account
+      // (wala/ML#1564). A side that also holds an element, such as an accumulator that starts from
+      // `0` and adds elements, or an element or `None`, is a tensor where it is the element
+      // (wala/ML#1567).
       if (resolved.stream().anyMatch(dims -> !dims.isEmpty())
           || !this.isPythonNumber(builder, resolvedVn)
               && !this.isScalarLiteral(builder, resolvedVn)
-              && !this.holdsPythonScalar(builder, resolvedVn)) {
+              && !this.holdsOnlyPythonScalars(builder, resolvedVn)) {
         if (this.isScalarExpression(builder, opaqueVn)) return resolved;
         // An operand the analysis knows nothing of, beside a tensor, such as a value read off an
         // unmodeled configuration object: the result is a tensor of unknown shape, since the
@@ -1344,19 +1347,47 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
   }
 
   /**
-   * Whether a value's points-to set holds a Python scalar: a literal, such as the {@code ""} an
-   * accumulator starts from, or the type-level key of a scalar of unknown value (wala/ML#1564).
+   * Whether a value's points-to set holds Python scalars alone: literals, such as the {@code ""} an
+   * accumulator starts from, {@code None}, or the type-level key of a scalar of unknown value
+   * (wala/ML#1564). A set that also holds a member that is itself a tensor, such as an element of
+   * an array that an accumulator adds to a literal, is not one of Python scalars alone
+   * (wala/ML#1567). A member that is not shown to be a tensor, such as an object read off an
+   * unmodeled configuration beside a Python number, does not count: it is evidence of nothing, and
+   * counting it read a Python number as a tensor.
    *
    * @param builder The propagation call graph builder.
    * @param vn The value number, in this generator's node.
-   * @return {@code true} iff a points-to member of the value is a Python scalar.
+   * @return {@code true} iff the value's points-to set has a Python scalar member and no member
+   *     that is shown to be a tensor.
    */
-  private boolean holdsPythonScalar(PropagationCallGraphBuilder builder, int vn) {
-    PointerKey pk =
-        builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(this.getNode(), vn);
-    for (InstanceKey ik : builder.getPointerAnalysis().getPointsToSet(pk))
-      if (ik instanceof ConstantKey || isPythonScalarKey(ik)) return true;
-    return false;
+  private boolean holdsOnlyPythonScalars(PropagationCallGraphBuilder builder, int vn) {
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    OrdinalSet<InstanceKey> pts =
+        pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(this.getNode(), vn));
+    if (pts == null) return false;
+    boolean scalar = false;
+    for (InstanceKey ik : pts)
+      if (ik instanceof ConstantKey || isPythonScalarKey(ik)) scalar = true;
+      else if (this.isTensorMember(builder, ik)) return false;
+    return scalar;
+  }
+
+  /**
+   * Whether a points-to member is shown to be a tensor on its own: its shapes read as a set of
+   * known shapes, or its dtypes as a known dtype (wala/ML#1567).
+   *
+   * @param builder The propagation call graph builder.
+   * @param member The member.
+   * @return {@code true} iff the member alone reads as a tensor with a known shape or dtype.
+   */
+  private boolean isTensorMember(PropagationCallGraphBuilder builder, InstanceKey member) {
+    OrdinalSet<InstanceKey> value =
+        OrdinalSet.toOrdinalSet(
+            List.of(member), builder.getPointerAnalysis().getInstanceKeyMapping());
+    Set<List<Dimension<?>>> shapes = this.getShapesOfValue(builder, value);
+    if (shapes != null && !shapes.isEmpty()) return true;
+    Set<DType> dtypes = this.getDTypesOfValue(builder, value);
+    return dtypes != null && dtypes.stream().anyMatch(dtype -> dtype != DType.UNKNOWN);
   }
 
   /**
