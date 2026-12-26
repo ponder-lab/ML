@@ -35,7 +35,9 @@ import java.util.logging.Logger;
  * <p>The arms have to be distinguished rather than collapsed into a pass-through. An integer's own
  * shape is the scalar {@code ()}, so passing it through would report a scalar where the runtime
  * produces a vector, which is a confidently wrong shape rather than a missing one. Both were
- * checked against NumPy 1.23.5.
+ * checked against NumPy 1.23.5. NumPy raises on any other rank-0 argument, a 0-d array or a float,
+ * so a rank-0 argument the array arm reads is an integer, such as one of unknown value (<a
+ * href="https://github.com/wala/ML/issues/1571">wala/ML#1571</a>).
  *
  * <p>An argument that resolves to neither leaves the result at ⊤, which is the honest reading: the
  * shape is the argument's and the argument's is unknown.
@@ -93,8 +95,38 @@ public class NpPermutation extends TensorGenerator {
       return ret;
     }
 
-    // The array arm: the shape survives the draw unchanged.
+    // The array arm: the shape survives the draw unchanged, except a rank-0 argument's.
+    Set<List<Dimension<?>>> argumentShapes =
+        this.getArrayArgumentShapes(builder, argumentPointsToSet);
+
+    // ⊤ when the argument does not resolve anywhere: the result is still an array shaped like its
+    // argument, never ⊥.
+    if (argumentShapes == null) return null;
+
+    // A rank-0 argument is an integer the analysis holds no value for, such as `int(5e2)`, whose
+    // result carries no allocation: NumPy raises on any other rank-0 argument, a 0-d array or a
+    // float. So it is the integer arm, a vector of unresolved length, and never the scalar the
+    // pass-through would report (wala/ML#1571).
+    Set<List<Dimension<?>>> ret = HashSetFactory.make();
+
+    for (List<Dimension<?>> shape : argumentShapes)
+      ret.add(shape.isEmpty() ? List.of(UnresolvedDim.INSTANCE) : shape);
+
+    return ret;
+  }
+
+  /**
+   * The shapes of the argument as an array, read from its points-to set or, when that holds nothing
+   * typed, in the callers' frames.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for the analysis.
+   * @param argumentPointsToSet The argument's points-to set.
+   * @return The argument's shapes, or {@code null} when they don't resolve anywhere.
+   */
+  private Set<List<Dimension<?>>> getArrayArgumentShapes(
+      PropagationCallGraphBuilder builder, OrdinalSet<InstanceKey> argumentPointsToSet) {
     Set<List<Dimension<?>>> preserved = this.getShapesOfValue(builder, argumentPointsToSet);
+
     if (preserved != null && !preserved.isEmpty()) {
       LOGGER.fine(() -> "NpPermutation: array argument; preserved shapes " + preserved + ".");
       return preserved;
@@ -109,9 +141,6 @@ public class NpPermutation extends TensorGenerator {
         this.getArgumentShapeResultViaCallers(builder, X_PARAMETER_POSITION, X_PARAMETER_NAME)
             .toLegacy();
     LOGGER.fine(() -> "NpPermutation: array argument; caller-resolved shapes " + viaCallers + ".");
-
-    // ⊤ when the argument does not resolve anywhere: the result is still an array shaped like its
-    // argument, never ⊥.
     return viaCallers == null || viaCallers.isEmpty() ? null : viaCallers;
   }
 
@@ -129,6 +158,34 @@ public class NpPermutation extends TensorGenerator {
     // still the integer arm, and its result is still indices rather than the argument's own dtype.
     if (isIntegralArgument(argumentPointsToSet)) return EnumSet.of(DType.INT64);
 
+    // A rank-0 argument is the integer arm too, as the shape reads it (wala/ML#1571). When every
+    // shape is rank 0, the result is indices alone; when only some are, the indices join the
+    // argument's own dtypes, which then include the integer's.
+    Set<List<Dimension<?>>> argumentShapes =
+        this.getArrayArgumentShapes(builder, argumentPointsToSet);
+    boolean integral = argumentShapes != null && argumentShapes.stream().anyMatch(List::isEmpty);
+
+    if (integral && argumentShapes.stream().allMatch(List::isEmpty)) return EnumSet.of(DType.INT64);
+
+    Set<DType> argumentDTypes = this.getArrayArgumentDTypes(builder, argumentPointsToSet);
+
+    if (!integral) return argumentDTypes;
+
+    Set<DType> ret = EnumSet.copyOf(argumentDTypes);
+    ret.add(DType.INT64);
+    return ret;
+  }
+
+  /**
+   * The dtypes of the argument as an array, read from its points-to set or, when that holds nothing
+   * typed, in the callers' frames.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used for the analysis.
+   * @param argumentPointsToSet The argument's points-to set.
+   * @return The argument's dtypes, {@link DType#UNKNOWN} when they don't resolve anywhere.
+   */
+  private Set<DType> getArrayArgumentDTypes(
+      PropagationCallGraphBuilder builder, OrdinalSet<InstanceKey> argumentPointsToSet) {
     Set<DType> preserved = this.getDTypesOfValue(builder, argumentPointsToSet);
     if (preserved != null && !preserved.isEmpty()) return preserved;
 
