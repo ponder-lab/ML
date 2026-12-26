@@ -4054,25 +4054,75 @@ public abstract class TensorGenerator implements Cloneable {
    * Whether a shape argument is a Python {@code int} of unknown value: its points-to set, read
    * without the client-only mask, holds the type-level key of {@code int} (wala/ML#1148), and
    * otherwise only integer constants, as a loop counter does (wala/ML#1252). Such a shape allocates
-   * rank 1, whatever its value (wala/ML#1159). Read for a source-anchored generator only, whose
-   * argument value number belongs to its own node's IR.
+   * rank 1, whatever its value (wala/ML#1159).
+   *
+   * <p>A source-anchored generator reads the argument in its own node, whose IR the value number
+   * belongs to. A generator anchored on the allocating node, as a concatenation's read of its
+   * elements creates, has no call of its own, so it reads the argument at each call that reaches
+   * its node, and the shape is rank 1 only when every one of them passes such an {@code int} (<a
+   * href="https://github.com/wala/ML/issues/1572">wala/ML#1572</a>).
    *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
    * @param valNum The shape argument's value number in this generator's node.
    * @return {@code true} iff the argument holds only an {@code int} of unknown value.
    */
   private boolean isUnknownIntShapeArgument(PropagationCallGraphBuilder builder, int valNum) {
+    if (this.getSource() == null) return this.isUnknownIntShapeArgumentAtCallers(builder);
+
     // For the synthetic generator function, `getArgumentValueNumber` answers with the sentinel
     // `Integer.MAX_VALUE`, which is not a value number.
-    if (this.getSource() == null || valNum <= 0 || valNum == Integer.MAX_VALUE) return false;
+    if (valNum <= 0 || valNum == Integer.MAX_VALUE) return false;
+    return holdsOnlyUnknownInt(builder, this.getNode(), valNum);
+  }
+
+  /**
+   * Whether every call reaching this generator's node passes a Python {@code int} of unknown value
+   * as the shape argument, found by name and then by position as {@link
+   * #getArgumentPointsToSet(PropagationCallGraphBuilder, CGNode, int, String)} finds it in the
+   * callers (<a href="https://github.com/wala/ML/issues/1572">wala/ML#1572</a>).
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @return {@code true} iff there is such a call and every call passes such an {@code int}.
+   */
+  private boolean isUnknownIntShapeArgumentAtCallers(PropagationCallGraphBuilder builder) {
+    int paramPos = this.getShapeParameterPosition();
+    String paramName = this.getShapeParameterName();
+    List<Pair<CGNode, SSAAbstractInvokeInstruction>> callerInvokes =
+        getCallerInvokes(builder, this.getNode());
+    if (callerInvokes.isEmpty()) return false;
+
+    for (Pair<CGNode, SSAAbstractInvokeInstruction> callerInvoke : callerInvokes) {
+      // A synthetic summary's call or a starred argument over the parameter has no argument this
+      // reads: decline.
+      if (!(callerInvoke.snd instanceof PythonInvokeInstruction call)
+          || spreadsOverParameter(call, paramName, paramPos)) return false;
+      int argValNum = paramName == null ? -1 : call.getUse(paramName);
+
+      if (argValNum == -1 && paramPos >= 0 && paramPos < call.getNumberOfPositionalParameters() - 1)
+        argValNum = call.getUse(paramPos + 1);
+
+      if (argValNum <= 0 || !holdsOnlyUnknownInt(builder, callerInvoke.fst, argValNum))
+        return false;
+    }
+    return true;
+  }
+
+  /**
+   * Whether a value's points-to set, read without the client-only mask, holds the type-level key of
+   * a Python {@code int} and otherwise only integer constants.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param node The {@link CGNode} whose IR the value number belongs to.
+   * @param valNum The value number.
+   * @return {@code true} iff the value holds only an {@code int} of unknown value.
+   */
+  private static boolean holdsOnlyUnknownInt(
+      PropagationCallGraphBuilder builder, CGNode node, int valNum) {
     OrdinalSet<InstanceKey> pts =
         builder
             .getPointerAnalysis()
             .getPointsToSet(
-                builder
-                    .getPointerAnalysis()
-                    .getHeapModel()
-                    .getPointerKeyForLocal(this.getNode(), valNum));
+                builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(node, valNum));
     if (pts == null || pts.isEmpty()) return false;
     boolean key = false;
     for (InstanceKey ik : pts)
