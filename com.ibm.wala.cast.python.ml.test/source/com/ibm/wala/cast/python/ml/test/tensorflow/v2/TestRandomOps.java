@@ -686,6 +686,33 @@ public class TestRandomOps extends AbstractTensorTest {
   }
 
   /**
+   * An argument that is an integer on one path and an array on the other reads its integer member
+   * as a vector, never as the integer's scalar (<a
+   * href="https://github.com/wala/ML/issues/1571">wala/ML#1571</a>).
+   */
+  @Test
+  public void testPermutationArrayOrInteger()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    // TODO: wala/ML#859, expecting `(3,)` of float64 and `(4,)` of int64 once each member is read
+    // under its own arm. Today the set takes the array arm whole: the literal's length is lost, its
+    // int32 joins the dtypes, and the shapes and dtypes cross.
+    test(
+        "tf2_test_permutation_unknown_length.py",
+        "consume_array_or_integer",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_64, asList(new NumericDim(3))),
+                new TensorType(INT_32, asList(new NumericDim(3))),
+                new TensorType(INT_64, asList(new NumericDim(3))),
+                new TensorType(FLOAT_64, asList(UnresolvedDim.INSTANCE)),
+                new TensorType(INT_32, asList(UnresolvedDim.INSTANCE)),
+                new TensorType(INT_64, asList(UnresolvedDim.INSTANCE)))));
+  }
+
+  /**
    * Rows indexed by a permutation of unknown length keep the axis they index (<a
    * href="https://github.com/wala/ML/issues/1571">wala/ML#1571</a>).
    */

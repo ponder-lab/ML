@@ -11,6 +11,10 @@ def consume_mixed(a):
     pass
 
 
+def consume_array_or_integer(a):
+    pass
+
+
 def consume_rows(a):
     pass
 
@@ -37,6 +41,17 @@ mixed = np.random.permutation(m)
 assert mixed.shape == (7,), mixed.shape
 assert mixed.dtype == np.int64, mixed.dtype
 consume_mixed(mixed)
+
+# An argument that is an integer on one path and an array on the other: the draw is a vector of
+# indices on the first and a shuffled copy of the array on the second.
+y = 4
+if os.environ.get("PERMUTATION_LENGTH") is None:
+    y = np.ones(3)
+
+array_or_integer = np.random.permutation(y)
+assert array_or_integer.shape == (3,), array_or_integer.shape
+assert array_or_integer.dtype == np.float64, array_or_integer.dtype
+consume_array_or_integer(array_or_integer)
 
 # Indexing rows with the permutation keeps the axis it indexes.
 x = np.random.normal(0, 1, (n, 7))
