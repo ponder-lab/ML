@@ -2124,18 +2124,24 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     }
 
     /**
-     * Constrains a summary's write of an attribute of a container it allocates, one of {@link
-     * BuiltinFunctions#ATTRIBUTE_FIELDS}, as any field write is, but names no element in the
-     * container's catalog (wala/ML#1566): the attribute is no element, so iterating or copying the
-     * container yields none of it.
+     * Constrains a builtin summary's write of an attribute of a container it allocates, one of the
+     * {@link BuiltinFunctions#ATTRIBUTE_FIELDS} of the builtin whose summary this node is, as any
+     * field write is, but names no element in the container's catalog (wala/ML#1566): the attribute
+     * is no element, so iterating or copying the container yields none of it. A write with the same
+     * field reference in any other node, such as a namespace package's binding of a submodule, is
+     * left to the caller.
      *
      * @param instruction The field write.
      * @return {@code true} iff the write was constrained here; otherwise the caller constrains it
      *     as any other.
      */
     private boolean putAttribute(SSAPutInstruction instruction) {
+      Set<FieldReference> attributes =
+          BuiltinFunctions.ATTRIBUTE_FIELDS.get(
+              node.getMethod().getDeclaringClass().getReference());
       if (instruction.isStatic()
-          || !BuiltinFunctions.ATTRIBUTE_FIELDS.contains(instruction.getDeclaredField())
+          || attributes == null
+          || !attributes.contains(instruction.getDeclaredField())
           || !(du.getDef(instruction.getRef()) instanceof SSANewInstruction allocation))
         return false;
       return this.putWithoutCatalog(instruction, allocation);

@@ -796,12 +796,15 @@ public class BuiltinFunctions {
           PythonTypes.Root, Atom.findOrCreateUnicodeAtom("step"), PythonTypes.Root);
 
   /**
-   * The attributes a summary here writes as ordinary fields of a container it allocates, which name
-   * no element of the container's catalog, so iterating or copying the container yields none of
-   * them (wala/ML#1566).
+   * The attributes a builtin's summary writes as ordinary fields of a container it allocates, keyed
+   * by the builtin, which name no element of the container's catalog, so iterating or copying the
+   * container yields none of them (wala/ML#1566). They are keyed by the builtin because the
+   * program's own writes, such as a namespace package's binding of a submodule named {@code start},
+   * have the same field references.
    */
-  public static final Set<FieldReference> ATTRIBUTE_FIELDS =
-      Set.of(RANGE_START_FIELD, RANGE_STOP_FIELD, RANGE_STEP_FIELD);
+  public static final Map<TypeReference, Set<FieldReference>> ATTRIBUTE_FIELDS =
+      Map.of(
+          builtinFunction("range"), Set.of(RANGE_START_FIELD, RANGE_STOP_FIELD, RANGE_STEP_FIELD));
 
   /**
    * The field of an iterator {@code iter} allocates holding the iterable it was made over
