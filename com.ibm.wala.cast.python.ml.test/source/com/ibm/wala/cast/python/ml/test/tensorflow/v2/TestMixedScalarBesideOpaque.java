@@ -39,4 +39,15 @@ public class TestMixedScalarBesideOpaque extends AbstractTensorTest {
   public void testNumber() throws ClassHierarchyException, CancelException, IOException {
     test(FILE, "consume_number", 0, 0, Map.of());
   }
+
+  /**
+   * Control: a Python number from a configuration or a default, multiplied by an operand the
+   * analysis can't read, stays no tensor, though the configuration's value is a member that is no
+   * Python scalar.
+   */
+  @Test
+  public void testConfigurationNumber()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(FILE, "consume_batch", 0, 0, Map.of());
+  }
 }

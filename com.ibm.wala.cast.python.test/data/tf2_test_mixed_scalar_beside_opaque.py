@@ -3,6 +3,8 @@
 import os
 
 import numpy as np
+import tensorflow as tf
+import yaml
 
 
 class Holder:
@@ -29,6 +31,21 @@ def consume_number(x):
     assert isinstance(x, int)
 
 
+def consume_batch(x):
+    assert isinstance(x, int)
+
+
+class RunningConfig:
+    def __init__(self, config):
+        self.batch_size = config.pop("batch_size", 1)
+
+
+def batch(config, batch_size=None):
+    global_batch_size = batch_size or config.batch_size
+    global_batch_size *= tf.distribute.get_strategy().num_replicas_in_sync
+    consume_batch(global_batch_size)
+
+
 def accumulate(array, h):
     acc = 0
     for e in array:
@@ -53,3 +70,4 @@ a = a.astype(np.int64)
 accumulate(a, holder)
 maybe_none(a, holder, os.environ.get("MAYBE_NONE") is None)
 number(holder)
+batch(RunningConfig(yaml.safe_load("batch_size: 4")))
