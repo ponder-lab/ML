@@ -617,11 +617,14 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
       // rank 0, and reading its result beside an opaque operand as the empty cross product typed
       // the result as no tensor at all, where an element of unknown shape had read as a tensor. A
       // Python number or string reads as rank 0 too, as does an accumulator such as `txt += ch`
-      // that starts from one, so a side holding one is no tensor on this account (wala/ML#1564).
+      // that starts from one, so a side holding only those is no tensor on this account
+      // (wala/ML#1564). A side that also holds an element, such as an accumulator that starts from
+      // `0` and adds elements, or an element or `None`, is a tensor where it is the element
+      // (wala/ML#1567).
       if (resolved.stream().anyMatch(dims -> !dims.isEmpty())
           || !this.isPythonNumber(builder, resolvedVn)
               && !this.isScalarLiteral(builder, resolvedVn)
-              && !this.holdsPythonScalar(builder, resolvedVn)) {
+              && !this.holdsOnlyPythonScalars(builder, resolvedVn)) {
         if (this.isScalarExpression(builder, opaqueVn)) return resolved;
         // An operand the analysis knows nothing of, beside a tensor, such as a value read off an
         // unmodeled configuration object: the result is a tensor of unknown shape, since the
@@ -1344,19 +1347,25 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
   }
 
   /**
-   * Whether a value's points-to set holds a Python scalar: a literal, such as the {@code ""} an
-   * accumulator starts from, or the type-level key of a scalar of unknown value (wala/ML#1564).
+   * Whether a value's points-to set holds Python scalars alone: literals, such as the {@code ""} an
+   * accumulator starts from, {@code None}, or the type-level key of a scalar of unknown value
+   * (wala/ML#1564). A set that also holds another value, such as an element of an array that an
+   * accumulator adds to a literal, holds a value that is a tensor, so it is not one of Python
+   * scalars alone (wala/ML#1567).
    *
    * @param builder The propagation call graph builder.
    * @param vn The value number, in this generator's node.
-   * @return {@code true} iff a points-to member of the value is a Python scalar.
+   * @return {@code true} iff the value's points-to set has a member and every member is a Python
+   *     scalar.
    */
-  private boolean holdsPythonScalar(PropagationCallGraphBuilder builder, int vn) {
+  private boolean holdsOnlyPythonScalars(PropagationCallGraphBuilder builder, int vn) {
     PointerKey pk =
         builder.getPointerAnalysis().getHeapModel().getPointerKeyForLocal(this.getNode(), vn);
-    for (InstanceKey ik : builder.getPointerAnalysis().getPointsToSet(pk))
-      if (ik instanceof ConstantKey || isPythonScalarKey(ik)) return true;
-    return false;
+    OrdinalSet<InstanceKey> pts = builder.getPointerAnalysis().getPointsToSet(pk);
+    if (pts == null || pts.isEmpty()) return false;
+    for (InstanceKey ik : pts)
+      if (!(ik instanceof ConstantKey) && !isPythonScalarKey(ik)) return false;
+    return true;
   }
 
   /**
