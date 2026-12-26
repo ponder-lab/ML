@@ -780,6 +780,32 @@ public class BuiltinFunctions {
   /** The name of the method an iterable returns its iterator through. */
   public static final String ITER_METHOD_NAME = "__iter__";
 
+  /** The {@code start} attribute of a {@code range} object (wala/ML#1566). */
+  public static final FieldReference RANGE_START_FIELD =
+      FieldReference.findOrCreate(
+          PythonTypes.Root, Atom.findOrCreateUnicodeAtom("start"), PythonTypes.Root);
+
+  /** The {@code stop} attribute of a {@code range} object (wala/ML#1566). */
+  public static final FieldReference RANGE_STOP_FIELD =
+      FieldReference.findOrCreate(
+          PythonTypes.Root, Atom.findOrCreateUnicodeAtom("stop"), PythonTypes.Root);
+
+  /** The {@code step} attribute of a {@code range} object (wala/ML#1566). */
+  public static final FieldReference RANGE_STEP_FIELD =
+      FieldReference.findOrCreate(
+          PythonTypes.Root, Atom.findOrCreateUnicodeAtom("step"), PythonTypes.Root);
+
+  /**
+   * The attributes a builtin's summary writes as ordinary fields of a container it allocates, keyed
+   * by the builtin, which name no element of the container's catalog, so iterating or copying the
+   * container yields none of them (wala/ML#1566). They are keyed by the builtin because the
+   * program's own writes, such as a namespace package's binding of a submodule named {@code start},
+   * have the same field references.
+   */
+  public static final Map<TypeReference, Set<FieldReference>> ATTRIBUTE_FIELDS =
+      Map.of(
+          builtinFunction("range"), Set.of(RANGE_START_FIELD, RANGE_STOP_FIELD, RANGE_STEP_FIELD));
+
   /**
    * The field of an iterator {@code iter} allocates holding the iterable it was made over
    * (wala/ML#1010): an ordinary field rather than a property, so it is no element of the iterator's
@@ -935,12 +961,68 @@ public class BuiltinFunctions {
   }
 
   /**
+   * Builds the summary for {@code range} called with {@code positional - 1} positional arguments,
+   * one to three (<a href="https://github.com/wala/ML/issues/1566">wala/ML#1566</a>). It returns
+   * the populated container of {@link #iterableSummary(TypeReference, TypeReference,
+   * TypeReference)}, with its {@code start}, {@code stop} and {@code step} attributes written: the
+   * arguments that give them, and {@code 0} and {@code 1} for an omitted {@code start} and {@code
+   * step}, as Python's {@code range(stop)} and {@code range(start, stop[, step])} do. They are
+   * {@link #ATTRIBUTE_FIELDS}, so iterating or copying the range yields none of them.
+   *
+   * @param cls The builtin function class whose summary this is.
+   * @param positional The call's positional parameter count, the function itself included.
+   * @return The populated summary.
+   */
+  private static IMethod rangeArgumentsSummary(IClass cls, int positional) {
+    MethodReference ref =
+        MethodReference.findOrCreate(
+            cls.getReference(),
+            new Selector(
+                Atom.findOrCreateUnicodeAtom("__" + positional),
+                AstMethodReference.fnSelector.descriptor()));
+    PythonSummary x = new PythonSummary(ref, 10);
+
+    AstInstructionFactory factory = PythonLanguage.Python.instructionFactory();
+    int container = 11;
+    int element = 12;
+    int key = 13;
+    int zero = 14;
+    int one = 15;
+    int idx = 0;
+
+    x.addStatement(
+        factory.NewInstruction(idx++, container, NewSiteReference.make(0, PythonTypes.list)));
+    x.addStatement(
+        factory.NewInstruction(idx++, element, NewSiteReference.make(1, PythonTypes.PYTHON_INT)));
+    x.addConstant(key, new ConstantValue(0));
+    x.addStatement(factory.PropertyWrite(idx++, container, key, element));
+    x.addConstant(zero, new ConstantValue(0));
+    x.addConstant(one, new ConstantValue(1));
+    // The function is parameter 1, so the arguments start at 2.
+    int start = positional == 2 ? zero : 2;
+    int stop = positional == 2 ? 2 : 3;
+    int step = positional == 4 ? 4 : one;
+    x.addStatement(factory.PutInstruction(idx++, container, start, RANGE_START_FIELD));
+    x.addStatement(factory.PutInstruction(idx++, container, stop, RANGE_STOP_FIELD));
+    x.addStatement(factory.PutInstruction(idx++, container, step, RANGE_STEP_FIELD));
+    x.addStatement(factory.ReturnInstruction(idx++, container, false));
+
+    return new PythonSummarizedFunction(ref, x, cls);
+  }
+
+  /**
    * Selects the summary of a {@code min} or {@code max} call by its positional argument count (<a
    * href="https://github.com/wala/ML/issues/1129">wala/ML#1129</a>). Several positional arguments
    * are the candidates themselves, which {@link #minMaxArgumentsSummary} joins; one is an iterable,
    * whose call keeps the builtin's own summary, {@link #elementSummary}, returning one of its
    * elements. A summary that took both forms would read a candidate's elements, or return the
    * iterable, as a member of the result.
+   *
+   * <p>A {@code range} call with one to three positional arguments gets {@link
+   * #rangeArgumentsSummary}, which writes the arguments to the {@code start}, {@code stop} and
+   * {@code step} attributes they give (<a
+   * href="https://github.com/wala/ML/issues/1566">wala/ML#1566</a>). A call with a starred argument
+   * keeps the builtin's own summary, whose attributes are unwritten.
    *
    * <p>TODO: https://github.com/wala/ML/issues/1129; a call with a starred argument gets a summary
    * that returns nothing. Its slots do not line up with its candidates: joined by slot, {@code
@@ -971,6 +1053,19 @@ public class BuiltinFunctions {
               return summaries.computeIfAbsent(
                   Pair.make(receiver, positional),
                   k -> minMaxArgumentsSummary(receiver, positional));
+          }
+        }
+        if (receiver instanceof BuiltinFunction
+            && receiver.getName().getClassName().toString().equals("range")
+            && site.getDeclaredTarget().getSelector().equals(AstMethodReference.fnSelector)) {
+          SSAAbstractInvokeInstruction[] calls = caller.getIR().getCalls(site);
+          if (calls.length > 0 && calls[0] instanceof PythonInvokeInstruction call) {
+            int positional = call.getNumberOfPositionalParameters();
+            int[] starred = call.getStarredPositions();
+            if ((starred == null || starred.length == 0) && positional >= 2 && positional <= 4)
+              return summaries.computeIfAbsent(
+                  Pair.make(receiver, positional),
+                  k -> rangeArgumentsSummary(receiver, positional));
           }
         }
         return current.getCalleeTarget(caller, site, receiver);
