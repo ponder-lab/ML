@@ -24,6 +24,8 @@ public class TestNumpyConstructors extends AbstractTensorTest {
 
   private static final String FILE = "tf2_test_numpy_constructors_1008.py";
 
+  private static final String UNKNOWN_SIZE_FILE = "tf2_test_concatenate_unknown_size.py";
+
   private static final Dimension<?> U = UnresolvedDim.INSTANCE;
 
   private static Dimension<?> n(int value) {
@@ -362,5 +364,48 @@ public class TestNumpyConstructors extends AbstractTensorTest {
   @Test
   public void testRepeatUnresolved() throws ClassHierarchyException, CancelException, IOException {
     test(FILE, "consume_repeat_unresolved", 1, 1, Map.of(2, Set.of(t(I64, U))));
+  }
+
+  /**
+   * A concatenation of {@code np.random.multivariate_normal} draws whose {@code size} is an integer
+   * the analysis does not fold, with {@code size} passed by position, keeps the draws' rank (<a
+   * href="https://github.com/wala/ML/issues/1572">wala/ML#1572</a>).
+   */
+  @Test
+  public void testConcatenateMultivariateNormalUnknownSizePositional()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(UNKNOWN_SIZE_FILE, "consume_positional", 1, 1, Map.of(2, Set.of(t(F64, U, n(8)))));
+  }
+
+  /**
+   * A concatenation of {@code np.random.multivariate_normal} draws whose {@code size} is an integer
+   * the analysis does not fold, with every argument passed by keyword, keeps the draws' rank (<a
+   * href="https://github.com/wala/ML/issues/1572">wala/ML#1572</a>).
+   */
+  @Test
+  public void testConcatenateMultivariateNormalUnknownSizeKeyword()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(UNKNOWN_SIZE_FILE, "consume_keyword", 1, 1, Map.of(2, Set.of(t(F64, U, n(8)))));
+  }
+
+  /**
+   * A concatenation of {@code np.random.multivariate_normal} draws whose {@code size} is an integer
+   * the analysis does not fold, with {@code size} passed by keyword after the others by position,
+   * keeps the draws' rank (<a href="https://github.com/wala/ML/issues/1572">wala/ML#1572</a>).
+   */
+  @Test
+  public void testConcatenateMultivariateNormalUnknownSizeMixed()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(UNKNOWN_SIZE_FILE, "consume_mixed", 1, 1, Map.of(2, Set.of(t(F64, U, n(8)))));
+  }
+
+  /**
+   * A concatenation of {@code np.zeros} arrays whose shape is an integer the analysis does not fold
+   * keeps their rank (<a href="https://github.com/wala/ML/issues/1572">wala/ML#1572</a>).
+   */
+  @Test
+  public void testConcatenateZerosUnknownSize()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(UNKNOWN_SIZE_FILE, "consume_zeros", 1, 1, Map.of(2, Set.of(t(F64, U))));
   }
 }
