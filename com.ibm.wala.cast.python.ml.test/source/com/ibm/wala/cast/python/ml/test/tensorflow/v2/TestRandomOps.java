@@ -18,6 +18,7 @@ import static com.ibm.wala.cast.python.ml.test.tensorflow.v2.AbstractTensorTest.
 import static java.util.Arrays.asList;
 
 import com.ibm.wala.cast.python.ml.types.TensorType;
+import com.ibm.wala.cast.python.ml.types.TensorType.NumericDim;
 import com.ibm.wala.cast.python.ml.types.TensorType.UnresolvedDim;
 import com.ibm.wala.ipa.cha.ClassHierarchyException;
 import com.ibm.wala.util.CancelException;
@@ -652,5 +653,72 @@ public class TestRandomOps extends AbstractTensorTest {
         1,
         1,
         Map.of(2, Set.of(new TensorType(INT_64, asList(UnresolvedDim.INSTANCE)))));
+  }
+
+  /**
+   * An integer of unknown value is the integer arm: the draw is a vector of indices, not the
+   * integer's own scalar shape (<a href="https://github.com/wala/ML/issues/1571">wala/ML#1571</a>).
+   */
+  @Test
+  public void testPermutationUnknownLength()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_permutation_unknown_length.py",
+        "consume_positional",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(INT_64, asList(UnresolvedDim.INSTANCE)))));
+  }
+
+  /**
+   * An integer that is a literal on one path and of unknown value on the other is still the integer
+   * arm (<a href="https://github.com/wala/ML/issues/1571">wala/ML#1571</a>).
+   */
+  @Test
+  public void testPermutationLiteralOrUnknownLength()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_permutation_unknown_length.py",
+        "consume_mixed",
+        1,
+        1,
+        Map.of(2, Set.of(new TensorType(INT_64, asList(UnresolvedDim.INSTANCE)))));
+  }
+
+  /**
+   * Rows indexed by a permutation of unknown length keep the axis they index (<a
+   * href="https://github.com/wala/ML/issues/1571">wala/ML#1571</a>).
+   */
+  @Test
+  public void testPermutationUnknownLengthRows()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_permutation_unknown_length.py",
+        "consume_rows",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(new TensorType(FLOAT_64, asList(UnresolvedDim.INSTANCE, new NumericDim(7))))));
+  }
+
+  /**
+   * A stack of an array and its rows indexed by a permutation of unknown length has both their axes
+   * and the new one (<a href="https://github.com/wala/ML/issues/1571">wala/ML#1571</a>).
+   */
+  @Test
+  public void testPermutationUnknownLengthStacked()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_permutation_unknown_length.py",
+        "consume_stacked",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(
+                    FLOAT_64,
+                    asList(UnresolvedDim.INSTANCE, new NumericDim(7), new NumericDim(2))))));
   }
 }
