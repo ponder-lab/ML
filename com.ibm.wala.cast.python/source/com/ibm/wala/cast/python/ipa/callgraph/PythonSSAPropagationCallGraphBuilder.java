@@ -27,6 +27,7 @@ import com.ibm.wala.cast.ipa.callgraph.AstSSAPropagationCallGraphBuilder;
 import com.ibm.wala.cast.ipa.callgraph.GlobalObjectKey;
 import com.ibm.wala.cast.ipa.callgraph.ScopeMappingInstanceKeys.ScopeMappingInstanceKey;
 import com.ibm.wala.cast.ir.ssa.AstGlobalRead;
+import com.ibm.wala.cast.ir.ssa.AstIRFactory.AstIR;
 import com.ibm.wala.cast.ir.ssa.AstLexicalAccess;
 import com.ibm.wala.cast.ir.ssa.AstLexicalAccess.Access;
 import com.ibm.wala.cast.ir.ssa.AstLexicalRead;
@@ -120,6 +121,7 @@ import com.ibm.wala.types.MethodReference;
 import com.ibm.wala.types.TypeName;
 import com.ibm.wala.types.TypeReference;
 import com.ibm.wala.util.CancelException;
+import com.ibm.wala.util.MonitorUtil;
 import com.ibm.wala.util.MonitorUtil.IProgressMonitor;
 import com.ibm.wala.util.collections.HashMapFactory;
 import com.ibm.wala.util.collections.HashSetFactory;
@@ -1807,7 +1809,7 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
           continue;
         }
         int use = phi.getUse(n);
-        if (use <= 0) continue;
+        if (use <= 0 || this.isUnboundAtExit(phi, use)) continue;
         if (contentsAreInvariant(symbolTable, du, use)) {
           system.recordImplicitPointsToSet(getPointerKeyForLocal(use));
           for (InstanceKey element : getInvariantContents(symbolTable, du, node, use))
@@ -2433,6 +2435,38 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
     public void visitAstLexicalWrite(AstLexicalWrite instruction) {
       super.visitAstLexicalWrite(instruction);
       refreshLexicalOnClosureGrowth(instruction, () -> super.visitAstLexicalWrite(instruction));
+    }
+
+    /**
+     * Whether a φ operand is the {@code None} that SSA conversion gives a variable on a path that
+     * never binds it, where the φ only carries the variable's value at the method's exit to the
+     * closures reading it (wala/ML#1565). A function reading a module global otherwise reads {@code
+     * None} beside the values the module binds, along every path on which an earlier statement may
+     * raise. Python never reads an unbound variable as {@code None}: the read raises {@code
+     * NameError}. A binding of {@code None} that the program makes is a lexical write of the
+     * variable, which reaches its readers without this φ.
+     *
+     * @param phi The φ.
+     * @param use The operand.
+     * @return {@code true} iff the operand is the {@code None} constant of an exit-only φ.
+     */
+    private boolean isUnboundAtExit(SSAPhiInstruction phi, int use) {
+      return symbolTable.isNullConstant(use) && this.onlyExposedAtExit(phi.getDef());
+    }
+
+    /**
+     * Whether a value is used only as a variable's value at the method's exit, which the closures
+     * reading the variable see, and by no instruction.
+     *
+     * @param vn The value number.
+     * @return {@code true} iff {@code vn} is an exit-exposed use and has no use in the IR.
+     */
+    private boolean onlyExposedAtExit(int vn) {
+      if (!(ir instanceof AstIR astIr) || du.getNumberOfUses(vn) > 0) return false;
+      int[] exitUses = astIr.lexicalInfo().getExitExposedUses();
+      if (exitUses == null) return false;
+      for (int use : exitUses) if (use == vn) return true;
+      return false;
     }
 
     @Override
@@ -14289,6 +14323,28 @@ public class PythonSSAPropagationCallGraphBuilder extends AstSSAPropagationCallG
         for (SSAInstruction instruction : block)
           if (instruction != null && instruction.iIndex() >= 0) deferred.set(instruction.iIndex());
     return deferred;
+  }
+
+  /**
+   * Adds a block's constraints as the superclass does, its φ operands by {@link
+   * PythonConstraintVisitor#addPhiOperands}, which leaves out the {@code None} a variable takes on
+   * a path that never binds it (wala/ML#1565), as the guarded visit of {@link
+   * #addNodeInstructionConstraints} does.
+   */
+  @Override
+  protected void addBlockInstructionConstraints(
+      CGNode node, IRView ir, SSACFG.BasicBlock b, ConstraintVisitor v, IProgressMonitor monitor)
+      throws CancelException {
+    if (!(v instanceof PythonConstraintVisitor visitor)) {
+      super.addBlockInstructionConstraints(node, ir, b, v, monitor);
+      return;
+    }
+    this.monitor = monitor;
+    MonitorUtil.throwExceptionIfCanceled(monitor);
+    if (!visitor.addBlockInstructions(b)) return;
+    for (ISSABasicBlock successor :
+        Iterator2Iterable.make(ir.getControlFlowGraph().getSuccNodes(b)))
+      visitor.addPhiOperands(b, successor);
   }
 
   /**

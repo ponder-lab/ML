@@ -63,7 +63,9 @@ public class TestSliceUnknownAxis extends AbstractTensorTest {
 
   /**
    * A capped element of a mapped dataset, padded and batched: {@code padded_batch} pads each batch
-   * to its longest element, which it reads as a dynamic axis, rather than to the cap.
+   * to its longest element rather than to the cap. The element's axis is the module global {@code
+   * n}, a fixed size the analysis can't compute, so the padded axis is unresolved (wala/ML#1565);
+   * TensorFlow's static shape there is {@code 5}, not {@code None}.
    */
   @Test
   public void testMapped() throws ClassHierarchyException, CancelException, IOException {
@@ -77,6 +79,6 @@ public class TestSliceUnknownAxis extends AbstractTensorTest {
             Set.of(
                 new TensorType(
                     FLOAT_32,
-                    List.of(new NumericDim(2), DynamicDim.INSTANCE, new NumericDim(39))))));
+                    List.of(new NumericDim(2), UnresolvedDim.INSTANCE, new NumericDim(39))))));
   }
 }

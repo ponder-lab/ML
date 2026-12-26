@@ -1947,7 +1947,8 @@ public class TestMisc extends AbstractTensorTest {
    *
    * <p>{@code make} is only called with a batch of 10. A name says the size changes from call to
    * call, which the one size the analysis holds contradicts, so the entry is reported in conflict
-   * and not applied.
+   * and not applied. The second axis is the module global {@code depth}, a fixed size the analysis
+   * can't compute, so it is unresolved (wala/ML#1565).
    *
    * @throws Exception On analysis error.
    */
@@ -1959,7 +1960,8 @@ public class TestMisc extends AbstractTensorTest {
             "consume",
             Map.of(
                 2,
-                Set.of(new TensorType(FLOAT_32, asList(new NumericDim(10), DynamicDim.INSTANCE)))));
+                Set.of(
+                    new TensorType(FLOAT_32, asList(new NumericDim(10), UnresolvedDim.INSTANCE)))));
     assertTrue(
         "A named axis must still conflict with an axis held as one fixed number (wala/ML#1506)."
             + " Warnings: "
