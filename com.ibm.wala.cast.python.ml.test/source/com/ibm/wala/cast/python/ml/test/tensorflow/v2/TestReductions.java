@@ -37,6 +37,11 @@ import org.junit.Test;
  */
 public class TestReductions extends AbstractTensorTest {
 
+  /**
+   * The fixture whose reductions' {@code axis} may be {@code None} or a number of unknown value.
+   */
+  private static final String NONE_OR_UNREAD_AXIS_FILE = "tf2_test_reduce_axis_none_or_unread.py";
+
   @Test
   public void testReduceMean()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
@@ -1632,19 +1637,107 @@ public class TestReductions extends AbstractTensorTest {
 
   /**
    * A module global axis the module binds to {@code None} on one branch and to a value the analysis
-   * can't read on the other keeps the {@code None} the module binds (wala/ML#1565).
+   * can't read on the other keeps the {@code None} the module binds (wala/ML#1565), beside the
+   * reduction over an axis it can't read (wala/ML#1569).
    */
   @Test
   public void testReduceSumGlobalMaybeNoneUnreadAxis()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    // TODO: Expect `(Unresolved, Unresolved)` too once https://github.com/wala/ML/issues/1569 is
-    // fixed.
     test(
         "tf2_test_reduce_global_axis.py",
         "consume_maybe_none_unread",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(FLOAT_32, asList(new NumericDim(1), new NumericDim(1))))));
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_32, asList(new NumericDim(1), new NumericDim(1))),
+                TENSOR_UNRESOLVED_UNRESOLVED_FLOAT32)));
+  }
+
+  /**
+   * A reduction with {@code keepdims} whose {@code axis}, passed by position, may be {@code None}
+   * or a Python number the analysis can't read reads both the reduction over every axis and the
+   * reduction over an axis it can't read (wala/ML#1569).
+   */
+  @Test
+  public void testReduceSumNoneOrUnreadAxis()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        NONE_OR_UNREAD_AXIS_FILE,
+        "consume_positional",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_32, asList(new NumericDim(1), new NumericDim(1))),
+                TENSOR_UNRESOLVED_UNRESOLVED_FLOAT32)));
+  }
+
+  /** The same with the {@code axis} passed by keyword (wala/ML#1569). */
+  @Test
+  public void testReduceMaxNoneOrUnreadAxisKeyword()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        NONE_OR_UNREAD_AXIS_FILE,
+        "consume_keyword",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_32, asList(new NumericDim(1), new NumericDim(1))),
+                TENSOR_UNRESOLVED_UNRESOLVED_FLOAT32)));
+  }
+
+  /**
+   * The same with the input, {@code axis} and {@code keepdims} passed by keyword (wala/ML#1569).
+   */
+  @Test
+  public void testReduceMeanNoneOrUnreadAxisAllKeywords()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        NONE_OR_UNREAD_AXIS_FILE,
+        "consume_all_keywords",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_32, asList(new NumericDim(1), new NumericDim(1))),
+                TENSOR_UNRESOLVED_UNRESOLVED_FLOAT32)));
+  }
+
+  /**
+   * Without {@code keepdims}, an {@code axis} that may be {@code None} or a Python number the
+   * analysis can't read gives an unknown rank, not the scalar of the reduction over every axis
+   * (wala/ML#1569).
+   */
+  @Test
+  public void testReduceSumNoneOrUnreadAxisReduced()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        NONE_OR_UNREAD_AXIS_FILE,
+        "consume_reduced",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_FLOAT32)));
+  }
+
+  /**
+   * An {@code argmax} whose {@code axis} may be {@code None} or a Python number the analysis can't
+   * read gives an unknown rank, not the reduction over axis {@code 0} alone (wala/ML#1569).
+   */
+  @Test
+  public void testArgmaxNoneOrUnreadAxis()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        NONE_OR_UNREAD_AXIS_FILE,
+        "consume_argmax",
+        1,
+        1,
+        Map.of(2, Set.of(TENSOR_UNKNOWN_SHAPE_INT64)));
   }
 
   /**
