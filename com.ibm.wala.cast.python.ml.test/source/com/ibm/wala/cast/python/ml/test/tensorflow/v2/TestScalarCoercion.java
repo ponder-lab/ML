@@ -22,6 +22,8 @@ public class TestScalarCoercion extends AbstractTensorTest {
 
   private static final TensorType FED = TensorType.of(FLOAT_32, 4, 5, 10);
 
+  private static final String NUMBER_MEMBER_FILE = "tf2_test_number_member_operand.py";
+
   /** The binary form, {@code inputs * n ** 0.5}: the parameter keeps its fed dtype. */
   @Test
   public void testScalarPowerKeepsFedDType()
@@ -116,5 +118,51 @@ public class TestScalarCoercion extends AbstractTensorTest {
         1,
         1,
         Map.of(2, Set.of(TensorType.of(FLOAT_64, 2))));
+  }
+
+  /**
+   * An accumulator that starts at the Python int {@code 0} and then holds the {@code int64} array
+   * sum {@code acc + e} reads {@code int64}: the {@code 0} converts to the element's dtype on the
+   * path where it meets the element, rather than imposing {@code int32} on the sum (wala/ML#1570).
+   */
+  @Test
+  public void testNumberMemberLeftOfArray()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(NUMBER_MEMBER_FILE, "consume_array_sum", 1, 1, Map.of(2, Set.of(SCALAR_TENSOR_OF_INT64)));
+  }
+
+  /**
+   * The same accumulator less a Python int, {@code acc - h}, reads {@code int64}: its {@code 0}
+   * less a number is a Python number, not a tensor (wala/ML#1570).
+   */
+  @Test
+  public void testNumberMemberLeftOfNumber()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(
+        NUMBER_MEMBER_FILE,
+        "consume_array_difference",
+        1,
+        1,
+        Map.of(2, Set.of(SCALAR_TENSOR_OF_INT64)));
+  }
+
+  /**
+   * An accumulator that starts at the Python int {@code 0} and then holds the sum of {@code
+   * float32} tensors reads {@code float32} (wala/ML#1570).
+   */
+  @Test
+  public void testNumberMemberLeftOfTensor()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(NUMBER_MEMBER_FILE, "consume_tensor_sum", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
+  }
+
+  /**
+   * Control: an accumulator that starts at the Python float {@code 0.0} and then holds the sum of
+   * {@code float32} tensors reads {@code float32} (wala/ML#1570).
+   */
+  @Test
+  public void testFloatNumberMemberLeftOfTensor()
+      throws ClassHierarchyException, CancelException, IOException {
+    test(NUMBER_MEMBER_FILE, "consume_float_sum", 1, 1, Map.of(2, Set.of(TENSOR_3_FLOAT32)));
   }
 }

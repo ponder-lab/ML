@@ -45,6 +45,7 @@ import com.ibm.wala.types.TypeReference;
 import com.ibm.wala.util.collections.HashSetFactory;
 import com.ibm.wala.util.collections.Pair;
 import com.ibm.wala.util.intset.OrdinalSet;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Iterator;
@@ -775,6 +776,7 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
 
     Set<DType> xDTypes = this.getOperandDTypes(builder, xVn);
     if (yVn > 0) xDTypes = this.broadcastingMemberDTypes(builder, xVn, yVn, xDTypes);
+    if (yVn > 0) xDTypes = this.withNumberMembersConverted(builder, xVn, yVn, xDTypes);
     if (yVn > 0 && this.tensorOperands(builder, xVn, yVn)) {
       Set<DType> yDTypes = this.getOperandDTypes(builder, yVn);
       yDTypes = this.broadcastingMemberDTypes(builder, yVn, xVn, yDTypes);
@@ -947,6 +949,89 @@ public class ElementWiseOperation extends TensorGenerator implements OperandDTyp
     if (dtypes != null && !dtypes.isEmpty()) return dtypes;
     if (dtypes != null && !isObservationFinal(builder)) return EnumSet.noneOf(DType.class);
     return EnumSet.of(DType.UNKNOWN);
+  }
+
+  /**
+   * Reads the left operand's Python number members as converted to the right operand's dtype, when
+   * the left operand may also be a tensor or an array (wala/ML#1570). The rule above for a Python
+   * number on the left (wala/ML#1472) applies only when every member is a number, so an accumulator
+   * that starts at {@code 0} and then holds the array {@code acc + e} allocates read its {@code 0}
+   * as {@code int32}, which the result then followed, whatever dtype {@code e} had. Each member
+   * pairs with the right operand on its own path, so the number members convert as the rule above
+   * converts a whole operand, and the other members keep their own dtypes. Beside a right operand
+   * that is itself a Python number, a number member makes a Python number, not a tensor, so it
+   * contributes no dtype. An operand of a manually anchored instance, and a reading that is already
+   * unknown, are left as read.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param xVn The value number of the left operand.
+   * @param yVn The value number of the right operand.
+   * @param xDTypes The left operand's dtypes as read.
+   * @return The left operand's dtypes with its number members converted.
+   */
+  private Set<DType> withNumberMembersConverted(
+      PropagationCallGraphBuilder builder, int xVn, int yVn, Set<DType> xDTypes) {
+    if (this.source == null
+        || xDTypes == null
+        || xDTypes.isEmpty()
+        || xDTypes.contains(DType.UNKNOWN)
+        || getNestedForBinop(builder, xVn) != null) return xDTypes;
+
+    PointerAnalysis<InstanceKey> pa = builder.getPointerAnalysis();
+    OrdinalSet<InstanceKey> pts =
+        excludeClientOnlyKeys(
+            pa.getPointsToSet(pa.getHeapModel().getPointerKeyForLocal(this.getNode(), xVn)));
+    if (pts == null || pts.size() < 2) return xDTypes;
+
+    List<InstanceKey> numbers = new ArrayList<>();
+    List<InstanceKey> others = new ArrayList<>();
+    for (InstanceKey key : pts)
+      if (key instanceof ConstantKey<?> constant && constant.getValue() instanceof Number)
+        numbers.add(key);
+      else others.add(key);
+    if (numbers.isEmpty() || others.isEmpty()) return xDTypes;
+
+    Set<DType> numberDTypes =
+        this.getDTypesOfValue(
+            builder, OrdinalSet.toOrdinalSet(numbers, pa.getInstanceKeyMapping()));
+    if (numberDTypes == null || numberDTypes.isEmpty()) return xDTypes;
+
+    Set<DType> ret = EnumSet.noneOf(DType.class);
+    if (!this.isPythonNumber(builder, yVn)) {
+      Set<DType> converted = null;
+      if (numberDTypes.stream().allMatch(DType::isFloatingPoint))
+        converted = promoteWithFloatLiteral(builder, yVn);
+      else if (numberDTypes.stream().allMatch(DType::isIntegral))
+        converted = resultDTypes(builder, this.getOperandDTypes(builder, yVn));
+      if (converted == null) return xDTypes;
+
+      // An unsettled right operand is the iteration's bottom, which the engine revises; the
+      // number's own reading in its place would stay in the join.
+      if (converted.isEmpty()) return converted;
+
+      ret.addAll(converted);
+      if (ret.remove(DType.UNKNOWN)) ret.addAll(numberDTypes);
+    }
+
+    Set<DType> otherDTypes =
+        this.getDTypesOfValue(builder, OrdinalSet.toOrdinalSet(others, pa.getInstanceKeyMapping()));
+    if (otherDTypes == null) ret.add(DType.UNKNOWN);
+    else ret.addAll(otherDTypes);
+
+    if (ret.isEmpty()) return resultDTypes(builder, ret);
+
+    LOGGER.fine(
+        () ->
+            "ElementWiseOperation operand vn="
+                + xVn
+                + ": number members "
+                + numberDTypes
+                + " converted beside vn="
+                + yVn
+                + "; dtypes "
+                + ret
+                + ".");
+    return ret;
   }
 
   /**
