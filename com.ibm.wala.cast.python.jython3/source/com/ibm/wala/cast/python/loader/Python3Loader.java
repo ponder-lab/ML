@@ -19,12 +19,14 @@ import com.ibm.wala.cast.python.parser.PythonModuleParser;
 import com.ibm.wala.cast.python.util.Python3Interpreter;
 import com.ibm.wala.cast.tree.CAst;
 import com.ibm.wala.cast.tree.CAstEntity;
+import com.ibm.wala.cast.tree.CAstNode;
 import com.ibm.wala.cast.tree.impl.CAstOperator;
 import com.ibm.wala.cast.tree.rewrite.AstConstantFolder;
 import com.ibm.wala.cast.tree.rewrite.CAstBasicRewriter.NoKey;
 import com.ibm.wala.cast.tree.rewrite.CAstBasicRewriter.NonCopyingContext;
 import com.ibm.wala.cast.tree.rewrite.CAstRewriterFactory;
 import com.ibm.wala.cast.tree.rewrite.PatternBasedRewriter;
+import com.ibm.wala.cast.util.CAstPattern;
 import com.ibm.wala.cast.util.CAstPattern.Segments;
 import com.ibm.wala.classLoader.IClassLoader;
 import com.ibm.wala.classLoader.Module;
@@ -33,7 +35,10 @@ import com.ibm.wala.classLoader.SourceModule;
 import com.ibm.wala.ipa.cha.IClassHierarchy;
 import java.io.File;
 import java.io.IOException;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.logging.Logger;
 import org.python.core.PyException;
 import org.python.core.PyFloat;
@@ -44,6 +49,33 @@ import org.python.util.PythonInterpreter;
 public class Python3Loader extends PythonLoader {
 
   private static final Logger logger = Logger.getLogger(Python3Loader.class.getName());
+
+  /** An assignment of a constant to a name. */
+  private static final CAstPattern CONSTANT_ASSIGNMENT =
+      CAstPattern.parse("ASSIGN(VAR(<name>CONSTANT()),<value>CONSTANT())");
+
+  /**
+   * Collects the names an entity, or an entity it encloses, binds to {@code None}. The constant
+   * folder reads a name bound to one constant everywhere as that constant, but its collector keeps
+   * the constants in a map where {@code None} is {@code null}, the map's own mark for no value: a
+   * name bound to {@code None} and then to another constant, on separate branches, reads as the
+   * other constant only (wala/ML#1568). Such a name is left unfolded, so each read is the variable
+   * and reaches every binding.
+   *
+   * @param entity The entity to search.
+   * @param names The names found so far.
+   * @return The names bound to {@code None} in the entity or an entity it encloses.
+   */
+  private static Set<String> namesBoundToNone(CAstEntity entity, Set<String> names) {
+    if (entity.getAST() != null)
+      for (Segments s : CAstPattern.findAll(CONSTANT_ASSIGNMENT, entity))
+        if (s.getSingle("value").getValue() == null)
+          names.add((String) s.getSingle("name").getValue());
+
+    for (Collection<CAstEntity> scoped : entity.getAllScopedEntities().values())
+      for (CAstEntity child : scoped) namesBoundToNone(child, names);
+    return names;
+  }
 
   public Python3Loader(IClassHierarchy cha, IClassLoader parent, List<File> pythonPath) {
     super(cha, parent, pythonPath);
@@ -64,7 +96,13 @@ public class Python3Loader extends PythonLoader {
               @Override
               public CAstEntity translateToCAst() throws Error, IOException {
                 CAstEntity ce = super.translateToCAst();
-                return new AstConstantFolder().fold(ce);
+                Set<String> boundToNone = namesBoundToNone(ce, new HashSet<>());
+                return new AstConstantFolder() {
+                  @Override
+                  protected boolean skip(CAstNode n) {
+                    return boundToNone.contains(n.getChild(0).getValue());
+                  }
+                }.fold(ce);
               }
             });
 
