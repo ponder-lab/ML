@@ -1,5 +1,7 @@
 # Test https://github.com/wala/ML/issues/1565: a reduction inside a function whose `axis` is a
-# module global reads the global's values, not a `None` the module never binds it to.
+# module global reads the global's values, not a `None` the module never binds it to, and
+# https://github.com/wala/ML/issues/1568: one bound to `None` and to `1` on separate branches, in
+# either order, reads both.
 import os
 
 import tensorflow as tf
@@ -41,6 +43,11 @@ def consume_none(x):
 
 
 def consume_maybe_none(x):
+    assert x.shape in ((1, 1), (2, 1))
+    assert x.dtype == tf.float32
+
+
+def consume_maybe_none_reversed(x):
     assert x.shape in ((1, 1), (2, 1))
     assert x.dtype == tf.float32
 
@@ -87,6 +94,10 @@ def q(t):
     consume_maybe_none(tf.reduce_sum(t, z, keepdims=True))
 
 
+def s(t):
+    consume_maybe_none_reversed(tf.reduce_sum(t, rev, keepdims=True))
+
+
 def u(t):
     consume_maybe_none_expression(tf.reduce_sum(t, w, keepdims=True))
 
@@ -104,6 +115,10 @@ if os.environ.get("REDUCE_NONE"):
 else:
     z = 1
 if os.environ.get("REDUCE_NONE"):
+    rev = 1
+else:
+    rev = None
+if os.environ.get("REDUCE_NONE"):
     y = None
 else:
     y = int(os.environ.get("REDUCE_AXIS", "1"))
@@ -116,5 +131,6 @@ k(tf.ones((2, 3)))
 m(tf.ones((2, 3)))
 r(tf.ones((2, 3)))
 q(tf.ones((2, 3)))
+s(tf.ones((2, 3)))
 u(tf.ones((2, 3)))
 v(tf.ones((2, 3)))
