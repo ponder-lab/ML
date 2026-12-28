@@ -1621,18 +1621,40 @@ public class TestReductions extends AbstractTensorTest {
 
   /**
    * A module global axis the module binds to {@code None} on one branch and to {@code 1} on the
-   * other (wala/ML#1565). The function's read of the global is the constant {@code 1} in the IR.
+   * other reads both (wala/ML#1565, wala/ML#1568).
    */
   @Test
   public void testReduceSumGlobalMaybeNoneAxis()
       throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
-    // TODO: Expect `(1, 1)` too once https://github.com/wala/ML/issues/1568 is fixed.
     test(
         "tf2_test_reduce_global_axis.py",
         "consume_maybe_none",
         1,
         1,
-        Map.of(2, Set.of(new TensorType(FLOAT_32, asList(new NumericDim(2), new NumericDim(1))))));
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_32, asList(new NumericDim(1), new NumericDim(1))),
+                new TensorType(FLOAT_32, asList(new NumericDim(2), new NumericDim(1))))));
+  }
+
+  /**
+   * Control: a module global axis the module binds to {@code 1} on one branch and to {@code None}
+   * on the other, the order the constant folder already left unfolded, reads both (wala/ML#1568).
+   */
+  @Test
+  public void testReduceSumGlobalMaybeNoneReversedAxis()
+      throws ClassHierarchyException, IllegalArgumentException, CancelException, IOException {
+    test(
+        "tf2_test_reduce_global_axis.py",
+        "consume_maybe_none_reversed",
+        1,
+        1,
+        Map.of(
+            2,
+            Set.of(
+                new TensorType(FLOAT_32, asList(new NumericDim(1), new NumericDim(1))),
+                new TensorType(FLOAT_32, asList(new NumericDim(2), new NumericDim(1))))));
   }
 
   /**
