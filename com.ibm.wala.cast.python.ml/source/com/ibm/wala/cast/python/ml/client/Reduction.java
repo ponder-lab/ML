@@ -151,12 +151,15 @@ public abstract class Reduction extends TensorGenerator {
 
   /**
    * Whether this reduction's {@code axis} is surely {@code None}: omitted, or supplied only as the
-   * {@code None} constant. A supplied value the analysis cannot read may be any axis (wala/ML#896).
+   * {@code None} constant. A supplied value the analysis cannot read may be any axis (wala/ML#896),
+   * and so may a Python number of unknown value beside the {@code None} (wala/ML#1569).
    *
    * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
    * @return {@code true} iff the {@code axis} argument is surely {@code None}.
    */
   private boolean isAxisSurelyNone(PropagationCallGraphBuilder builder) {
+    if (this.mayAxisBeNumberOfUnknownValue(builder)) return false;
+
     OrdinalSet<InstanceKey> axisPts =
         this.getArgumentPointsToSet(builder, Parameters.AXIS.getIndex(), Parameters.AXIS.getName());
 
@@ -169,6 +172,18 @@ public abstract class Reduction extends TensorGenerator {
       if (!(ik instanceof ConstantKey) || ((ConstantKey<?>) ik).getValue() != null) return false;
 
     return true;
+  }
+
+  /**
+   * Whether this reduction's {@code axis} may be a Python number of unknown value, such as the
+   * result of {@code int(...)}, which its read points-to set leaves out (wala/ML#1569).
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @return {@code true} iff the {@code axis} argument may be such a number.
+   */
+  private boolean mayAxisBeNumberOfUnknownValue(PropagationCallGraphBuilder builder) {
+    return this.mayBeArgumentNumberOfUnknownValue(
+        builder, Parameters.AXIS.getIndex(), Parameters.AXIS.getName());
   }
 
   /**
@@ -268,6 +283,15 @@ public abstract class Reduction extends TensorGenerator {
             axisValues.add(s);
           }
         }
+      }
+
+      // A Python number of unknown value beside the values read may be any axis, so the result
+      // joins the reading of an axis the analysis can't read (wala/ML#1569).
+      if (this.mayAxisBeNumberOfUnknownValue(builder)) {
+        Set<List<Dimension<?>>> unreadable =
+            this.getShapesForUnreadableAxis(builder, inputShapes, emptySet());
+        if (unreadable == null) return null;
+        ret.addAll(unreadable);
       }
     }
 

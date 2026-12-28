@@ -9849,6 +9849,55 @@ public abstract class TensorGenerator implements Cloneable {
   }
 
   /**
+   * Whether an argument may be a Python number of unknown value, such as the result of {@code
+   * int(...)}: its points-to set, read without the client-only mask, holds the type-level key of a
+   * Python number. A value reader leaves that key out, so an argument that may be {@code None} or
+   * such a number reads as {@code None} alone without this (wala/ML#1569). The argument is read off
+   * this generator's own invocation when it has one, and otherwise off each invocation of its node,
+   * any of which may pass one.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} used to build the call graph.
+   * @param position The argument's position.
+   * @param name The argument's keyword name, or {@code null}.
+   * @return {@code true} iff some invocation passes such a number.
+   */
+  protected boolean mayBeArgumentNumberOfUnknownValue(
+      PropagationCallGraphBuilder builder, int position, String name) {
+    if (this.getInvokeInstruction() != null)
+      return holdsPythonNumberOfUnknownValue(
+          builder, this.getNode(), this.getArgumentValueNumber(builder, position, name, true));
+
+    for (Pair<CGNode, SSAAbstractInvokeInstruction> callerInvoke :
+        getCallerInvokes(builder, this.getNode())) {
+      if (!(callerInvoke.snd instanceof PythonInvokeInstruction call)) continue;
+      int vn = name != null ? call.getUse(name) : -1;
+      if (vn == -1 && position >= 0 && position < call.getNumberOfPositionalParameters() - 1)
+        vn = call.getUse(position + 1);
+      if (holdsPythonNumberOfUnknownValue(builder, callerInvoke.fst, vn)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Whether a value's points-to set, read without the client-only mask, holds the type-level key of
+   * a Python number.
+   *
+   * @param builder The {@link PropagationCallGraphBuilder} whose pointer analysis holds the value.
+   * @param node The node whose IR defines the value.
+   * @param vn The value number.
+   * @return {@code true} iff the set holds such a key.
+   */
+  private static boolean holdsPythonNumberOfUnknownValue(
+      PropagationCallGraphBuilder builder, CGNode node, int vn) {
+    // The synthetic generator function's argument reads answer with a sentinel past the IR's
+    // values, which is not a value number.
+    if (vn <= 0 || vn > node.getIR().getSymbolTable().getMaxValueNumber()) return false;
+    PointerAnalysis<InstanceKey> pointerAnalysis = builder.getPointerAnalysis();
+    return holdsPythonScalarNumber(
+        pointerAnalysis, pointerAnalysis.getHeapModel().getPointerKeyForLocal(node, vn));
+  }
+
+  /**
    * The dtype TensorFlow converts a list or tuple literal's element at an index to, when every
    * write of that element in the literal's own method stores a Python number or bool of unknown
    * value of one type, as {@link #pythonScalarDType} reads it.
